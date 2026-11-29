@@ -551,12 +551,17 @@ class DynamicCommentHandler:
             sys.exit("error in result")
 
         return result_bool
-    
-    def get_str_after_analysis_completed(self) -> str:
-        if any(not isinstance(expr_description, str) for expr_description in self.expr_description_to_show_by_id):
-            sys.exit("this expression is not completely analyzed yet")
-        
-        return '\f'.join(expr for expr in self.expr_description_to_show_by_id if expr != "")
+
+    # ゲーム上で表示するための解析済みのコメントを取得する
+    def get_str_of_analyzed_comments(self, is_completed: bool = True) -> str:
+        # 全て解析済みなら、全ての解析済みコメントがstrであることを確認する
+        if is_completed:
+            if any(not isinstance(expr_description, str) for expr_description in self.expr_description_to_show_by_id):
+                sys.exit("this expression is not completely analyzed yet")
+            
+            return '\f'.join(expr for expr in self.expr_description_to_show_by_id if expr != "")
+        else:
+            return '\f'.join(expr for expr in self.expr_description_to_show_by_id[:self.index_scanned_currently] if expr != "")
 
 
 # 変数の実行処理ハンドラ
@@ -583,7 +588,7 @@ class DynamicNonVarStatusHandler:
         self.is_english = is_english
 
     def analyze_comment(self, frame: lldb.SBFrame):
-        pass
+        return None
 
     def get_next_function(self) -> tuple[DynamicCommentHandler, int] | None:
         return None
@@ -593,6 +598,9 @@ class DynamicNonVarStatusHandler:
 
     def check_expr_automatically(self) -> Literal["progress", "end", "next_function"]:
         return "end"
+
+    def get_analyzed_comments(self) -> AnalyzedComments | None:
+        return None
 
 
 class IfStatusHandler(DynamicNonVarStatusHandler):
@@ -673,18 +681,22 @@ class IfStatusHandler(DynamicNonVarStatusHandler):
             else true_condition_index + 1
         )
 
-        send_event["execution_and_result_str_list"] = [
-            ExecutionAndResultStr(
-                execution=dynamic_comment_handler.get_str_after_analysis_completed(),
-                result=(
-                    f"so, the {i+1}th condition is {'True' if i == true_condition_index else 'False'}"
-                    if self.is_english else 
-                    f"ゆえに、{i+1}番目の条件は{'真' if i == true_condition_index else '偽'}です"
+        send_event["analyzed_comments"] = AnalyzedComments(
+            type = "if",
+            line = self.line,
+            comments = [
+                ExecutionAndResult(
+                    execution=dynamic_comment_handler.get_str_of_analyzed_comments(),
+                    result=(
+                        f"so, the {i+1}th condition is {'True' if i == true_condition_index else 'False'}"
+                        if self.is_english else 
+                        f"ゆえに、{i+1}番目の条件は{'真' if i == true_condition_index else '偽'}です"
+                    )
                 )
-            )
-            for i, dynamic_comment_handler
-            in enumerate(self.dynamic_conditions[:condition_count])
-        ]
+                for i, dynamic_comment_handler
+                in enumerate(self.dynamic_conditions[:condition_count])
+            ]
+        )
 
         return "correct"
 
@@ -693,6 +705,37 @@ class IfStatusHandler(DynamicNonVarStatusHandler):
             return "end"
 
         return "next_function"
+
+    def get_analyzed_comments(self):
+        comments: list[ExecutionAndResult] = []
+
+        # true_condition_indexが特定の値(真となる条件までの全てのコメントの解析が終了している)なら、全てのresult文は「真」または「偽」の文となる
+        # true_condition_indexがNone(真となる条件までの全てのコメントの解析が終了していない)なら、最後のresult文だけ「解析未終了」を意味する「???」となる
+        for i, dynamic_comment_handler in enumerate(self.dynamic_conditions):
+            if (is_scanning_currently := i == self.scanning_condition_index):
+                if self.true_condition is not None:
+                    execution = dynamic_comment_handler.get_str_of_analyzed_comments()
+                    result = f"so, the {i+1}th condition is True" if self.is_english else f"ゆえに、{i+1}番目の条件は真です"
+                else:
+                    execution = dynamic_comment_handler.get_str_of_analyzed_comments(is_completed=False)
+                    result = "???"
+            else:
+                execution = dynamic_comment_handler.get_str_of_analyzed_comments()
+                result = f"so, the {i+1}th condition is False" if self.is_english else f"ゆえに、{i+1}番目の条件は偽です"
+
+            comments.append(
+                execution=execution,
+                result=result
+            )
+
+            if is_scanning_currently:
+                break
+
+        return AnalyzedComments(
+            type = "if",
+            line = self.line,
+            comments = comments
+        )
 
 
 class WhileStatusHandler(DynamicNonVarStatusHandler):
@@ -725,12 +768,16 @@ class WhileStatusHandler(DynamicNonVarStatusHandler):
         if self.result is not condition:
             return "incorrect"
 
-        send_event["execution_and_result_str_list"] = [
-            ExecutionAndResultStr(
-                execution = self.dynamic_condition.get_str_after_analysis_completed(),
-                result = f"so, the condition is {"True" if self.result else "False"}" if self.is_english else f"ゆえに、{"真" if self.result else "偽"}です"
-            )
-        ]
+        send_event["analyzed_comments"] = AnalyzedComments(
+            type = "while",
+            line = self.line,
+            comments = [
+                ExecutionAndResult(
+                    execution = self.dynamic_condition.get_str_of_analyzed_comments(),
+                    result = f"so, the condition is {"True" if self.result else "False"}" if self.is_english else f"ゆえに、{"真" if self.result else "偽"}です"
+                )
+            ]
+        )
 
         return "correct"
 
@@ -742,18 +789,42 @@ class WhileStatusHandler(DynamicNonVarStatusHandler):
 
         return "next_function"
 
+    def get_analyzed_comments(self):
+        if self.result is None:
+            execution = self.dynamic_condition.get_str_of_analyzed_comments(False)
+            result = "???"
+        else:
+            execution = self.dynamic_condition.get_str_of_analyzed_comments()
+            result = f"so, the condition is {"True" if self.result else "False"}" if self.is_english else f"ゆえに、{"真" if self.result else "偽"}です"
+
+        return AnalyzedComments(
+            type = "while",
+            line = self.line,
+            comments = [
+                ExecutionAndResult(
+                    execution = execution,
+                    result = result
+                )
+            ]
+        )
+
 
 class DoWhileInitializerStatusHandler(DynamicNonVarStatusHandler):
     def __init__(self, line: int, is_english: bool):
         super().__init__(line, is_english)
 
     def check_arrival(self, send_event: Debugger2GameEvent):
-        send_event["execution_and_result_str_list"] = [
-            ExecutionAndResultStr(
-                execution = "the first do-while loop begins" if self.is_english else "do while文の最初の繰り返しが始まります",
-                result = None
-            )
-        ]
+        # send_event["analyzed_comments"] = AnalyzedComments(
+        #     type = "do_while",
+        #     line = self.line,
+        #     comments = [
+        #         ExecutionAndResult(
+        #             execution = "the first do-while loop begins" if self.is_english else "do while文の最初の繰り返しが始まります",
+        #             result = None
+        #         )
+        #     ]
+        # )
+        send_event["analyzed_comments"] = None
         return "correct"
 
 
@@ -787,12 +858,16 @@ class DoWhileStatusHandler(DynamicNonVarStatusHandler):
         if self.result is not condition:
             return "incorrect"
 
-        send_event["execution_and_result_str_list"] = [
-            ExecutionAndResultStr(
-                execution = self.dynamic_condition.get_str_after_analysis_completed(),
-                result = f"so, the condition is {"True" if self.result else "False"}" if self.is_english else f"ゆえに、{"真" if self.result else "偽"}です"
-            )
-        ]
+        send_event["analyzed_comments"] = AnalyzedComments(
+            type = "do_while",
+            line = self.line,
+            comments = [
+                ExecutionAndResult(
+                    execution = self.dynamic_condition.get_str_of_analyzed_comments(),
+                    result = f"so, the condition is {"True" if self.result else "False"}" if self.is_english else f"ゆえに、{"真" if self.result else "偽"}です"
+                )
+            ]
+        )
 
         return "correct"
 
@@ -803,6 +878,26 @@ class DoWhileStatusHandler(DynamicNonVarStatusHandler):
             return "end"
 
         return "next_function"
+
+    def get_analyzed_comments(self):
+        if self.result is None:
+            execution = self.dynamic_condition.get_str_of_analyzed_comments(False)
+            result = "???"
+        else:
+            execution = self.dynamic_condition.get_str_of_analyzed_comments()
+            result = f"so, the condition is {"True" if self.result else "False"}" if self.is_english else f"ゆえに、{"真" if self.result else "偽"}です"
+
+        return AnalyzedComments(
+            type = "do_while",
+            line = self.line,
+            comments = [
+                ExecutionAndResult(
+                    execution = execution,
+                    result = result
+                )
+            ]
+        )
+
 
 
 class ForStatusHandler(DynamicNonVarStatusHandler):
@@ -944,20 +1039,12 @@ class ForStatusHandler(DynamicNonVarStatusHandler):
                 return "incorrect"
 
             self.condition["is_check_completed"] = True
-            send_event["execution_and_result_str_list"] = [
-                ExecutionAndResultStr(
-                    execution = (
-                        dynamic_comment_handler.get_str_after_analysis_completed() 
-                        if (dynamic_comment_handler := self.condition["dynamic_expr"]) else 
-                        (
-                            "no condition expression" 
-                            if self.is_english else 
-                            "条件式がない"
-                        )
-                    ),
-                    result = f"so, the condition is {"True" if result else "False"}" if self.is_english else f"ゆえに、{"真" if result else "偽"}です"
-                )
-            ]
+
+            if (dynamic_comment_handler := self.condition["dynamic_expr"]):
+                execution_str = dynamic_comment_handler.get_str_of_analyzed_comments()
+            else:
+                execution_str = "no condition expression" if self.is_english else "条件式がない"
+            result_str = f"so, the condition is {"True" if result else "False"}" if self.is_english else f"ゆえに、{"真" if result else "偽"}です"
         elif execution_info["type"] == "for_initializer":
             if self.initializer is None:
                 return "incorrect"
@@ -966,12 +1053,9 @@ class ForStatusHandler(DynamicNonVarStatusHandler):
                 return "next_function"
             
             # 初期化時(結果がNoneでない場合)はそのコメント(result)を取得する
-            send_event["execution_and_result_str_list"] = [
-                ExecutionAndResultStr(
-                    execution = self.initializer["dynamic_expr"].get_str_after_analysis_completed(),
-                    result = None
-                )
-            ]
+            execution_str = self.initializer["dynamic_expr"].get_str_of_analyzed_comments()
+            result_str = None
+
             self.initializer = None
         elif execution_info["type"] == "for_change":
             if self.change is None:
@@ -984,16 +1068,23 @@ class ForStatusHandler(DynamicNonVarStatusHandler):
                 return "next_function"
                 
             # 変更式があるならその内容を登録する
-            send_event["execution_and_result_str_list"] = [
-                ExecutionAndResultStr(
-                    execution = dynamic_comment_handler.get_str_after_analysis_completed(),
-                    result = None
-                )
-            ]
+            execution_str = dynamic_comment_handler.get_str_of_analyzed_comments()
+            result_str = None
             
             self.change["dynamic_expr"] = None
         else:
             return "incorrect"
+
+        send_event["analyzed_comments"] = AnalyzedComments(
+            type = execution_info["type"],
+            line = self.line,
+            comments = [
+                ExecutionAndResult(
+                    execution = execution_str,
+                    result = result_str
+                )
+            ]
+        )
 
         return "correct"
 
@@ -1017,6 +1108,54 @@ class ForStatusHandler(DynamicNonVarStatusHandler):
         self.condition["is_check_completed"] = True
 
         return "progress" if result else "end"
+
+    def get_analyzed_comments(self):
+        if self.initializer is not None:
+            return AnalyzedComments(
+                type = "for_initializer",
+                line = self.line,
+                comments = [
+                    ExecutionAndResult(
+                        execution = self.initializer["dynamic_expr"].get_str_of_analyzed_comments(False),
+                        result = None
+                    )
+                ]
+            )
+        elif self.required_var_list is not None:
+            sys.exit("var initializer of for statement cannot be analyzed")
+
+        if self.change and (dynamic_comment_handler := self.change["dynamic_expr"]) is not None:
+            return AnalyzedComments(
+                type = "for_change",
+                line = self.line,
+                comments = [
+                    ExecutionAndResult(
+                        execution = dynamic_comment_handler.get_str_of_analyzed_comments(False),
+                        result = None
+                    )
+                ]
+            )
+        
+        result = self.condition["result"]
+
+        return AnalyzedComments(
+            type = "for",
+            line = self.line,
+            comments = [
+                ExecutionAndResult(
+                    execution = dynamic_comment_handler.get_str_of_analyzed_comments(result is not None),
+                    result = (
+                        (
+                            f"so, the condition is {"True" if result else "False"}" 
+                            if self.is_english else 
+                            f"ゆえに、{"真" if result else "偽"}です"
+                        ) 
+                        if result is not None else 
+                        "???"
+                    )
+                )
+            ]
+        ) if (dynamic_comment_handler := self.condition["dynamic_expr"]) else None
 
 class ForInitializerStatus(TypedDict):
     expr: list[Comment]
@@ -1107,43 +1246,30 @@ class SwitchStatusHandler(DynamicNonVarStatusHandler):
             if self.default_index is not None:
                 return "incorrect"
 
-            # execution_and_result_str_list = []
-
-            # for case_expr_list in self.case_expr_list_by_index:
-            #     for case_expr in case_expr_list:
-                    
-            #         pass
-
-            execution_and_result_str_list = [
-                ExecutionAndResultStr(
-                    execution = self.dynamic_condition.get_str_after_analysis_completed(),
-                    result = "so, any case labels are not matched" if self.is_english else "ゆえに、どのcaseにも合致しません"
-                )
-            ]
-
-            send_event["execution_and_result_str_list"] = execution_and_result_str_list
+            result_str = "so, any case labels were not matched" if self.is_english else "ゆえに、どのcaseにも合致しませんでした"
         else:
             if self.matched_case is None:
                 if execution_info["true_case_index"] != self.default_index:
                     return "incorrect"
-                
-                send_event["execution_and_result_str_list"] = [
-                    ExecutionAndResultStr(
-                        execution = self.dynamic_condition.get_str_after_analysis_completed(),
-                        result = "so, default label is matched" if self.is_english else "ゆえに、defaultに合致しました"
-                    )
-                ]
+
+                result_str = "so, default label is matched" if self.is_english else "ゆえに、defaultに合致しました"
             else:
                 case_index, line, result = self.matched_case
                 if execution_info["true_case_index"] != case_index:
                     return "incorrect"
 
-                send_event["execution_and_result_str_list"] = [
-                    ExecutionAndResultStr(
-                        execution = self.dynamic_condition.get_str_after_analysis_completed(),
-                        result = f"so, case label of line {line} (value = {result}) is matched" if self.is_english else f"ゆえに、{line}行のcase (値は{result}) に合致しました"
-                    )
-                ]
+                result_str = f"so, case label of line {line} (value = {result}) was matched" if self.is_english else f"ゆえに、{line}行のcase (値は{result}) に合致しました"
+
+        send_event["analyzed_comments"] = AnalyzedComments(
+            type = "switch",
+            line = self.line,
+            comments = [
+                ExecutionAndResult(
+                    execution = self.dynamic_condition.get_str_of_analyzed_comments(),
+                    result = result_str
+                )
+            ]
+        )
 
         return "correct"
 
@@ -1172,7 +1298,31 @@ class SwitchStatusHandler(DynamicNonVarStatusHandler):
             return self.case_expr_list_by_index[self.default_index][0]["line"]
 
         sys.exit("any cases are not found matched")
-    
+
+    def get_analyzed_comments(self):
+        if self.dynamic_condition.current_function_comment is not None:
+            execution_str = self.dynamic_condition.get_str_of_analyzed_comments(False)
+            result_str = "???"
+        else:
+            execution_str = self.dynamic_condition.get_str_of_analyzed_comments()
+            if self.matched_case is None:
+                result_str = "so, any case labels are not matched" if self.is_english else "ゆえに、どのcaseにも合致しません"
+            else:
+                _, line, result = self.matched_case
+                result_str = f"so, case label of line {line} (value = {result}) is being matched" if self.is_english else f"ゆえに、{line}行のcase (値は{result}) に合致します"
+
+        return AnalyzedComments(
+            type = "switch",
+            line = self.line,
+            comments = [
+                ExecutionAndResult(
+                    execution = execution_str,
+                    result = result_str
+                )
+            ]
+        )
+
+
 class CaseStatus(TypedDict):
     case_expr: list[Comment]
     dynamic_case_expr: DynamicCommentHandler
@@ -1188,24 +1338,26 @@ class ControlFlowStatusHandler(DynamicNonVarStatusHandler):
 
     def check_status(self, send_event: Debugger2GameEvent):
         # lineがあっている時点で正しい → 正しいcontinueまたはbreakを選んでいる
-        send_event["execution_and_result_str_list"] = [
-            ExecutionAndResultStr(
-                execution = (
-                    (
-                        "skip the remaining executions in a loop by continue" 
-                        if self.is_english else 
-                        "continueによりループ内の残りの処理をスキップします"
-                    )
-                    if self.type == "continue" else
-                    (
-                        "exit the current loop by break"
-                        if self.is_english else
-                        "breakにより現在のループから脱出します"
-                    )
-                ),
-                result = None
-            )
-        ]
+        # send_event["analyzed_comments"] = [
+        #     ExecutionAndResult(
+        #         execution = (
+        #             (
+        #                 "skip the remaining executions in a loop by continue" 
+        #                 if self.is_english else 
+        #                 "continueによりループ内の残りの処理をスキップします"
+        #             )
+        #             if self.type == "continue" else
+        #             (
+        #                 "exit the current loop by break"
+        #                 if self.is_english else
+        #                 "breakにより現在のループから脱出します"
+        #             )
+        #         ),
+        #         result = None
+        #     )
+        # ]
+        
+        send_event["analyzed_comments"] = None
         return "correct"
 
 
@@ -1232,12 +1384,16 @@ class ExpressionStatusHandler(DynamicNonVarStatusHandler):
         if self.dynamic_expr.current_function_comment is not None:
             return "next_function"
 
-        send_event["execution_and_result_str_list"] = [
-            ExecutionAndResultStr(
-                execution = self.dynamic_expr.get_str_after_analysis_completed(),
-                result = None
-            )
-        ]
+        send_event["analyzed_comments"] = AnalyzedComments(
+            type = "expression",
+            line = self.line,
+            comments = [
+                ExecutionAndResult(
+                    execution = self.dynamic_expr.get_str_of_analyzed_comments(),
+                    result = None
+                )
+            ]
+        )
 
         return "correct"
 
@@ -1246,7 +1402,19 @@ class ExpressionStatusHandler(DynamicNonVarStatusHandler):
             return "next_function"
         
         return "end"
-    
+
+    def get_analyzed_comments(self):
+        return AnalyzedComments(
+            type = "expression",
+            line = self.line,
+            comments = [
+                ExecutionAndResult(
+                    execution = self.dynamic_expr.get_str_of_analyzed_comments(self.dynamic_expr.current_function_comment is None),
+                    result = None
+                )
+            ]
+        )
+
 
 class ReturnStatusHandler(DynamicNonVarStatusHandler):
     def __init__(self, line: int, expr: list[Comment], thread: lldb.SBThread, is_english: bool):
@@ -1277,12 +1445,16 @@ class ReturnStatusHandler(DynamicNonVarStatusHandler):
         if (result := self.result) is None:
             return "next_function"
 
-        send_event["execution_and_result_str_list"] = [
-            ExecutionAndResultStr(
-                execution = result,
-                result = None
-            )
-        ]
+        send_event["analyzed_comments"] = AnalyzedComments(
+            type = "return",
+            line = self.line,
+            comments = [
+                ExecutionAndResult(
+                    execution = self.dynamic_expr.get_str_of_analyzed_comments(),
+                    result = f"so, got return value {result}" if self.is_english else f"ゆえに、戻り値 {result} を取得しました"
+                )
+            ]
+        )
 
         return "correct"
 
@@ -1306,6 +1478,28 @@ class ReturnStatusHandler(DynamicNonVarStatusHandler):
 
         self.result = result
         return True
+
+    def get_analyzed_comments(self):
+        result = self.result
+
+        if result is not None:
+            execution_str = self.dynamic_expr.get_str_of_analyzed_comments()
+            result_str = f"so, get return value {result}" if self.is_english else f"ゆえに、戻り値 {result} を取得します"
+        else:
+            execution_str = self.dynamic_expr.get_str_of_analyzed_comments(False)
+            result_str = "???"
+
+        return AnalyzedComments(
+            type = "return",
+            line = self.line,
+            comments = [
+                ExecutionAndResult(
+                    execution = execution_str,
+                    result = result_str
+                )
+            ]
+        )
+
 
 class SideEffectValue(TypedDict):
     current_value_str: str
@@ -1885,7 +2079,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             else:
                 value = previous_value.value if previous_value else None
 
-            comment = dynamic_comment_handler.get_str_after_analysis_completed() if dynamic_comment_handler else None
+            comment = dynamic_comment_handler.get_str_of_analyzed_comments() if dynamic_comment_handler else None
 
             previous_value_children = previous_value.children if previous_value is not None else {}
 
@@ -3009,7 +3203,8 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                                     if self.is_english else 
                                     "異なる処理に対するアクションをしました!!"
                                 ), 
-                                status = "ng"
+                                status = "ng",
+                                analyzed_comments = current_expr_status_handler.get_analyzed_comments()
                             )
                         )
                         return CONTINUE
@@ -3018,8 +3213,13 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 else:
                     self.event_sender(
                         Debugger2GameEvent(
-                            message = "You did a different action !!" if self.is_english else "異なる処理に対するアクションをしました!!", 
-                            status = "ng"
+                            message = (
+                                "You did a different action !!" 
+                                if self.is_english else 
+                                "異なる処理に対するアクションをしました!!"
+                            ), 
+                            status = "ng",
+                            analyzed_comments = current_expr_status_handler.get_analyzed_comments()
                         )
                     )
                     return CONTINUE

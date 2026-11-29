@@ -1955,6 +1955,9 @@ class Player(Character):
         # 全ての関数の確認が完了したらすぐに消すのではなく、メッセージウィンドウが消えてから消す。そのための変数
         self.completed_checked_func_location: CheckedFuncLocation | None = None
 
+        # 間違えた時に、次に進むべき処理内容をヒントとして登録しておき、プレイヤーが参照するときに表示できるようにする
+        self.analyzed_comments: AnalyzedComments | None = None
+
         self.game_status = "playing"
         self.codeElementWindow_list: list[CodeElementWindow] = []
         self.codeElementWindow_index = 0
@@ -2788,6 +2791,7 @@ class Player(Character):
     def is_scrollable_code_element_window(self, mouse_pos: tuple[int, int]):
         return len(self.codeElementWindow_list) != 0 and self.codeElementWindow_list[self.codeElementWindow_index].is_cursor_in_window(mouse_pos) == "scroll"
 
+
     def add_skipped_funcs(self, skipped_functions_list: list[list[str]] | None, map_name: str, func_name: str, line: int, var_name: str | None = None):
         if skipped_functions_list is None:
             return
@@ -2864,7 +2868,17 @@ class Player(Character):
             return len(self.checked_funcs[checked_func_location]) - 1
         else:
             return 0
+
+    # analyzed_commentsの取り外しする
+    def toggle_analyzed_comments(self, to_set: bool, analyzed_comments: AnalyzedComments | None):
+        self.analyzed_comments = analyzed_comments if to_set else None
+
+        if analyzed_comments is None:
+            return
         
+        # メッセージウィンドウにanalyzed_commentsを表示させる
+        # MSGWND.set()
+
     def add_log(self, log: str):
         count = 0
         text = ""
@@ -4333,11 +4347,15 @@ class StatusWindow(Window):
 
 class CharaReturn(Character):
     '''戻り値用のキャラクター'''
-    def __init__(self, name, pos, direction, movetype, message, execution_info: ReturnExecutionInfo, func: str, detail: CommentWindowInfo, mapname):
+    def __init__(self, name: str, pos: tuple[int, int], direction: Literal[0, 1, 2, 3], movetype: int, message: str, execution_info: ReturnExecutionInfo, func: str, comment_window_info: CommentWindowInfo, mapname):
         super().__init__(name, pos, direction, movetype, message)
         self.execution_info = execution_info
         self.func = func
-        self.codeElementWindow = CodeElementWindow(detail, (mapname, self.func, execution_info["line"], None))
+        self.codeElementWindow = CodeElementWindow(
+            comment_window_info = comment_window_info, 
+            location = (mapname, self.func, execution_info["line"], None),
+            execution_info = execution_info
+        )
         
     def draw(self, screen, offset):
         super().draw(screen, offset)
@@ -4360,7 +4378,7 @@ class CharaReturn(Character):
                                                                                                                                                                                                                                                                                                                                                                                                            
 class CharaCheckCondition(Character):
     '''条件文を確認するキャラクター'''
-    def __init__(self, name: str, pos: tuple[int, int], direction: Literal[0,1,2,3], move_direction: int, movetype: int, message: str, execution_info: ExecutionInfo, func: str, detail: CommentWindowInfo, mapname: str):
+    def __init__(self, name: str, pos: tuple[int, int], direction: Literal[0,1,2,3], move_direction: int, movetype: int, message: str, execution_info: ExecutionInfo, func: str, comment_window_info: CommentWindowInfo, mapname: str):
         super().__init__(name, pos, direction, movetype, message)
         self.initial_direction: Literal[0,1,2,3] = direction
         self.move_direction = move_direction
@@ -4368,7 +4386,11 @@ class CharaCheckCondition(Character):
         self.execution_info = execution_info
         self.func = func
         self.avoiding: bool = False
-        self.codeElementWindow = CodeElementWindow(detail, (mapname, self.func, execution_info["line"], None))
+        self.codeElementWindow = CodeElementWindow(
+            comment_window_info = comment_window_info, 
+            location = (mapname, self.func, execution_info["line"], None),
+            execution_info = execution_info
+        )
 
         self.direction_info: dict[Literal[0,1,2,3], tuple[int, int, Literal[0,1,2,3]]] = {
             DOWN:  (0, 1, UP),
@@ -4456,7 +4478,15 @@ class CharaExpression(Character):
         self.func = func
         self.comments = comments
         self.linenum: int | None = None
-        self.codeElementWindow_dict: dict[str, CodeElementWindow] = {line: CodeElementWindow(expr["expr"], (mapname, self.func, int(line), None)) for line, expr in comments.items()}
+        self.codeElementWindow_dict: dict[str, CodeElementWindow] = {
+            line: 
+            CodeElementWindow(
+                comment_window_info = expr["expr"], 
+                location = (mapname, self.func, int(line), None),
+                execution_info = expr["execution_info"]
+            ) 
+            for line, expr in comments.items()
+        }
 
     def draw(self, screen, offset):
         super().draw(screen, offset)
@@ -4510,7 +4540,7 @@ class Event:
 
 class MoveEvent(Event):
     """移動イベント"""
-    def __init__(self, pos: tuple[int, int], mapchip: int, dest_map: str, dest_pos: tuple[int, int], execution_info: ExecutionInfo | None, func: str, detail: CommentWindowInfo | None, mapname: str):
+    def __init__(self, pos: tuple[int, int], mapchip: int, dest_map: str, dest_pos: tuple[int, int], execution_info: ExecutionInfo | None, func: str, comment_window_info: CommentWindowInfo | None, mapname: str):
         super().__init__(pos, mapchip)
         self.dest_map = dest_map  # 移動先マップ名
         self.dest_x, self.dest_y = dest_pos[0], dest_pos[1]  # 移動先座標
@@ -4518,7 +4548,11 @@ class MoveEvent(Event):
         self.func = func
         self.image = Map.images[self.mapchip]
         self.rect = self.image.get_rect(topleft=(self.x*GS, self.y*GS))
-        self.codeElementWindow = CodeElementWindow(detail, (mapname, self.func, execution_info["line"], None)) if detail and execution_info else None
+        self.codeElementWindow = CodeElementWindow(
+            comment_window_info = comment_window_info, 
+            location = (mapname, self.func, execution_info["line"], None),
+            execution_info = execution_info
+        ) if comment_window_info and execution_info else None
 
     def draw(self, screen: pygame.Surface, offset: tuple[int, int]):
         """オフセットを考慮してイベントを描画"""
@@ -4561,24 +4595,28 @@ class CodeElementWindow(Window):
     HOVER_BG_COLOR = (255, 0, 0, 255)
     WHITE = (255, 255, 255, 255)
 
-    def __init__(self, comment_window_info: CommentWindowInfo, location: tuple[str, str, int, str | None]):
+    def __init__(self, comment_window_info: CommentWindowInfo, location: tuple[str, str, int, str | None], execution_info: ExecutionInfo | None = None):
         # 300は右ウィンドウのサイズに合わせている(後々変えるかを考える)
         # 200は適当
         Window.__init__(self, pygame.Rect(SCR_WIDTH // 5 + 10, 10, SCR_WIDTH // 5 * 4 - 300 - 20, 200), 18)
         
         self.location = CheckedFuncLocation(*location)
-        # func_warpがCommentWindowInfoに移行したので、Detailクラスは削除。その内容をこのCodeElementWindowで取り扱うことにする
+        self.comment_key = (execution_info["type"], execution_info["line"]) if execution_info else None
+        
         self.func_groups = comment_window_info["func_groups"]
+        
         self.left_arrow, _ = self.font.render("◀", (255, 255, 255, 255))
         self.right_arrow, _ = self.font.render("▶", (255, 255, 255, 255))
         self.left_rect = self.left_arrow.get_rect(center=(20, 140))
         self.right_rect = self.right_arrow.get_rect(center=(476, 140))
+        
         self.offset_x = 50
         self.offset_y = self.set_expression_comment(
             comment_window_info["detail"], 
             comment_window_info["hover"], 
             comment_window_info["type"]
         )
+        
         self.is_bottom_edge = True
         self.is_right_edge = True
         self.show()
@@ -4689,6 +4727,7 @@ class CodeElementWindow(Window):
     #     description: list[ExprDescriptionPart]
     #     expr: list[ExprDescriptionPart]
     # endregion
+
     def get_reference_expr_comments(self, expr_part: ScalarVariablePart | StructVariablePart | ArrayVariablePart, expr_description_str_to_show: list[HoverComment]):
         if expr_part["category"] == "scalar":
             # scalar variableの結果自体は取得する必要がない
@@ -4989,10 +5028,18 @@ class CodeElementWindow(Window):
         elif self.right_rect.collidepoint(local_pos):
             shift = 1
         else:
+            comments = PLAYER.analyzed_comments
             for i, hoverLink_info in enumerate(self.hoverLink_info_list):
                 if hoverLink_info[1].collidepoint(local_pos):
                     # log_commentの内容は、プレイヤーが間違えた回数によって変える必要がある。
-                    log_comment = '\f'.join([f"{h["expr"]} : {h["description"]}" for h in self.hoverComment_list[i]])
+                    if comments and i < len(comments["comments"]) and (comments["type"], comments["line"]) == self.comment_key:
+                        execution_and_result = comments["comments"][i]
+                        log_comment = execution_and_result["execution"]
+                        if (result_str := execution_and_result["result"]) is not None:
+                            log_comment = f"{log_comment}\f{result_str}"
+                        print(log_comment)
+                    else:
+                        log_comment = '\f'.join([f"{h["expr"]} : {h["description"]}" for h in self.hoverComment_list[i]])
                     MSGWND.set(log_comment)
                     return None
                 
@@ -5087,13 +5134,13 @@ class Treasure(Event):
         self.func = func
 
         self.codeElementWindow = CodeElementWindow(
-            comment_window_info=CommentWindowInfo(
-                detail=[],
-                hover=[],
-                func_groups=func_groups,
-                type=""
+            comment_window_info = CommentWindowInfo(
+                detail = [],
+                hover = [],
+                func_groups = func_groups,
+                type = ""
             ),
-            location=(mapname, self.func, start, name)
+            location = (mapname, self.func, start, name)
         ) if any(func_group is not None for func_group in func_groups) else None
 
         # アイテム名の文字画像
@@ -6228,6 +6275,7 @@ class ProgramCodeWindow(ScrollableWindow):
             if self.offset_y + y < 34:
                 y += self.font_size + 4
                 continue
+
             if self.offset_y + y > self.rect.height:
                 break
 
@@ -6360,15 +6408,8 @@ class EventSender:
 
                 if msg["status"] == "ng" and PLAYER.status["HP"] > 0:
                     PLAYER.damage()
-                    # SMANAGER.play_se("incorrect_action")
-                    # PLAYER.status["HP"] -= 10
-                    # PLAYER.damage = "-10"
-                    # PLAYER.damage_motion = [2,2,2,-2,-2,-2,0]
                     msg["message"] += "\fPLAYER took 10 damage !!" if ISENGLISH else "\fプレイヤーに10ダメージ !!"
-                    # if PLAYER.status["HP"] == 30:
-                    #     SMANAGER.play_se_loop("hp_warning")
-                    # elif PLAYER.status["HP"] == 0:
-                    #     SMANAGER.stop_se("hp_warning")
+                    PLAYER.toggle_analyzed_comments(True, msg.get("analyzed_comments"))
                     return msg
                 
                 if msg["status"] == "rollback_accept":
@@ -6401,6 +6442,7 @@ class EventSender:
                         self.programCodeWindow.history_index_not_allowed_chosen_list.append(len(self.programCodeWindow.history))
                     
                     PLAYER.is_before_loop_statement_in = False
+                    PLAYER.toggle_analyzed_comments(False, msg.get("analyzed_comments"))
 
                 if "line" in msg:
                     self.programCodeWindow.update_code_line(msg["line"])
@@ -6413,6 +6455,7 @@ class EventSender:
                     for itemvalues in msg["vars_w_value_changed"]:
                         if (item := PLAYER.find_item_belong_to_player(itemvalues["item"]["name"], itemvalues["item"]["line"])) is not None:
                             item.set_value(itemvalues)
+
                 # if "vars_w_value_unchanged" in msg:
 
                 #     for var_w_value_unchanged in msg["vars_w_value_unchanged"]:
@@ -6426,12 +6469,11 @@ class EventSender:
                 #     # MSGWND.vars_for_questions = 
                 #     print("unchanged: ", msg["vars_w_value_unchanged"])
 
-                if "str" in msg:
-                    for str_info in msg["str"]:
-                        if str_info['value'] is None:
-                            MSGWND.str_messages.append(f"{str_info['original']}を{str_info['destination']}に代入しました!!")
-                        else:
-                            MSGWND.str_messages.append(f"{str_info['original']}({str_info['value'][1:-1]})を{str_info['destination']}に代入しました!!")
+                for str_info in msg.get("str", []):
+                    if str_info['value'] is None:
+                        MSGWND.str_messages.append(f"{str_info['original']}を{str_info['destination']}に代入しました!!")
+                    else:
+                        MSGWND.str_messages.append(f"{str_info['original']}({str_info['value'][1:-1]})を{str_info['destination']}に代入しました!!")
                 
                 if "std" in msg and len(msg["std"]) > len(PLAYER.std_messages):
                     MSGWND.new_std_messages = msg["std"][len(PLAYER.std_messages):]

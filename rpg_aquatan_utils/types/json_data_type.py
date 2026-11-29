@@ -154,7 +154,7 @@ class Debugger2GameEvent(TypedDict):
     memory: NotRequired[list[MemoryAllocation | MemoryFree]]
     str: NotRequired[list[StrcpyInfo]]
     removed: list[VariableDeclarationInfo]
-    execution_and_result_str_list: list[ExecutionAndResultStr]
+    analyzed_comments: AnalyzedComments | None
 
 class DeclaredVariableInfo(TypedDict):
     value: VariableValueWComment | VariableValue
@@ -201,7 +201,12 @@ class FunctionReturnInfo(TypedDict):
     index: int
     return_value: str
 
-class ExecutionAndResultStr(TypedDict):
+class AnalyzedComments(TypedDict):
+    type: Literal["if", "while", "do_while", "for", "for_initializer", "for_change", "switch", "continue", "break", "expression", "return"]
+    line: int
+    comments: list[ExecutionAndResult]
+
+class ExecutionAndResult(TypedDict):
     execution: str
     result: str | None
 
