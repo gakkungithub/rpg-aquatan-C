@@ -2465,13 +2465,17 @@ class Player(Character):
                             var_quiz_list[r] = (var_path, True)
 
                 self.set_completed_checked_func_location(mymap.name, chara.func, chara.linenum)
+
+                hoverComment_list = chara.codeElementWindow_dict[str(chara.linenum)].hoverComment_list
+
+                if len(hoverComment_list) != 1:
+                    sys.exit("an expression character has to have a hover comment list with one element")
+
+                expression_hoverComment_list = hoverComment_list[0]
+                if len(expression_hoverComment_list) == 0:
+                    sys.exit("an expression character has to have one or more hover comments")
                 
-                log_comment = " ".join(
-                    [
-                        h["expr"] 
-                        for h in chara.codeElementWindow_dict[str(chara.linenum)].hoverComment_list[0]
-                    ]
-                )
+                log_comment = expression_hoverComment_list[-1]["expr"]
                 
                 self.add_log(
                     f"executed expression {log_comment} of line {chara.linenum}"
@@ -4567,11 +4571,7 @@ class MoveEvent(Event):
         px = self.rect.midtop[0] - 16
         py = self.rect.topright[1] - 28
         screen.blit(pygame.image.load(resource_path("reaction.png")).convert_alpha(), (px-offset_x, py-offset_y))
-
-class HoverComment(TypedDict):
-    description: str
-    expr: str
-                                                                                                                                                                                                
+                                                                                                                                                                                              
 #   ,ad8888ba,                       88            88888888888 88                                                           I8,        8        ,8I 88                      88                                 
 #  d8"'    `"8b                      88            88          88                                                       ,d  `8b       d8b       d8' ""                      88                                 
 # d8'                                88            88          88                                                       88   "8,     ,8"8,     ,8"                          88                                 
@@ -4711,30 +4711,13 @@ class CodeElementWindow(Window):
 
         return reference
 
-    # region type of comments
-    # class Comment(TypedDict):
-    #     id: int
-    #     comment: ExprDescription | FunctionComment
-    #     execution_condition: dict[int, bool]
-
-    # class FunctionComment(TypedDict):
-    #     func_name: str
-    #     is_custom: bool
-    #     description: list[TextPart | ExprIdPart]
-    #     expr: list[TextPart | ExprIdPart]
-
-    # class ExprDescription(TypedDict):
-    #     description: list[ExprDescriptionPart]
-    #     expr: list[ExprDescriptionPart]
-    # endregion
-
-    def get_reference_expr_comments(self, expr_part: ScalarVariablePart | StructVariablePart | ArrayVariablePart, expr_description_str_to_show: list[HoverComment]):
+    def get_reference_expr_comments(self, expr_part: ScalarVariablePart | StructVariablePart | ArrayVariablePart, hover_comment_list: list[HoverComment]):
         if expr_part["category"] == "scalar":
             # scalar variableの結果自体は取得する必要がない
             reference = expr_part["name"]
         elif expr_part["category"] == "struct":
             # struct variableの結果自体は取得する必要がない。
-            struct_base = self.get_reference_expr_comments(expr_part["parent"], expr_description_str_to_show)
+            struct_base = self.get_reference_expr_comments(expr_part["parent"], hover_comment_list)
             reference = '.'.join([struct_base, *expr_part["members"]])
         else: # array
             # 計算結果を含めていない、計算式の文字列
@@ -4743,124 +4726,123 @@ class CodeElementWindow(Window):
             for index_part in expr_part["indexes"]:
                 if "expr_id" in index_part:
                     # expr_id
-                    reference_index_base_list.append(f"[{expr_description_str_to_show[index_part["expr_id"]]["expr"]}]")
+                    reference_index_base_list.append(f"[{hover_comment_list[index_part["expr_id"]]["expr"]}]")
                 else:
                     reference_index_base_list.append(f"[{index_part["text"]}]")
 
-            reference_top = self.get_reference_expr_comments(expr_part["parent"], expr_description_str_to_show)
+            reference_top = self.get_reference_expr_comments(expr_part["parent"], hover_comment_list)
             reference = ''.join([reference_top, *reference_index_base_list])
+        
         return reference
     
     def get_hover_comment(self, comment_list: list[Comment]) -> list[HoverComment]:
         # a (=5) + b (=4) のような、変数(計算式)とその値を表示する文字列を、途中式のidごとに記録する
-        expr_description_str_to_show: list[HoverComment] = []
+        hover_comment_list: list[HoverComment] = []
         for comment_index, comment in enumerate(comment_list):
-            expr_str: str = ""
-            description_str: str = ""
-
             expr_description = comment["comment"]
-
 
             condition_description_list: list[str] = []
             for line, condition in comment["execution_condition"].items():
-                condition_str = expr_description_str_to_show[int(line)]["expr"]
+                condition_str = hover_comment_list[int(line)]["expr"]
                 condition_description_list.append(
                     f"{condition_str} is {"True" if condition else "False"}" 
                     if ISENGLISH else 
                     f"{condition_str}が{"真" if condition else "偽"}"
                 )
 
-            if len(condition_description_list):
-                # # もし、評価されないと判断された場合、計算式の評価をスキップする
-                # if is_not_to_evaluate:
-                #     if "func_name" in expr_description and expr_description["is_custom"]:
-                #         self.skipped_function_list.append(expr_description["func_name"])
+            if "func_name" in expr_description:
+                ### 今は自作関数のみを考えている
+                arg_list = [
+                    arg_expr_part["text"] 
+                    if "text" in arg_expr_part else 
+                    hover_comment_list[arg_expr_part["expr_id"]]["expr"]
+                    for arg_expr_part in expr_description["expr"]
+                ]
 
-                #     self.index_scanned_currently += 1
-                #     continue
+                expr_str = f"{expr_description["func_name"]}({", ".join(arg_list)})"
 
-                if "func_name" in expr_description:
-                    ### 今は自作関数のみを考えている
-                    arg_list = [
-                        arg_expr_part["text"] 
-                        if "text" in arg_expr_part else 
-                        expr_description_str_to_show[arg_expr_part["expr_id"]]["expr"]
-                        for arg_expr_part in expr_description["expr"]
-                    ]
-
-                    expr_str = ''.join([expr_description["func_name"], "(", *arg_list, ")"])
-
+                if expr_description["is_custom"]:
+                    description_str = expr_str
+                else:
                     description_part_list = [
                         arg_expr_part["text"] 
                         if "text" in arg_expr_part else
-                        expr_description_str_to_show[arg_expr_part["expr_id"]]["expr"]
+                        hover_comment_list[arg_expr_part["expr_id"]]["expr"]
                         for arg_expr_part in expr_description["description"]
                     ]
-
                     description_str = ''.join(description_part_list)
-                else:
-                    str_to_show_list: list[str] = []
-
-                    for expr_part in expr_description["expr"]:
-                        if "category" in expr_part:
-                            str_to_show_list.append(self.get_reference_expr_comments(expr_part, expr_description_str_to_show))
-                        elif "text" in expr_part:
-                            str_to_show_list.append(expr_part["text"])
-                        elif "macro" in expr_part: # 今はスカラー値のみを考えるが、後々、関数やifdefも考えられると良いかも
-                            str_to_show_list.append(expr_part["macro"])
-                        elif "operator" in expr_part:
-                            if "is_front_operator" in expr_part:
-                                if expr_part["is_front_operator"]:
-                                    str_to_show_list.append(f"{expr_part["operator"]}{expr_description_str_to_show[expr_part["operand_id"]]["expr"]}")
-                                else:
-                                    str_to_show_list.append(f"{expr_description_str_to_show[expr_part["operand_id"]]["expr"]}{expr_part["operator"]}")
-                            else:
-                                str_to_show_list.append(f"{expr_description_str_to_show[expr_part["left_operand_id"]]["expr"]} {expr_part["operator"]} {expr_description_str_to_show[expr_part["right_operand_id"]]["expr"]}")
-                        elif "addr_operator" in expr_part:
-                            str_to_show_list.append(f"{expr_part["addr_operator"]}{expr_description_str_to_show[expr_part["operand_id"]]["expr"]}")
-                        else: # expr_id
-                            str_to_show_list.append(expr_description_str_to_show[expr_part["expr_id"]]["expr"])
-
-                    expr_str = " ".join(str_to_show_list)
-
-                    '''
-                    ここで"||", "&&", "?"の演算子の処理を行う
-                    a || b の時はbが未処理なら"1"(aが真であるため), bが未処理でないならbool(b)で真偽(1, 0)を確かめ、その値をstr_for_evaluationリストに登録する
-                    a && b の時はbが未処理なら"0"(aが偽であるため), bが未処理でないならbool(b)で真偽(1, 0)を確かめ、その値をstr_for_evaluationリストに登録する
-                    c ? a : b の時はaが未処理ならbの値, bが未処理ならaの値をstr_for_evaluationリストに登録する
-                    未処理の計算式については、Noneをstr_for_evaluationに登録する
-                    '''
-                    description_to_show_list: list[str] = []
-                    for expr_part in expr_description["description"]:
-                        if "category" in expr_part:
-                            # 後々ここで値を取得できるようにする(send_eventによって明らかになっていく感じ)
-                            # description_to_show_list.append(f"{self.get_reference_expr_comments(expr_part, expr_description_str_to_show)}(={frame.EvaluateExpression(reference_description_base).GetValue()})")
-                            # description_to_show_list.append(f"{self.get_reference_expr_comments(expr_part, expr_description_str_to_show)}")
-                            pass
-                        elif "text" in expr_part:
-                            # description_to_show_list.append(expr_part["text"])
-                            pass
-                        elif "macro" in expr_part: # 今はスカラー値のみを考えるが、後々、関数やifdefも考えられると良いかも
-                            description_to_show_list.append(expr_part["macro"])
-                        # 型定義でdescriptionの方だけ取り除くのは面倒なので、ここでエラーを出させる
-                        elif "operator" in expr_part:
-                            sys.exit("description parts cannot include unary or binary part")
-                        elif "addr_operator" in expr_part:
-                            sys.exit("description parts cannot include address part")
-                        else: # expr_id
-                            description_to_show_list.append(expr_description_str_to_show[expr_part["expr_id"]]["description"])
-
-                    description_str = " ".join(description_to_show_list)
             else:
-                description_str += f"if {", ".join(condition_description_list)}, this part is executed" if ISENGLISH else f"もし、{", ".join(condition_description_list)}ならこの部分は実行されます"
-                
-            expr_description_str_to_show.append(
+                str_to_show_list: list[str] = []
+
+                for expr_part in expr_description["expr"]:
+                    if "category" in expr_part:
+                        str_to_show_list.append(self.get_reference_expr_comments(expr_part, hover_comment_list))
+                    elif "text" in expr_part:
+                        str_to_show_list.append(expr_part["text"])
+                    elif "macro" in expr_part: # 今はスカラー値のみを考えるが、後々、関数やifdefも考えられると良いかも
+                        str_to_show_list.append(expr_part["macro"])
+                    elif "operator" in expr_part:
+                        if "is_front_operator" in expr_part:
+                            if expr_part["is_front_operator"]:
+                                str_to_show_list.append(f"{expr_part["operator"]}{hover_comment_list[expr_part["operand_id"]]["expr"]}")
+                            else:
+                                str_to_show_list.append(f"{hover_comment_list[expr_part["operand_id"]]["expr"]}{expr_part["operator"]}")
+                        else:
+                            str_to_show_list.append(f"{hover_comment_list[expr_part["left_operand_id"]]["expr"]} {expr_part["operator"]} {hover_comment_list[expr_part["right_operand_id"]]["expr"]}")
+                    elif "addr_operator" in expr_part:
+                        str_to_show_list.append(f"{expr_part["addr_operator"]}{hover_comment_list[expr_part["operand_id"]]["expr"]}")
+                    else: # expr_id
+                        str_to_show_list.append(hover_comment_list[expr_part["expr_id"]]["expr"])
+
+                expr_str = " ".join(str_to_show_list)
+
+                '''
+                ここで"||", "&&", "?"の演算子の処理を行う
+                a || b の時はbが未処理なら"1"(aが真であるため), bが未処理でないならbool(b)で真偽(1, 0)を確かめ、その値をstr_for_evaluationリストに登録する
+                a && b の時はbが未処理なら"0"(aが偽であるため), bが未処理でないならbool(b)で真偽(1, 0)を確かめ、その値をstr_for_evaluationリストに登録する
+                c ? a : b の時はaが未処理ならbの値, bが未処理ならaの値をstr_for_evaluationリストに登録する
+                未処理の計算式については、Noneをstr_for_evaluationに登録する
+                '''
+                description_to_show_list: list[str] = []
+
+                for expr_part in expr_description["description"]:
+                    if "category" in expr_part:
+                        description_to_show_list.append(self.get_reference_expr_comments(expr_part, hover_comment_list))
+                    elif "text" in expr_part:
+                        description_to_show_list.append(expr_part["text"])
+                    elif "macro" in expr_part: # 今はスカラー値のみを考えるが、後々、関数やifdefも考えられると良いかも
+                        description_to_show_list.append(expr_part["macro"])
+                    # 型定義でdescriptionの方だけ取り除くのは面倒なので、ここでエラーを出させる
+                    elif "operator" in expr_part:
+                        sys.exit("description parts cannot include unary or binary part")
+                    elif "addr_operator" in expr_part:
+                        sys.exit("description parts cannot include address part")
+                    else: # expr_id
+                        # 計算説明文ではなく計算式を取り入れる
+                        description_to_show_list.append(hover_comment_list[expr_part["expr_id"]]["expr"])
+
+                description_str = " ".join(description_to_show_list)
+
+            expr = expr_str
+            description_explanation_part = (
+                f"if {", ".join(condition_description_list)}, this part is executed" 
+                if ISENGLISH else 
+                f"もし、{", ".join(condition_description_list)}ならこの部分は実行されます"
+            ) if len(condition_description_list) else description_str 
+
+            if description_explanation_part == expr:
+                description = f"get value of {expr}" if ISENGLISH else f"{expr}の値を取得"
+            else:
+                description = f"{expr} : {description_explanation_part}"
+
+            hover_comment_list.append(
                 HoverComment(
-                    expr = expr_str, 
-                    description = description_str
+                    description = description,
+                    expr = expr
                 )
             )
-        return expr_description_str_to_show
+                
+        return hover_comment_list
 
     def draw_string(self, x: int, y: int, string: str, color: pygame.Color, size: int | None = None):
         """文字列出力"""
@@ -5030,18 +5012,19 @@ class CodeElementWindow(Window):
         else:
             comments = PLAYER.analyzed_comments
             for i, hoverLink_info in enumerate(self.hoverLink_info_list):
-                if hoverLink_info[1].collidepoint(local_pos):
-                    # log_commentの内容は、プレイヤーが間違えた回数によって変える必要がある。
-                    if comments and i < len(comments["comments"]) and (comments["type"], comments["line"]) == self.comment_key:
-                        execution_and_result = comments["comments"][i]
-                        log_comment = execution_and_result["execution"]
-                        if (result_str := execution_and_result["result"]) is not None:
-                            log_comment = f"{log_comment}\f{result_str}"
-                        print(log_comment)
-                    else:
-                        log_comment = '\f'.join([f"{h["expr"]} : {h["description"]}" for h in self.hoverComment_list[i]])
-                    MSGWND.set(log_comment)
-                    return None
+                if not hoverLink_info[1].collidepoint(local_pos):
+                    continue
+
+                # log_commentの内容は、プレイヤーが間違えた回数によって変える必要がある。
+                if comments and i < len(comments["comments"]) and (comments["type"], comments["line"]) == self.comment_key:
+                    execution_and_result = comments["comments"][i]
+                    log_comment = execution_and_result["execution"]
+                    if (result_str := execution_and_result["result"]) is not None:
+                        log_comment = f"{log_comment}\f{result_str}"
+                else:
+                    log_comment = '\f'.join([h["description"] for h in self.hoverComment_list[i]])
+                MSGWND.set(log_comment)
+                return None
                 
             if 10 <= local_pos[0] <= self.rect[2] and self.y <= local_pos[1] <= self.rect[3]:
                 return 'scroll'
@@ -5072,7 +5055,10 @@ class CodeElementWindow(Window):
             sys.exit(f"no {latest_func_index} function is not found in layer {index}")
 
         return func_warp_group["func_warps"][latest_func_index]
-            
+
+class HoverComment(TypedDict):
+    description: str
+    expr: str           
 
 #                                                                                                                                 
 # 88888888ba  88                                                               88888888888                                        

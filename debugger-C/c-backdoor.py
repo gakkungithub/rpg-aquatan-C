@@ -33,6 +33,8 @@ class LoopLineInfo(TypedDict):
     top_edge: int
     bottom_edge: int
 
+# region LLDBのラッパーメソッド
+# region 計算式の文字列から値を取得するメソッド
 # EvaluateExpressionのラッパーメソッド
 def evaluate_expression_wrapper(frame: lldb.SBFrame, expression: str):
     if not isinstance((sb_value := frame.EvaluateExpression(expression)), lldb.SBValue):
@@ -48,6 +50,7 @@ def evaluate_expression_address(frame: lldb.SBFrame, expression: str) -> str:
     if not isinstance(result, int):
         return ""
     return str(hex(result))
+# endregion
 
 def get_thread(frame: lldb.SBFrame):
     sb_thread = frame.GetThread()
@@ -84,6 +87,7 @@ def dereference_sb_value(value: lldb.SBValue):
     if not isinstance(dereferenced_value, lldb.SBValue):
         sys.exit("invalid dereferenced SBValue is found")
     return dereferenced_value
+# endregion
 
 # 計算式解析ハンドラクラス
 class DynamicCommentHandler:
@@ -111,7 +115,7 @@ class DynamicCommentHandler:
 
         self.current_function_comment: FunctionComment | None = None
 
-    # 計算式そのものの文字列を取得する。その結果は解析中に動的に取得し、str_base (= 結果)のようにして表示メッセージを生成する
+    # 計算式そのものの文字列を取得する。その結果は解析中に動的に取得し、str_base (= 結果) のようにして表示メッセージを生成する
     def get_str_base(self, comments: list[Comment]):
         expr_str_base_list: list[str] = []
 
@@ -156,7 +160,7 @@ class DynamicCommentHandler:
         
         return expr_str_base_list
 
-    # 変数そのものの文字列を取得する
+    # 変数そのものの文字列を取得する (self.get_str_base内にて)
     def get_reference_str_base(self, expr_part: ScalarVariablePart | StructVariablePart | ArrayVariablePart, expr_str_to_show_by_id: list[str]):
         if expr_part["category"] == "scalar":
             # scalar variableの結果自体は取得する必要がない
@@ -497,11 +501,6 @@ class DynamicCommentHandler:
         
         return self.expr_str_to_show_by_id[index]
 
-    def get_current_function(self):
-        if self.current_function_comment is None:
-            sys.exit("current function comment is not found")
-        return self.current_function_comment["func_name"]
-
     def get_value_at_address(self, frame: lldb.SBFrame, addr_operand_part: AddressOperandPart) -> str | None:
         target = get_target(get_process(get_thread(frame)))
         result_type = addr_operand_part["result_type"]
@@ -533,6 +532,8 @@ class DynamicCommentHandler:
 
         return sb_value.GetValue()
 
+    # 関数の仮引数の計算式コメントを取得する
+    # この関数で得たコメントを実引数に設定する
     def get_arg_comment_of_current_function(self):
         if self.current_function_comment is None:
             sys.exit("current function comment is not found")
@@ -755,7 +756,7 @@ class WhileStatusHandler(DynamicNonVarStatusHandler):
 
         self.result = dynamic_comment_handler.get_result_bool(frame)
 
-    def get_next_function(self):
+    def get_next_function(self) -> tuple[DynamicCommentHandler, int]:
         return self.dynamic_condition, 0
 
     def get_skipped_functions(self):
@@ -845,8 +846,8 @@ class DoWhileStatusHandler(DynamicNonVarStatusHandler):
 
         self.result = dynamic_comment_handler.get_result_bool(frame)
 
-    def get_next_function(self):
-        return self.dynamic_condition
+    def get_next_function(self) -> tuple[DynamicCommentHandler, int]:
+        return self.dynamic_condition, 0
 
     def get_skipped_functions(self):
         return [self.dynamic_condition.skipped_function_list]
@@ -1002,7 +1003,7 @@ class ForStatusHandler(DynamicNonVarStatusHandler):
             else:
                 self.condition["result"] = True
 
-    def get_next_function(self):
+    def get_next_function(self) -> tuple[DynamicCommentHandler, int]:
         if self.initializer is not None:
             dynamic_comment_handler = self.initializer["dynamic_expr"]
         elif self.change is not None and self.change["dynamic_expr"] is not None:
@@ -1228,7 +1229,7 @@ class SwitchStatusHandler(DynamicNonVarStatusHandler):
                     self.matched_case = (i, case_expr["line"], result)
                     return
 
-    def get_next_function(self):
+    def get_next_function(self) -> tuple[DynamicCommentHandler, int]:
         return self.dynamic_condition, 0
 
     def get_skipped_functions(self):
@@ -1373,7 +1374,7 @@ class ExpressionStatusHandler(DynamicNonVarStatusHandler):
         
         self.dynamic_expr.set_expr_comments(frame)
 
-    def get_next_function(self):
+    def get_next_function(self) -> tuple[DynamicCommentHandler, int]:
         return self.dynamic_expr, 0
     
     def get_skipped_functions(self):
@@ -1434,7 +1435,7 @@ class ReturnStatusHandler(DynamicNonVarStatusHandler):
 
         self.result = result
 
-    def get_next_function(self):
+    def get_next_function(self) -> tuple[DynamicCommentHandler, int]:
         return self.dynamic_expr, 0
 
     def get_skipped_functions(self):
@@ -3075,20 +3076,22 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                             self.remove_line_loop_of_frame_by_return()
                             break
 
-                        if (current_expr_status_handler := self.get_expr_status_handler(False)) is not None:
-                            if (result := current_expr_status_handler.check_expr_automatically()) == "end":
-                                if isinstance(current_expr_status_handler, ReturnStatusHandler):
-                                    self.pop_top_expr_status_handler_dict()
-                                    return_value = current_expr_status_handler.result
-                                    self.remove_line_loop_of_frame_by_return()
-                                    break
+                        if (current_expr_status_handler := self.get_expr_status_handler(False)) is None:
+                            continue
 
-                                if isinstance(current_expr_status_handler,(WhileStatusHandler, DoWhileStatusHandler, ForStatusHandler)):
-                                    self.remove_line_loop(current_expr_status_handler.line)
-                                self.pop_expr_status_handler(False)
-                            elif result == "next_function":
-                                current_comment_w_index = current_expr_status_handler.get_next_function()
-                                current_comment_w_index[0].set_function_comment(self.analyze_next_function_in_skip())
+                        if (result := current_expr_status_handler.check_expr_automatically()) == "end":
+                            if isinstance(current_expr_status_handler, ReturnStatusHandler):
+                                self.pop_top_expr_status_handler_dict()
+                                return_value = current_expr_status_handler.result
+                                self.remove_line_loop_of_frame_by_return()
+                                break
+
+                            if isinstance(current_expr_status_handler,(WhileStatusHandler, DoWhileStatusHandler, ForStatusHandler)):
+                                self.remove_line_loop(current_expr_status_handler.line)
+                            self.pop_expr_status_handler(False)
+                        elif result == "next_function":
+                            current_comment_w_index = current_expr_status_handler.get_next_function()
+                            current_comment_w_index[0].set_function_comment(self.analyze_next_function_in_skip())
 
                     current_comment_handler.set_function_comment(return_value)
                     self.event_sender(
@@ -3134,9 +3137,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
                     self.set_next_line(send_event, func_warp["line"], is_func_entry = True)
 
-                    self.event_sender(
-                        send_event
-                    )
+                    self.event_sender(send_event)
 
                     self.dynamic_comment_handler_being_checked.append(current_comment_handler)
                     back_line_number = self.line_number

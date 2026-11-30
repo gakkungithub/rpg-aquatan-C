@@ -1,12 +1,9 @@
-start,102_functions_condition,25, 58
-itemget, 102_functions_condition,28, 59,battery
-itemget, 102_functions_condition,37, 55,obstacle_dist
-itemget, 102_functions_condition,31, 49,mode
-itemget, 102_functions_condition,20, 43,action
-itemget, 102_functions_condition,20, 43,action
-jump, 102_functions_condition,35, 67
-itemget, 102_functions_condition,38, 71,score
-jump, 102_functions_condition,48, 65
-jump, 102_functions_condition,56, 58
-jump, 102_functions_condition,52, 55
-end, 102_functions_condition,53, 54
+start,102_functions_condition,37, 35
+itemget, 102_functions_condition,33, 35,battery
+itemget, 102_functions_condition,31, 32,obstacle_dist
+itemget, 102_functions_condition,19, 23,mode
+itemget, 102_functions_condition,10, 18,action
+itemget, 102_functions_condition,10, 18,action
+jump, 102_functions_condition,46, 24
+itemget, 102_functions_condition,50, 22,score
+jump, 102_functions_condition,59, 15
