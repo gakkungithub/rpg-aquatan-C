@@ -850,14 +850,16 @@ def main():
                             dy = event.pos[1] - codeElementWindow_scroll_mouse_pos[1]
                             dx = event.pos[0] - codeElementWindow_scroll_mouse_pos[0]
                             crnt_codeElementWindow = PLAYER.codeElementWindow_list[PLAYER.codeElementWindow_index]
-                            if dy < 0 and not crnt_codeElementWindow.is_bottom_edge:
+
+                            if dy < 0:
+                                crnt_codeElementWindow.offset_y = max(crnt_codeElementWindow.offset_y+dy, crnt_codeElementWindow.initial_offset_y)
+                            elif dy >= 0 and not crnt_codeElementWindow.is_bottom_edge:
                                 crnt_codeElementWindow.offset_y += dy
-                            elif dy >= 0:
-                                crnt_codeElementWindow.offset_y = min(crnt_codeElementWindow.offset_y+dy, 10)
-                            if dx < 0 and not crnt_codeElementWindow.is_right_edge:
+                            if dx < 0:
+                                crnt_codeElementWindow.offset_x = max(crnt_codeElementWindow.offset_x+dx, crnt_codeElementWindow.initial_offset_x)
+                            elif dx >= 0 and not crnt_codeElementWindow.is_right_edge:
                                 crnt_codeElementWindow.offset_x += dx
-                            elif dx >= 0:
-                                crnt_codeElementWindow.offset_x = min(crnt_codeElementWindow.offset_x+dx, 10)
+
                             codeElementWindow_scroll_mouse_pos = event.pos          
                     elif programCodeWindow_scroll_mouse_pos is None and itemWindow_expand_mouse_pos is None and itemWindow_scroll_mouse_pos is None and controllerGuideWindow_scroll_mouse_pos is None and logWindow_scroll_mouse_pos is None:
                         cmd = BTNWND.is_clicked(pygame.mouse.get_pos())
@@ -4598,7 +4600,7 @@ class CodeElementWindow(Window):
     def __init__(self, comment_window_info: CommentWindowInfo, location: tuple[str, str, int, str | None], execution_info: ExecutionInfo | None = None):
         # 300は右ウィンドウのサイズに合わせている(後々変えるかを考える)。200は適当
         Window.__init__(self, pygame.Rect(SCR_WIDTH // 5 + 10, 10, SCR_WIDTH // 5 * 4 - 300 - 20, 200), 18)
-        
+
         self.location = CheckedFuncLocation(*location)
         self.comment_key = (execution_info["type"], execution_info["line"]) if execution_info else None
         
@@ -4608,13 +4610,18 @@ class CodeElementWindow(Window):
         self.right_arrow, _ = self.font.render("▶", (255, 255, 255, 255))
         self.left_rect = self.left_arrow.get_rect(center=(20, 140))
         self.right_rect = self.right_arrow.get_rect(center=(476, 140))
-        
-        self.offset_x = 50
+
+        self.separator_line_info: tuple[tuple[int, int], tuple[int, int], int] | None = None
+
+        self.offset_x = 10
         self.offset_y = self.set_expression_comment(
             comment_window_info["detail"], 
             comment_window_info["hover"],
             execution_info["type"] if execution_info is not None else ""
         )
+
+        self.initial_offset_x = self.offset_x
+        self.initial_offset_y = self.offset_y
         
         self.is_bottom_edge = True
         self.is_right_edge = True
@@ -4632,7 +4639,7 @@ class CodeElementWindow(Window):
         self.baseComment_info_list: list[tuple[pygame.Surface, pygame.Rect]] = []
         self.hoverComment_list = [self.get_hover_comment(h) for h in hover]
 
-        x, y = 50, 10
+        x, y = 10, 10
         # 各行（'+'区切り）を処理
 
         for i, comment_by_line in enumerate(detail):
@@ -4668,7 +4675,7 @@ class CodeElementWindow(Window):
             y = base_rect.bottom + 4
             # 最後の要素でなければ「かつ」を追加して改行
             if comment_type == "if" and i < len(detail) - 1:
-                x = 50
+                x = 10
                 if comment_type == "for_change":
                     continue
                 and_surf, _ = self.font.render("AND" if ISENGLISH else "かつ", self.WHITE)
@@ -4676,19 +4683,19 @@ class CodeElementWindow(Window):
                 self.baseComment_info_list.append((and_surf, and_rect))
                 y = and_rect.bottom + 4
             elif comment_type in ("break", "continue", "return"):
-                x = 50
+                x = 10
                 next_surf, _ = self.font.render("then, you can get in" if ISENGLISH else "この先に進むと次の処理に移行します", self.WHITE)
                 next_rect = next_surf.get_rect(topleft=(x, y))
                 self.baseComment_info_list.append((next_surf, next_rect))
                 y = next_rect.bottom + 4
             elif comment_type in ("for_initializer", "for_change") or (comment_type == "do_while" and len(hover) == 0):
-                x = 50
+                x = 10
                 end_surf, _ = self.font.render("then, you can get in" if ISENGLISH else "先に進みます", self.WHITE)
                 end_rect = end_surf.get_rect(topleft=(x, y))
                 self.baseComment_info_list.append((end_surf, end_rect))
                 y = end_rect.bottom + 4        
             elif comment_type in ("if", "while", "do_while", "for", "switch"):
-                x = 50
+                x = 10
                 end_surf, _ = self.font.render("then, you can get in" if ISENGLISH else "ならこの先に進みます", self.WHITE)
                 end_rect = end_surf.get_rect(topleft=(x, y))
                 self.baseComment_info_list.append((end_surf, end_rect))
@@ -4697,7 +4704,12 @@ class CodeElementWindow(Window):
                 # print(comment_type)
                 pass
 
-        return y
+        # pygame.draw.line(surface, color, start, end, width)
+        if y != 10:
+            self.separator_line_info = ((10, y+4), (self.rect[2]-10, y+4), 4)
+            return y + 12
+        else:
+            return y
 
     def get_reference_hover_comment(self, expr_part: ScalarVariablePart | StructVariablePart | ArrayVariablePart, expr_str_to_show_by_id: dict[int, str]):
         if expr_part["category"] == "scalar":
@@ -4867,7 +4879,7 @@ class CodeElementWindow(Window):
         if size:
             self.font.size = self.font_size
 
-    def draw_arrow(self, surface, color, start, end, width=3, arrow_size=10):
+    def draw_arrow(self, surface: pygame.Surface, color: pygame.Color, start: tuple[int, int], end: tuple[int, int], width: int = 3, arrow_size: int = 10):
         # 直線を描画
         pygame.draw.line(surface, color, start, end, width)
 
@@ -4906,24 +4918,11 @@ class CodeElementWindow(Window):
         func_pos_list: list[tuple[int, int]] = []
 
         if any(func_group is not None and len(func_group) != 0 for func_group in self.func_groups):
-            self.draw_string(offset_x, offset_y, "FUNCTION" if ISENGLISH else "関数", self.CYAN, 20)
+            if self.separator_line_info is not None:
+                start, end, width = self.separator_line_info
+                pygame.draw.line(self.surface, pygame.Color(255, 255, 255, 255), start, end, width)
+            self.draw_string(offset_x, offset_y, "LIST OF FUNCTIONS" if ISENGLISH else "関数一覧", self.CYAN, 20)
             offset_y += 24
-
-        # class ArgInfo(TypedDict):
-        #     type: str
-        #     line: int
-
-        # ''' 
-        # nameは関数の名前, x,yはワープ先の位置, argsは引数の名前をキー、その引数の情報を値とする辞書, lineは遷移元の行番, 
-        # childrenは当関数に内包されている関数の数 (例: func1(func2+func3, func4)の場合は、引数に使われているfunc2~func4の総数の3になる) 
-        # '''
-        # class FuncWarp(TypedDict):
-        #     name: str
-        #     x: int
-        #     y: int
-        #     args: dict[str, ArgInfo]
-        #     line: int
-        #     children: int
 
         func_index = 0
         for i, func_groups in enumerate(self.func_groups):
@@ -4931,7 +4930,7 @@ class CodeElementWindow(Window):
                 continue
 
             self.draw_string(offset_x, offset_y, func_groups["name"], self.CYAN)
-            offset_y += self.font_size
+            offset_y += (self.font_size + 4)
 
             checked_funcs = checked_funcs_group[i] if i < len(checked_funcs_group) else []
             len_checked_funcs = len(checked_funcs)
@@ -5002,12 +5001,12 @@ class CodeElementWindow(Window):
             self.surface.blit(self.left_arrow, self.left_rect)
             self.surface.blit(self.right_arrow, self.right_rect)
 
-        if not self.is_bottom_edge and offset_y <= self.rect[3]:
+        if offset_y <= self.rect[3]:
             self.is_bottom_edge = True
         else:
             self.is_bottom_edge = False
         
-        if not self.is_right_edge and right_edge <= self.rect[2]:
+        if right_edge <= self.rect[2]:
             self.is_right_edge = True
         else:
             self.is_right_edge = False

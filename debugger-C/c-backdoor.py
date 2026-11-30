@@ -89,6 +89,7 @@ def dereference_sb_value(value: lldb.SBValue):
     return dereferenced_value
 # endregion
 
+# region 計算式解析に関するクラス
 # 計算式解析ハンドラクラス
 class DynamicCommentHandler:
     def __init__(self, comments: list[Comment], side_effect_values: dict[str, SideEffectValue] | None = None):
@@ -725,8 +726,10 @@ class IfStatusHandler(DynamicNonVarStatusHandler):
                 result = f"so, the {i+1}th condition is False" if self.is_english else f"ゆえに、{i+1}番目の条件は偽です"
 
             comments.append(
-                execution=execution,
-                result=result
+                ExecutionAndResult(
+                    execution = execution,
+                    result = result
+                )
             )
 
             if is_scanning_currently:
@@ -898,7 +901,6 @@ class DoWhileStatusHandler(DynamicNonVarStatusHandler):
                 )
             ]
         )
-
 
 
 class ForStatusHandler(DynamicNonVarStatusHandler):
@@ -1323,7 +1325,6 @@ class SwitchStatusHandler(DynamicNonVarStatusHandler):
             ]
         )
 
-
 class CaseStatus(TypedDict):
     case_expr: list[Comment]
     dynamic_case_expr: DynamicCommentHandler
@@ -1505,7 +1506,7 @@ class ReturnStatusHandler(DynamicNonVarStatusHandler):
 class SideEffectValue(TypedDict):
     current_value_str: str
     result_value_str: str | None
-
+# endregion
 
 def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
     # エラーハンドリング
