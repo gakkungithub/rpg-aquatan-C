@@ -7,7 +7,6 @@ class CommentWindowInfo(TypedDict):
     detail: list[list[str]]
     hover: list[list[ExprDescription]]
     func_groups: list[FuncWarpGroup | None]
-    type: str
 
 # typeは型情報, lineは引数の宣言位置
 class ArgInfo(TypedDict):

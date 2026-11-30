@@ -42,7 +42,6 @@ class TempCommentWindowInfo(TypedDict):
     detail: list[list[str]]
     hover: list[list[Comment]]
     func_groups: list[FuncReferenceGroup | None]
-    type: str
 
 class TempExpressionDetail(TypedDict):
     expr: TempCommentWindowInfo
@@ -559,8 +558,7 @@ class MapInfo:
                     func_warps = self.create_func_warp(func_group["func"])
                 ) if func_group else None
                 for func_group in temp_comment_window_info["func_groups"]
-            ],
-            type = temp_comment_window_info["type"]
+            ]
         )
 
     def create_treasure_event_info(self, treasure: Treasure):
@@ -1170,7 +1168,6 @@ class BitMapGenerator:
                     from_nodeID, 
                     to_nodeID, 
                     self.create_comment_window_info(
-                        "cond-check",
                         detail=[
                             [f"move to label {labelName}"] 
                             if self.is_english else 
@@ -1228,7 +1225,6 @@ class BitMapGenerator:
                 ) if len(expr_node_info["funcs"]) else None
 
                 comment_window_info = self.create_comment_window_info(
-                    "cond-check",
                     detail = [
                         [f"{self.get_node_label(nodeID)}", f"of line {cond_line} is true"] 
                         if self.is_english else 
@@ -1278,7 +1274,6 @@ class BitMapGenerator:
                         crnt_room_nodeID, 
                         to_nodeID, 
                         condition_comment_window_info = self.create_comment_window_info(
-                            "cond-check", 
                             detail = [
                                 [f"{self.get_node_label(nodeID)}", f"of line {cond_line} is false"] 
                                 if self.is_english else 
@@ -1298,7 +1293,6 @@ class BitMapGenerator:
                         crnt_room_nodeID, 
                         to_nodeID, 
                         comment_window_info = self.create_comment_window_info(
-                            "cond-check", 
                             detail=[
                                 [f"{self.get_node_label(nodeID)}", f"of line {cond_line} is false"] 
                                 if self.is_english else 
@@ -1323,7 +1317,6 @@ class BitMapGenerator:
                         crnt_room_nodeID, 
                         to_nodeID,
                         condition_comment_window_info = self.create_comment_window_info(
-                            "cond-check", 
                             detail = [
                                 [f"{self.get_node_label(nodeID)}", f"of line {expr_node_info["line"]} is false"] 
                                 if self.is_english else 
@@ -1382,7 +1375,6 @@ class BitMapGenerator:
                             crnt_room_nodeID, 
                             to_nodeID,
                             self.create_comment_window_info(
-                                "cond-check",
                                 detail = [
                                     ["do-while", f"of line {expr_node_info["line"]} is true"] 
                                     if self.is_english else 
@@ -1400,7 +1392,6 @@ class BitMapGenerator:
                             crnt_room_nodeID, 
                             to_nodeID, 
                             self.create_comment_window_info(
-                                "cond-check",
                                 detail = [
                                     ["do-while", f"of line {expr_node_info["line"]} is false"] 
                                     if self.is_english else 
@@ -1571,7 +1562,6 @@ class BitMapGenerator:
                     ]
 
                     comment_window_info = self.create_comment_window_info(
-                        "cond-check",
                         detail = condition_detail_list, 
                         hover = hover,
                         func_reference_group = func_reference_group
@@ -1599,7 +1589,6 @@ class BitMapGenerator:
 
                 if end_nodeID is not None:
                     comment_window_info = self.create_comment_window_info(
-                        "cond-check",
                         detail = [
                             ["switch condition", f"of line {switch_expr_node_info["line"]} is not true for any cases"]
                         ] 
@@ -1739,7 +1728,6 @@ class BitMapGenerator:
                     nodeID, 
                     to_nodeID, 
                     self.create_comment_window_info(
-                        "cond-check",
                         detail = [
                             [condition_type, f"of line {expr_node_info["line"]} is {"true" if is_true else "false"}"]
                         ] 
@@ -1787,7 +1775,6 @@ class BitMapGenerator:
             # for(A; B; C) について、Cがある場合　と　それ以外 (forでCがない場合と、whileの場合)で区別する
             if (change_expr_node_info := self.get_expr_node_info(nodeID)) is not None:
                 comment_window_info = self.create_comment_window_info(
-                    "cond-in-change",
                     detail = [
                         [f"if next is check of {self.get_node_label(loopBackID)}", f"in line {loop_back_line}"], 
                         ["execute", f"of line {loop_back_line}"]
@@ -1831,7 +1818,6 @@ class BitMapGenerator:
                 set_sys_exit_error_msg("our game does not accept void function yet")
 
             comment_window_info = self.create_comment_window_info(
-                "end",
                 detail = [
                     ["get a return value executing", f"of line {expr_node_info["line"]}"]
                     if self.is_english else 
@@ -1916,7 +1902,6 @@ class BitMapGenerator:
                 )
 
                 comment_window_info = self.create_comment_window_info(
-                    "cond-in",
                     detail = [
                         [f"if next is initializer of for statement", f"in line {initializer_expr_node_info["line"]}"]
                     ]
@@ -2062,7 +2047,6 @@ class BitMapGenerator:
                         crnt_room_nodeID, 
                         loopBackID, 
                         self.create_comment_window_info(
-                            "end",
                             detail = [
                                 ["exit from the current loop statement by continue"] 
                                 if self.is_english else 
@@ -2086,8 +2070,7 @@ class BitMapGenerator:
                         crnt_room_nodeID, 
                         next_nodeID, 
                         self.create_comment_window_info(
-                            "end",
-                            [
+                            detail = [
                                 ["exit from the current loop statement by continue"] 
                                 if self.is_english else 
                                 ["continueで現在のループから脱出します"]
@@ -2109,7 +2092,6 @@ class BitMapGenerator:
                     crnt_room_nodeID, 
                     next_nodeID,
                     self.create_comment_window_info(
-                        "end",
                         detail = [
                             [
                                 "exit from the current loop statement by break" 
@@ -2157,7 +2139,6 @@ class BitMapGenerator:
                 crnt_room_nodeID, 
                 trueNodeID,
                 self.create_comment_window_info(
-                    "cond-check",
                     detail = [
                         [f"the first do-while loop begins from line {line}"] 
                         if self.is_english else 
@@ -2256,7 +2237,6 @@ class BitMapGenerator:
                 crnt_room_nodeID, 
                 TempExpressionDetail(
                     expr = self.create_comment_window_info(
-                        "exps",
                         detail = [
                             ["execute", f"of line {expr_line}"] 
                             if self.is_english else 
@@ -2692,20 +2672,18 @@ class BitMapGenerator:
         self.only_room_map = 1 - check_map
 
     # 引数は空リストになるものが多いので、デフォルト値を設定できるようにしている
-    def create_comment_window_info(self, info_type: str, detail: list[list[str]] | None = None, hover: list[list[Comment]] | None = None, func_reference_group: FuncReferenceGroup | None = None, base_comment_window_info: TempCommentWindowInfo | None = None) -> TempCommentWindowInfo:
+    def create_comment_window_info(self, detail: list[list[str]] | None = None, hover: list[list[Comment]] | None = None, func_reference_group: FuncReferenceGroup | None = None, base_comment_window_info: TempCommentWindowInfo | None = None) -> TempCommentWindowInfo:
         if base_comment_window_info:
             comment_window_info = TempCommentWindowInfo(
                 detail = base_comment_window_info["detail"] + (detail or []), 
                 hover = base_comment_window_info["hover"]+ (hover or []),
-                func_groups = [*base_comment_window_info["func_groups"], func_reference_group],
-                type = info_type
+                func_groups = [*base_comment_window_info["func_groups"], func_reference_group]
             )
         else:
             comment_window_info = TempCommentWindowInfo(
                 detail = detail or [], 
                 hover = hover or [],
-                func_groups = [func_reference_group],
-                type = info_type
+                func_groups = [func_reference_group]
             )
 
         # デバッグ用に要素の中身が正しいか確認する

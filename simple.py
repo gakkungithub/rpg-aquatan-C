@@ -4596,8 +4596,7 @@ class CodeElementWindow(Window):
     WHITE = (255, 255, 255, 255)
 
     def __init__(self, comment_window_info: CommentWindowInfo, location: tuple[str, str, int, str | None], execution_info: ExecutionInfo | None = None):
-        # 300は右ウィンドウのサイズに合わせている(後々変えるかを考える)
-        # 200は適当
+        # 300は右ウィンドウのサイズに合わせている(後々変えるかを考える)。200は適当
         Window.__init__(self, pygame.Rect(SCR_WIDTH // 5 + 10, 10, SCR_WIDTH // 5 * 4 - 300 - 20, 200), 18)
         
         self.location = CheckedFuncLocation(*location)
@@ -4613,15 +4612,22 @@ class CodeElementWindow(Window):
         self.offset_x = 50
         self.offset_y = self.set_expression_comment(
             comment_window_info["detail"], 
-            comment_window_info["hover"], 
-            comment_window_info["type"]
+            comment_window_info["hover"],
+            execution_info["type"] if execution_info is not None else ""
         )
         
         self.is_bottom_edge = True
         self.is_right_edge = True
         self.show()
 
-    def set_expression_comment(self, detail: list[list[str]], hover: list[list[Comment]], comment_type: str):
+    def set_expression_comment(
+            self, detail: list[list[str]], hover: list[list[Comment]], 
+            comment_type: Literal[
+                "if", "while", "do_while", 
+                "for", "for_initializer", "for_change", 
+                "switch", "continue", "break", "expression", "return"
+            ] | Literal[""]
+        ):
         self.hoverLink_info_list: list[tuple[pygame.Surface, pygame.Rect, pygame.Rect]] = []
         self.baseComment_info_list: list[tuple[pygame.Surface, pygame.Rect]] = []
         self.hoverComment_list = [self.get_hover_comment(h) for h in hover]
@@ -4642,9 +4648,11 @@ class CodeElementWindow(Window):
                     continue
 
                 cond_surf, _ = self.font.render(
-                    ("EXP ▷" if ISENGLISH else "計算式 ▷") 
-                    if comment_type == "exps" or (comment_type == "cond-in-change" and i == 1) else 
-                    ("Cond ▷" if ISENGLISH else "条件 ▷"), 
+                    (
+                        ("EXP ▷" if ISENGLISH else "計算式 ▷") 
+                        if comment_type == "expression" or (comment_type == "for_change" and i == 1) else 
+                        ("Cond ▷" if ISENGLISH else "条件 ▷")
+                    ), 
                     self.HOVER_TEXT_COLOR
                 )
                 text_rect = cond_surf.get_rect(topleft=(x+6, y))
@@ -4659,32 +4667,35 @@ class CodeElementWindow(Window):
 
             y = base_rect.bottom + 4
             # 最後の要素でなければ「かつ」を追加して改行
-            if i < len(detail) - 1:
+            if comment_type == "if" and i < len(detail) - 1:
                 x = 50
-                if comment_type == "cond-in-change":
+                if comment_type == "for_change":
                     continue
                 and_surf, _ = self.font.render("AND" if ISENGLISH else "かつ", self.WHITE)
                 and_rect = and_surf.get_rect(topleft=(x, y))
                 self.baseComment_info_list.append((and_surf, and_rect))
                 y = and_rect.bottom + 4
-            elif comment_type == "end":
+            elif comment_type in ("break", "continue", "return"):
                 x = 50
                 next_surf, _ = self.font.render("then, you can get in" if ISENGLISH else "この先に進むと次の処理に移行します", self.WHITE)
                 next_rect = next_surf.get_rect(topleft=(x, y))
                 self.baseComment_info_list.append((next_surf, next_rect))
                 y = next_rect.bottom + 4
-            elif comment_type in ("cond-in", "cond-in-change"):
+            elif comment_type in ("for_initializer", "for_change") or (comment_type == "do_while" and len(hover) == 0):
                 x = 50
                 end_surf, _ = self.font.render("then, you can get in" if ISENGLISH else "先に進みます", self.WHITE)
                 end_rect = end_surf.get_rect(topleft=(x, y))
                 self.baseComment_info_list.append((end_surf, end_rect))
                 y = end_rect.bottom + 4        
-            elif comment_type == "cond-check":
+            elif comment_type in ("if", "while", "do_while", "for", "switch"):
                 x = 50
                 end_surf, _ = self.font.render("then, you can get in" if ISENGLISH else "ならこの先に進みます", self.WHITE)
                 end_rect = end_surf.get_rect(topleft=(x, y))
                 self.baseComment_info_list.append((end_surf, end_rect))
                 y = end_rect.bottom + 4
+            else:
+                # print(comment_type)
+                pass
 
         return y
 
@@ -4841,7 +4852,10 @@ class CodeElementWindow(Window):
                     expr = expr
                 )
             )
-                
+
+        if len(hover_comment_list) == 0:
+            sys.exit("one or more hover comments have to be contained")
+        
         return hover_comment_list
 
     def draw_string(self, x: int, y: int, string: str, color: pygame.Color, size: int | None = None):
@@ -5022,7 +5036,10 @@ class CodeElementWindow(Window):
                     if (result_str := execution_and_result["result"]) is not None:
                         log_comment = f"{log_comment}\f{result_str}"
                 else:
-                    log_comment = '\f'.join([h["description"] for h in self.hoverComment_list[i]])
+                    # 今は最終exprを表示するようにしているが、ng行動の回数に応じてdescriptionなども表示できるようにする?
+                    # log_comment = '\f'.join([h["description"] for h in self.hoverComment_list[i]])
+                    log_comment = self.hoverComment_list[i][-1]["expr"]
+
                 MSGWND.set(log_comment)
                 return None
                 
@@ -5123,8 +5140,7 @@ class Treasure(Event):
             comment_window_info = CommentWindowInfo(
                 detail = [],
                 hover = [],
-                func_groups = func_groups,
-                type = ""
+                func_groups = func_groups
             ),
             location = (mapname, self.func, start, name)
         ) if any(func_group is not None for func_group in func_groups) else None

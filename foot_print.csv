@@ -1,9 +1,10 @@
-start,102_functions_condition,37, 35
-itemget, 102_functions_condition,33, 35,battery
-itemget, 102_functions_condition,31, 32,obstacle_dist
-itemget, 102_functions_condition,19, 23,mode
-itemget, 102_functions_condition,10, 18,action
-itemget, 102_functions_condition,10, 18,action
-jump, 102_functions_condition,46, 24
-itemget, 102_functions_condition,50, 22,score
-jump, 102_functions_condition,59, 15
+start,103_loops,4, 89
+itemget, 103_loops,5, 88,base_calorie
+itemget, 103_loops,13, 81,total
+itemget, 103_loops,22, 77,days
+itemget, 103_loops,16, 70,i
+jump, 103_loops,32, 66
+itemget, 103_loops,40, 60,goal
+itemget, 103_loops,50, 54,exercise
+itemget, 103_loops,46, 43,session
+end, 103_loops,52, 37
