@@ -118,7 +118,10 @@ class DynamicCommentHandler:
 
     # 計算式そのものの文字列を取得する。その結果は解析中に動的に取得し、str_base (= 結果) のようにして表示メッセージを生成する
     def get_str_base(self, comments: list[Comment]):
+        # ここで副作用expr_partのidと被演算子の関係を取得しておく
         expr_str_base_list: list[str] = []
+
+        self.side_effect_operand_map: dict[int, int] = {}
 
         for comment in comments:
             expr_description = comment["comment"]
@@ -149,8 +152,10 @@ class DynamicCommentHandler:
                                 if expr_part["is_front_operator"] else 
                                 f"{expr_str_base_list[expr_part["operand_id"]]}{expr_part["operator"]}" # 後置
                             )
+                            self.side_effect_operand_map[expr_part["operand_id"]] = comment["id"]
                         else:
                             expr_str_base = f"{expr_str_base_list[expr_part["left_operand_id"]]} {expr_part["operator"]} {expr_str_base_list[expr_part["right_operand_id"]]}"
+                            self.side_effect_operand_map[expr_part["left_operand_id"]] = comment["id"]
                         expr_str_base_list_by_part.append(expr_str_base)
                     elif "addr_operator" in expr_part:
                         expr_str_base_list_by_part.append(f"{expr_part["addr_operator"]}{expr_str_base_list[expr_part["operand_id"]]}")
@@ -245,8 +250,11 @@ class DynamicCommentHandler:
                 for expr_part in expr_description["expr"]:
                     if "category" in expr_part:
                         reference_str_base, reference_str_to_show = self.get_reference_expr_comments(expr_part, frame)
-                        result_str_to_show = self.get_variable_value(frame, reference_str_base, expr_part["value_type"])
-                        str_for_evaluation_list.append(result_str_to_show)
+                        result_str_to_show, is_pointer = self.get_variable_value(frame, reference_str_base, expr_part["value_type"])
+                        if is_pointer:
+                            str_for_evaluation_list.append(result_str_to_show)
+                        else:
+                            str_for_evaluation_list.append(reference_str_base)
                         str_to_show_list.append(f"<{reference_str_to_show}>(={result_str_to_show})")
                     elif "text" in expr_part:
                         if expr_part["text"] in ("||", "&&", "?"):
@@ -387,9 +395,23 @@ class DynamicCommentHandler:
                     else:
                         sys.exit("error in ? condition")
                 else:
-                    if None in str_for_evaluation_list:
-                        sys.exit("all expression parts have to be calculated")
-                    str_for_evaluation: str = " ".join(str_for_evaluation_list)
+                    str_for_evaluation_list_wo_None: list[str] = []
+                    if comment["id"] not in self.side_effect_operand_map and len(self.side_effect_values):
+                        for str_for_evaluation in str_for_evaluation_list:
+                            if str_for_evaluation is None:
+                                sys.exit("all expression parts have to be calculated")
+                            
+                            if (str_for_evaluation_w_side_effect := self.side_effect_values.get(str_for_evaluation)):
+                                str_for_evaluation_list_wo_None.append(str_for_evaluation_w_side_effect["current_value_str"])
+                            else:
+                                str_for_evaluation_list_wo_None.append(str_for_evaluation)
+                    else:
+                        for str_for_evaluation in str_for_evaluation_list:
+                            if str_for_evaluation is None:
+                                sys.exit("all expression parts have to be calculated")
+                            
+                            str_for_evaluation_list_wo_None.append(str_for_evaluation)
+                    str_for_evaluation = " ".join(str_for_evaluation_list_wo_None)
 
             if comment["expr_type"].count('*') + comment["expr_type"].count('['):
                 self.expr_result_by_id[self.index_scanned_currently] = evaluate_expression_address(frame, str_for_evaluation)
@@ -449,7 +471,7 @@ class DynamicCommentHandler:
             reference_w_result = ''.join([reference_top_w_result, *reference_index_to_show_list])
         return reference, reference_w_result
 
-    def get_variable_value(self, frame: lldb.SBFrame, reference_str_base: str, value_type: str) -> str | None:
+    def get_variable_value(self, frame: lldb.SBFrame, reference_str_base: str, value_type: str) -> tuple[str | None, bool]:
         data_value = frame.FindVariable(reference_str_base)
 
         if not (isinstance(data_value, lldb.SBValue) and data_value.IsValid()):
@@ -465,7 +487,7 @@ class DynamicCommentHandler:
         result_value = data_value.GetValue()
 
         if pointer_count == 0 or result_value is not None:
-            return result_value
+            return result_value, False
 
         pointee = data_value
         for _ in range(pointer_count):
@@ -479,7 +501,7 @@ class DynamicCommentHandler:
             if not pointee.IsValid():
                 sys.exit("invalid dereferenced SBValue is found")
 
-        return str(hex(pointee.GetValueAsUnsigned()))
+        return str(hex(pointee.GetValueAsUnsigned())), True
     
     def get_expr_result(self, index: int = -1):
         if index >= len(self.expr_result_by_id):
@@ -974,7 +996,6 @@ class ForStatusHandler(DynamicNonVarStatusHandler):
             if self.initializer is not None or self.required_var_list is not None:
                 sys.exit("initializer or var_initializer have to be already done")
             
-            # is_initializer is True = 条件部に戻ってきた → その前に更新式の解析を行う
             if self.change is not None:
                 # 戻ってきた直後には更新式がないので生成する
                 if self.change["dynamic_expr"] is None:
@@ -996,8 +1017,11 @@ class ForStatusHandler(DynamicNonVarStatusHandler):
                 for value in dynamic_comment_handler.side_effect_values.values():
                     value["current_value_str"] = value["result_value_str"]
                     value["result_value_str"] = None
+
+                print("side_effect:", dynamic_comment_handler.side_effect_values)
             
             if (dynamic_comment_handler := self.condition["dynamic_expr"]):
+                print("side effect of condition expression:", dynamic_comment_handler.side_effect_values)
                 if dynamic_comment_handler.set_expr_comments(frame):
                     return
                 
@@ -2887,19 +2911,16 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 expr_status_handler.condition["is_check_completed"] = False
                 expr_status_handler.condition["result"] = None
 
-            if not is_end:
+            if is_end:
+                expr_status_handler.analyze_comment(self.frame)
+            else:
                 if isinstance(expr_status_handler, ReturnStatusHandler):
                     expr_status_handler.analyze_comment_before_end_of_program(self.frame, self.thread)
                     return None
                 else:
+                    # StepIntoの後に解析してしまうと副作用前の計算結果を解析できなくなってしまうので先に解析する
+                    expr_status_handler.analyze_comment(self.frame)
                     self.thread.StepInto()
-
-            # if isinstance(expr_status_handler, ReturnStatusHandler) and expr_status_handler.dynamic_expr.is_analysis_potentially_completed():
-            #     self.thread.StepOut()
-            # elif not is_end:
-            #     self.thread.StepInto()
-
-            expr_status_handler.analyze_comment(self.frame)
             
             # ここでswitch文の下処理(defaultの場合)を行う
             if isinstance(expr_status_handler, SwitchStatusHandler):
@@ -3635,8 +3656,6 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 parser = argparse.ArgumentParser(description='for the c-backdoor')
 # ベース名を取得
 parser.add_argument('--name', type=str, required=True, help='string')
-parser.add_argument('--lines', type=str, required=True, help='string')
-parser.add_argument('--events', type=str, required=True, help='string')
 parser.add_argument('--english', action='store_true', help='Enable english mode')
 
 # 引数を解析

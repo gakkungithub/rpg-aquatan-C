@@ -1,9 +1,10 @@
-start,102_functions_condition,18, 49
-itemget, 102_functions_condition,19, 46,battery
-itemget, 102_functions_condition,25, 42,obstacle_dist
-itemget, 102_functions_condition,34, 38,mode
-itemget, 102_functions_condition,28, 34,action
-jump, 102_functions_condition,17, 36
-moveout, 102_functions_condition,46, 35
-itemget, 102_functions_condition,28, 34,action
+start,105_pointer,57, 65
+itemget, 105_pointer,54, 69,data
+itemget, 105_pointer,53, 60,p
+itemget, 105_pointer,44, 55,sum
+itemget, 105_pointer,33, 47,max
+itemget, 105_pointer,20, 43,index
+itemget, 105_pointer,6, 35,i
+jump, 105_pointer,5, 6
+jump, 105_pointer,16, 18
 finished

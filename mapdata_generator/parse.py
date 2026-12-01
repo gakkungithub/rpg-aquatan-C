@@ -1484,30 +1484,20 @@ class AST2Flowchart:
 
             expr_description = expr_info.append_expr_description(
                 description=[TextPart(text= "primarily calculate part closed with parens ( and )" if self.is_english else "( ) で囲まれている部分は先に計算します")], 
-                expr=[TextPart(text = "(" ), inside_expr_description, TextPart(text = ")")],
+                expr=[TextPart(text = "("), inside_expr_description, TextPart(text = ")")],
                 execution_condition=execution_condition,
                 expr_type = expr_type
             )
         # 定数(関数の引数が変数であるかを確かめるために定数ノードの形は変える)
         elif cursor.kind in (ci.CursorKind.INTEGER_LITERAL, ci.CursorKind.FLOATING_LITERAL, ci.CursorKind.STRING_LITERAL, ci.CursorKind.CHARACTER_LITERAL):
             tokens = list(cursor.get_tokens())
-            # if macro is None:
-            #     if len(tokens) != 1:
-            #         set_sys_exit_error_msg("number of child tokens of const value (not macro) has to be 1")
-            #     expr_description = TextPart(text = self.get_token_spelling(tokens[0]))
-            # else:
-            #     expr_description = MacroPart(
-            #         macro = macro, 
-            #         replacement = expr_description
-            #     )
-            #     macro = None
             if len(tokens) != 1:
                 set_sys_exit_error_msg("number of child tokens of const value has to be 1")
             expr_description = TextPart(text = self.get_token_spelling(tokens[0]))
         # スカラー変数の呼び出し
         elif cursor.kind == ci.CursorKind.DECL_REF_EXPR:
             ref_expr_tokens = list(cursor.get_tokens())
-            # マクロなど以外の変数なら、基本的にこのトークンリストの長さは1以上になる
+            # マクロ以外の変数なら、基本的にこのトークンリストの長さは1以上になる
             if len(ref_expr_tokens):
                 expr_description = ScalarVariablePart(
                     name = self.get_token_spelling(ref_expr_tokens[0]), 
@@ -1518,7 +1508,7 @@ class AST2Flowchart:
                 if (gvar_cursor := self.gvar_candidate_crs.pop(expr_description["name"], None)):
                     self.gvar_info.append(f'"{self.parse_var_decl(gvar_cursor, None)}"')
             else:
-                expr_description =  ScalarVariablePart(
+                expr_description = ScalarVariablePart(
                     name = self.get_cursor_spelling(cursor),
                     category = "scalar",
                     value_type = expr_type

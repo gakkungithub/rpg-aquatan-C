@@ -339,11 +339,12 @@ def main():
         c_backdoor_code = [
             "/opt/homebrew/opt/python@3.13/bin/python3.13", 
             "c-backdoor.py", 
-            "--name", programpath, 
-            "--lines", "", 
-            "--events",
-            " --english" if ISENGLISH else ""
+            "--name", programpath,
         ]
+
+        if ISENGLISH:
+            c_backdoor_code.append("--english")
+
         server = subprocess.Popen(c_backdoor_code, cwd="debugger-C", env=env)
         # endregion
 
@@ -4657,7 +4658,7 @@ class CodeElementWindow(Window):
                 cond_surf, _ = self.font.render(
                     (
                         ("EXP ▷" if ISENGLISH else "計算式 ▷") 
-                        if comment_type == "expression" or (comment_type == "for_change" and i == 1) else 
+                        if comment_type in ("expression", "for_initializer", "for_change") else 
                         ("Cond ▷" if ISENGLISH else "条件 ▷")
                     ), 
                     self.HOVER_TEXT_COLOR
@@ -4704,8 +4705,9 @@ class CodeElementWindow(Window):
                 # print(comment_type)
                 pass
 
-        # pygame.draw.line(surface, color, start, end, width)
         if y != 10:
+            # 計算式コメントがあるなら計算式コメントと関数コメントの表示領域を区切る必要がある
+            # ゆえに、その区切りラインを描画するためのスケール情報を取得する
             self.separator_line_info = ((10, y+4), (self.rect[2]-10, y+4), 4)
             return y + 12
         else:

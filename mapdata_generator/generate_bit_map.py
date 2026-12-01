@@ -1774,18 +1774,34 @@ class BitMapGenerator:
 
             # for(A; B; C) について、Cがある場合　と　それ以外 (forでCがない場合と、whileの場合)で区別する
             if (change_expr_node_info := self.get_expr_node_info(nodeID)) is not None:
+                # comment_window_info = self.create_comment_window_info(
+                #     detail = [
+                #         [f"if next is check of {self.get_node_label(loopBackID)}", f"in line {loop_back_line}"], 
+                #         ["execute", f"of line {loop_back_line}"]
+                #     ]
+                #     if self.is_english else 
+                #     [
+                #         [f"次が{loop_back_line}行目の{self.get_node_label(loopBackID)}文の", "の真偽の確認処理なら"], 
+                #         [f"{loop_back_line}行目の", "を実行して"]
+                #     ], 
+                #     hover = [
+                #         loopBack_expr_node_info["comments"], 
+                #         change_expr_node_info["comments"]
+                #     ],
+                #     func_reference_group = FuncReferenceGroup(
+                #         name = f"update expression of for statement line of {change_expr_node_info["line"]}" if self.is_english else f"{change_expr_node_info["line"]}行目のfor文の更新式",
+                #         func = change_expr_node_info["funcs"]
+                #     ) if len(change_expr_node_info["funcs"]) else None
+                # ) 
                 comment_window_info = self.create_comment_window_info(
                     detail = [
-                        [f"if next is check of {self.get_node_label(loopBackID)}", f"in line {loop_back_line}"], 
                         ["execute", f"of line {loop_back_line}"]
                     ]
                     if self.is_english else 
                     [
-                        [f"次が{loop_back_line}行目の{self.get_node_label(loopBackID)}文の", "の真偽の確認処理なら"], 
                         [f"{loop_back_line}行目の", "を実行して"]
                     ], 
                     hover = [
-                        loopBack_expr_node_info["comments"], 
                         change_expr_node_info["comments"]
                     ],
                     func_reference_group = FuncReferenceGroup(
@@ -1907,7 +1923,7 @@ class BitMapGenerator:
                     ]
                     if self.is_english else 
                     [
-                        [f"次が{initializer_expr_node_info["line"]}行目のfor文の", "の初期化処理なら"]
+                        [f"次が{initializer_expr_node_info["line"]}行目のfor文の初期化処理", "なら"]
                     ], 
                     hover = [
                         initializer_expr_node_info["comments"]
