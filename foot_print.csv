@@ -1,9 +1,2 @@
-start,tutorial_en,26, 27
-itemget, tutorial_en,27, 27,test
-itemget, tutorial_en,19, 20,c
-jump, tutorial_en,2, 7
-itemget, tutorial_en,5, 11,finalResult
-jump, tutorial_en,16, 2
-moveout, tutorial_en,14, 3
-itemget, tutorial_en,5, 11,finalResult
-finished
+start,105_pointer,2, 70
+end, 105_pointer,22, 41

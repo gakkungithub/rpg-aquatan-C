@@ -317,8 +317,7 @@ def main():
                     text=True
                 )
 
-                if result.stdout:
-                    print(result.stdout)
+                print(result.stdout)
 
             subprocess.run(["gcc", "-g", "-o", programpath, " ".join(cfiles)])
         except subprocess.CalledProcessError as e:
@@ -332,6 +331,8 @@ def main():
                 error_message_list = error_message.split('\n')
             else:
                 error_message_list = []
+
+            print("stdout:", e.stdout)
                 
             error_message = e.stderr[:-1] if len(e.stderr) and e.stderr[-1] == '\n' else e.stderr
             continue

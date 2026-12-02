@@ -1073,8 +1073,6 @@ class AST2Flowchart:
             if "size" not in type_info_for_array:
                 set_sys_exit_error_msg("error in type_info")
             
-            index_num: int = 0
-
             content_cursors = self.get_child_cursor_list(cursor, (1, None)) 
 
             if len(content_cursors) == 0:
@@ -1091,23 +1089,22 @@ class AST2Flowchart:
 
                 if i+1 < len(tokens) and self.get_token_spelling(tokens[i+1]) == ']':
                     index_expr_info.append_expr_description(
-                        description=[
+                        description = [
                             TextPart
                             (
                                 text = 
-                                f"#1 index was automatically set {type_info_for_array["size"]}" 
+                                f"index of this part (number of elements) was automatically set {type_info_for_array["size"]}" 
                                 if self.is_english else 
-                                f"最初の添字は {type_info_for_array["size"]} に自動的に設定されます"
+                                f"この部分の添字 (要素数 )は {type_info_for_array["size"]} に自動的に設定されました"
                             )
                         ], 
-                        expr=[TextPart(text = "")],
+                        expr = [TextPart(text = "")],
                         execution_condition = {},
                         expr_type = "int"
                     )
                     
                     # ここは必ずTypeInfoになるので型を固定する
                     type_info_for_array = type_info_for_array["children"]
-                    index_num += 1
                     break
 
             while "size" in type_info_for_array:
@@ -1119,9 +1116,9 @@ class AST2Flowchart:
                     description=[
                         TextPart(
                             text = (
-                                f"#{index_num+1} index was automatically set {type_info_for_array["size"]} (a result of the previous expression)"
+                                f"index of this part (number of elements) was set {type_info_for_array["size"]}"
                                 if self.is_english else
-                                f"{index_num+1}つ目の添字は {type_info_for_array["size"]} (前の計算式の結果) に自動的に設定されます"
+                                f"この部分の添字 (要素数 )は {type_info_for_array["size"]}に設定されました"
                             )
                         )
                     ],
@@ -1130,7 +1127,6 @@ class AST2Flowchart:
                     expr_type = "int"
                 )
                 type_info_for_array = type_info_for_array["children"]
-                index_num += 1
 
             # 子カーソルの数がおかしい場合
             if len(content_cursors) >= 2:

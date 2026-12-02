@@ -2596,8 +2596,6 @@ class BitMapGenerator:
         return start_edge_point, goal_edge_point, dir
         
     def create_path(self, start_nodeID: str, goal_nodeID: str, comment_window_info: TempCommentWindowInfo | None):
-        check_map: NDArray[np.float64] = 1 - self.only_room_map
-
         start, goal, dir = self.get_edge_point(
             self.map_info.room_info[start_nodeID]["room_size"], 
             self.map_info.room_info[goal_nodeID]["room_size"]
@@ -2610,82 +2608,95 @@ class BitMapGenerator:
                 comment_window_info, 
                 self.func_name
             ) 
-            self.only_room_map = 1 - check_map
-        else:
-            if dir == 0: # d
-                sny = start[0] + 1
-                snx = start[1]
-                gny = goal[0] - 1
-                gnx = goal[1]
-            elif dir == 1: # r
-                sny = start[0]
-                snx = start[1] + 1
-                gny = goal[0]
-                gnx = goal[1] - 1
-            elif dir == 2: # l
-                sny = start[0]
-                snx = start[1] - 1            
-                gny = goal[0]
-                gnx = goal[1] + 1
-            else: # u
-                sny = start[0] - 1
-                snx = start[1]
-                gny = goal[0] + 1
-                gnx = goal[1]
+            return
 
-            check_map[sny, snx] = 0
-            check_map[gny, gnx] = 0
+        check_map: NDArray[np.float64] = 1 - self.only_room_map
+        
+        if dir == 0: # d
+            sny = start[0] + 1
+            snx = start[1]
+            gny = goal[0] - 1
+            gnx = goal[1]
+        elif dir == 1: # r
+            sny = start[0]
+            snx = start[1] + 1
+            gny = goal[0]
+            gnx = goal[1] - 1
+        elif dir == 2: # l
+            sny = start[0]
+            snx = start[1] - 1            
+            gny = goal[0]
+            gnx = goal[1] + 1
+        else: # u
+            sny = start[0] - 1
+            snx = start[1]
+            gny = goal[0] + 1
+            gnx = goal[1]
 
-            to_local_y, to_local_x, to_height, to_width = self.map_info.room_info[goal_nodeID]["room_size"]
-            to_y = to_local_y + self.map_info.offset["y"]
-            to_x = to_local_x + self.map_info.offset["x"]
-            check_map[to_y:to_y+to_height, to_x:to_x+to_width] = 0
+        check_map[sny, snx] = 0
+        check_map[gny, gnx] = 0
 
-            path = CustomAStar(check_map, self.map_info.event_map).search(start, goal)
+        to_local_y, to_local_x, to_height, to_width = self.map_info.room_info[goal_nodeID]["room_size"]
+        to_y = to_local_y + self.map_info.offset["y"]
+        to_x = to_local_x + self.map_info.offset["x"]
+        check_map[to_y:to_y+to_height, to_x:to_x+to_width] = 0
 
-            check_map[to_y:to_y+to_height, to_x:to_x+to_width] = 1
-            check_map[sny, snx] = 1
-            check_map[gny, gnx] = 1
+        path_coordinates = CustomAStar(check_map, self.map_info.event_map).search(start, goal)
 
-            '''
-            ワープゾーンで部屋同士を繋げる必要がある場合は二通りある
-            通路候補が見つからなかった場合 (通路のマスの数が0)
-            または
-            候補が見つかったとしてもその通路を構成するマスの数が1以下 (通路のマスの数は一方通行扉と確認キャラを配置するために「2以上」であることが必要) かつ comment_window_infoがNoneではない (通路にすると、一方通行扉と確認キャラを配置する必要がある場合) 
-            '''
-            path_len = len(path)
-            if len(path) == 0 or (len(path) in (1, 2) and comment_window_info is not None):
-                self.map_info.set_move_event(
-                    start_nodeID, 
-                    goal_nodeID, 
-                    comment_window_info, 
-                    self.func_name
-                ) 
-            else:
-                for i in range(len(path)):
-                    self.floor_map[path[i][0], path[i][1]] = 0
-                    if ((to_y <= path[i][0] <= to_y+to_height-1 and (path[i][1] == to_x-1 or path[i][1] == to_x+to_width))
-                        or (to_x <= path[i][1] <= to_x+to_width-1 and (path[i][0] == to_y-1 or path[i][0] == to_y+to_height))):
-                        path = path[:i+1]
-                        break
+        '''
+        ワープゾーンで部屋同士を繋げる必要がある場合は二通りある
+        通路候補が見つからなかった場合 (通路のマスの数が0)
+        または
+        候補が見つかったとしてもその通路を構成するマスの数が1以下 (通路のマスの数は一方通行扉と確認キャラを配置するために「2以上」であることが必要) かつ comment_window_infoがNoneではない (通路にすると、一方通行扉と確認キャラを配置する必要がある場合) 
+        '''
 
-                if comment_window_info is not None:
-                    if (execution_info := self.map_info.execution_info.get(goal_nodeID, None)) is None:
-                        set_sys_exit_error_msg("execution info on path is not found")
-                    if execution_info["type"] == "expression":
-                        set_sys_exit_error_msg("a unit of door and condition-check character cannot be produced if type of execution info is \"expression\"")
-                    self.map_info.set_door(path[0], dir, comment_window_info)     
-                    door_direction = (path[i-1][0] - path[i][0], path[i-1][1] - path[i][1])
-                    if door_direction == (1,0): # 下向き d (キャラクターが向いている方向)
-                        self.map_info.set_chara_check_condition(self.func_name, path[i], 0, execution_info, comment_window_info)
-                    elif door_direction == (-1,0): # 上向き u
-                        self.map_info.set_chara_check_condition(self.func_name, path[i], 3, execution_info, comment_window_info)
-                    elif door_direction == (0,1): # 右向き r
-                        self.map_info.set_chara_check_condition(self.func_name, path[i], 2, execution_info, comment_window_info)
-                    else: # 左向き l
-                        self.map_info.set_chara_check_condition(self.func_name, path[i], 1, execution_info, comment_window_info)
+        # 目的地の部屋に到達するまでの経路だけを通路として使用するため、部屋に隣接するマスに到達した時点で、それ以降の経路を切り捨てる。
+        # そのようにして得た経路をpath_coordinatesとして再取得する
+        for i, (y, x) in enumerate(path_coordinates):
+            if (to_y <= y <= to_y+to_height-1 and (x == to_x-1 or x == to_x+to_width)) or (to_x <= x <= to_x+to_width-1 and (y == to_y-1 or y == to_y+to_height)):
+                path_coordinates = path_coordinates[:i+1]
+                break
 
-        self.only_room_map = 1 - check_map
+        if len(path_coordinates) == 0 or (len(path_coordinates) in (1, 2) and comment_window_info is not None):
+            self.map_info.set_move_event(
+                start_nodeID, 
+                goal_nodeID, 
+                comment_window_info, 
+                self.func_name
+            )
+            return
+
+        for path_coordinate in path_coordinates:
+            y, x = path_coordinate
+            self.floor_map[y, x] = 0
+
+        if comment_window_info is None:
+            return
+        
+        if (execution_info := self.map_info.execution_info.get(goal_nodeID, None)) is None:
+            set_sys_exit_error_msg("execution info on path_coordinates is not found")
+        if execution_info["type"] == "expression":
+            set_sys_exit_error_msg("a unit of door and condition-check character cannot be produced if type of execution info is \"expression\"")
+        
+        self.map_info.set_door(path_coordinates[0], dir, comment_window_info)     
+
+        y, x = path_coordinates[-1]
+        py, px = path_coordinates[-2]
+        door_direction = (
+            py - y, 
+            px - x
+        )
+
+        if door_direction == (1,0): # 下向き d (キャラクターが向いている方向)
+            dir = 0
+        elif door_direction == (-1,0): # 上向き u
+            dir = 3
+        elif door_direction == (0,1): # 右向き r
+            dir = 2
+        else: # 左向き l
+            dir = 1
+
+        self.map_info.set_chara_check_condition(self.func_name, (y, x), dir, execution_info, comment_window_info)
 
     # 引数は空リストになるものが多いので、デフォルト値を設定できるようにしている
     def create_comment_window_info(self, detail: list[list[str]] | None = None, hover: list[list[Comment]] | None = None, func_reference_group: FuncReferenceGroup | None = None, base_comment_window_info: TempCommentWindowInfo | None = None) -> TempCommentWindowInfo:
