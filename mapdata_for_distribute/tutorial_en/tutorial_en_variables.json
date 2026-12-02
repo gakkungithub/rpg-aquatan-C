@@ -1,0 +1,455 @@
+{
+    "declaration": {
+        "9": [
+            {
+                "var_node": {
+                    "name": "test",
+                    "type": "int",
+                    "children": [],
+                    "comments": [
+                        {
+                            "id": 0,
+                            "comment": {
+                                "description": [
+                                    {
+                                        "text": "30"
+                                    }
+                                ],
+                                "expr": [
+                                    {
+                                        "text": "30"
+                                    }
+                                ]
+                            },
+                            "execution_condition": {},
+                            "expr_type": "int"
+                        }
+                    ],
+                    "vars": [],
+                    "funcs": [],
+                    "initialized": true
+                },
+                "start": 32,
+                "end": 32
+            }
+        ],
+        "11": [
+            {
+                "var_node": {
+                    "name": "c",
+                    "type": "char",
+                    "children": [],
+                    "comments": [
+                        {
+                            "id": 0,
+                            "comment": {
+                                "description": [
+                                    {
+                                        "text": "'a'"
+                                    }
+                                ],
+                                "expr": [
+                                    {
+                                        "text": "'a'"
+                                    }
+                                ]
+                            },
+                            "execution_condition": {},
+                            "expr_type": "int"
+                        }
+                    ],
+                    "vars": [],
+                    "funcs": [],
+                    "initialized": true
+                },
+                "start": 33,
+                "end": 33
+            }
+        ],
+        "24": [
+            {
+                "var_node": {
+                    "name": "finalResult",
+                    "type": "int",
+                    "children": [],
+                    "comments": [
+                        {
+                            "id": 0,
+                            "comment": {
+                                "description": [
+                                    {
+                                        "name": "test",
+                                        "category": "scalar",
+                                        "value_type": "int"
+                                    }
+                                ],
+                                "expr": [
+                                    {
+                                        "name": "test",
+                                        "category": "scalar",
+                                        "value_type": "int"
+                                    }
+                                ]
+                            },
+                            "execution_condition": {},
+                            "expr_type": "int"
+                        },
+                        {
+                            "id": 1,
+                            "comment": {
+                                "func_name": "testCheck",
+                                "is_custom": true,
+                                "description": [
+                                    {
+                                        "expr_id": 0
+                                    }
+                                ],
+                                "expr": [
+                                    {
+                                        "expr_id": 0
+                                    }
+                                ]
+                            },
+                            "execution_condition": {},
+                            "expr_type": "int"
+                        }
+                    ],
+                    "vars": [
+                        {
+                            "name": "test",
+                            "line": 9
+                        }
+                    ],
+                    "funcs": [
+                        {
+                            "name": "testCheck",
+                            "children": 0
+                        }
+                    ],
+                    "initialized": true
+                },
+                "start": 36,
+                "end": 36
+            }
+        ]
+    },
+    "expr": {
+        "14": {
+            "type": "if",
+            "line": 14,
+            "conditions": [
+                {
+                    "line": 14,
+                    "comments": [
+                        {
+                            "id": 0,
+                            "comment": {
+                                "description": [
+                                    {
+                                        "text": "true if"
+                                    },
+                                    {
+                                        "name": "c",
+                                        "category": "scalar",
+                                        "value_type": "char"
+                                    },
+                                    {
+                                        "text": "and"
+                                    },
+                                    {
+                                        "text": "'f'"
+                                    },
+                                    {
+                                        "text": "are same, otherwise false"
+                                    }
+                                ],
+                                "expr": [
+                                    {
+                                        "name": "c",
+                                        "category": "scalar",
+                                        "value_type": "char"
+                                    },
+                                    {
+                                        "text": "=="
+                                    },
+                                    {
+                                        "text": "'f'"
+                                    }
+                                ]
+                            },
+                            "execution_condition": {},
+                            "expr_type": "int"
+                        }
+                    ]
+                }
+            ]
+        },
+        "3": {
+            "type": "expression",
+            "expr": [
+                {
+                    "id": 0,
+                    "comment": {
+                        "description": [
+                            {
+                                "name": "t",
+                                "category": "scalar",
+                                "value_type": "int"
+                            }
+                        ],
+                        "expr": [
+                            {
+                                "name": "t",
+                                "category": "scalar",
+                                "value_type": "int"
+                            }
+                        ]
+                    },
+                    "execution_condition": {},
+                    "expr_type": "int"
+                },
+                {
+                    "id": 1,
+                    "comment": {
+                        "description": [
+                            {
+                                "text": "30"
+                            }
+                        ],
+                        "expr": [
+                            {
+                                "text": "30"
+                            }
+                        ]
+                    },
+                    "execution_condition": {},
+                    "expr_type": "int"
+                },
+                {
+                    "id": 2,
+                    "comment": {
+                        "description": [
+                            {
+                                "text": "add"
+                            },
+                            {
+                                "expr_id": 1
+                            },
+                            {
+                                "text": "to"
+                            },
+                            {
+                                "expr_id": 0
+                            },
+                            {
+                                "text": "then assign the result to"
+                            },
+                            {
+                                "expr_id": 0
+                            }
+                        ],
+                        "expr": [
+                            {
+                                "operator": "+=",
+                                "left_operand_id": 0,
+                                "right_operand_id": 1
+                            }
+                        ]
+                    },
+                    "execution_condition": {},
+                    "expr_type": "int"
+                }
+            ]
+        },
+        "15": {
+            "type": "expression",
+            "expr": [
+                {
+                    "id": 0,
+                    "comment": {
+                        "description": [
+                            {
+                                "name": "test",
+                                "category": "scalar",
+                                "value_type": "int"
+                            }
+                        ],
+                        "expr": [
+                            {
+                                "name": "test",
+                                "category": "scalar",
+                                "value_type": "int"
+                            }
+                        ]
+                    },
+                    "execution_condition": {},
+                    "expr_type": "int"
+                },
+                {
+                    "id": 1,
+                    "comment": {
+                        "description": [
+                            {
+                                "text": "0"
+                            }
+                        ],
+                        "expr": [
+                            {
+                                "text": "0"
+                            }
+                        ]
+                    },
+                    "execution_condition": {},
+                    "expr_type": "int"
+                },
+                {
+                    "id": 2,
+                    "comment": {
+                        "description": [
+                            {
+                                "text": "assign"
+                            },
+                            {
+                                "expr_id": 1
+                            },
+                            {
+                                "text": "to"
+                            },
+                            {
+                                "expr_id": 0
+                            }
+                        ],
+                        "expr": [
+                            {
+                                "operator": "=",
+                                "left_operand_id": 0,
+                                "right_operand_id": 1
+                            }
+                        ]
+                    },
+                    "execution_condition": {},
+                    "expr_type": "int"
+                }
+            ]
+        },
+        "20": {
+            "type": "expression",
+            "expr": [
+                {
+                    "id": 0,
+                    "comment": {
+                        "description": [
+                            {
+                                "name": "test",
+                                "category": "scalar",
+                                "value_type": "int"
+                            }
+                        ],
+                        "expr": [
+                            {
+                                "name": "test",
+                                "category": "scalar",
+                                "value_type": "int"
+                            }
+                        ]
+                    },
+                    "execution_condition": {},
+                    "expr_type": "int"
+                },
+                {
+                    "id": 1,
+                    "comment": {
+                        "description": [
+                            {
+                                "text": "80"
+                            }
+                        ],
+                        "expr": [
+                            {
+                                "text": "80"
+                            }
+                        ]
+                    },
+                    "execution_condition": {},
+                    "expr_type": "int"
+                },
+                {
+                    "id": 2,
+                    "comment": {
+                        "description": [
+                            {
+                                "text": "assign"
+                            },
+                            {
+                                "expr_id": 1
+                            },
+                            {
+                                "text": "to"
+                            },
+                            {
+                                "expr_id": 0
+                            }
+                        ],
+                        "expr": [
+                            {
+                                "operator": "=",
+                                "left_operand_id": 0,
+                                "right_operand_id": 1
+                            }
+                        ]
+                    },
+                    "execution_condition": {},
+                    "expr_type": "int"
+                }
+            ]
+        },
+        "4": {
+            "type": "return",
+            "expr": [
+                {
+                    "id": 0,
+                    "comment": {
+                        "description": [
+                            {
+                                "name": "t",
+                                "category": "scalar",
+                                "value_type": "int"
+                            }
+                        ],
+                        "expr": [
+                            {
+                                "name": "t",
+                                "category": "scalar",
+                                "value_type": "int"
+                            }
+                        ]
+                    },
+                    "execution_condition": {},
+                    "expr_type": "int"
+                }
+            ]
+        },
+        "27": {
+            "type": "return",
+            "expr": [
+                {
+                    "id": 0,
+                    "comment": {
+                        "description": [
+                            {
+                                "text": "0"
+                            }
+                        ],
+                        "expr": [
+                            {
+                                "text": "0"
+                            }
+                        ]
+                    },
+                    "execution_condition": {},
+                    "expr_type": "int"
+                }
+            ]
+        }
+    }
+}

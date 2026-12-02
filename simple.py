@@ -309,13 +309,17 @@ def main():
                 if ISENGLISH:
                     cfcode.append("-e")
 
-                subprocess.run(
+                result = subprocess.run(
                     cfcode, 
                     cwd=resource_path("mapdata_generator"), 
                     check=True,
                     capture_output=True,
                     text=True
                 )
+
+                if result.stdout:
+                    print(result.stdout)
+
             subprocess.run(["gcc", "-g", "-o", programpath, " ".join(cfiles)])
         except subprocess.CalledProcessError as e:
             # ゲーム側が対応できないコードはステージ画面上に出力する
@@ -2352,7 +2356,11 @@ class Player(Character):
                     direction = event.direction
                 )
             else:
-                MSGWND.set("Cannot open this door from this side !!" if ISENGLISH else "この方向から扉は開けられません!!")
+                MSGWND.set(
+                    "Cannot open this door from this side !!" 
+                    if ISENGLISH else 
+                    "この方向から扉は開けられません!!"
+                )
         else:
             mymap.remove_event(event)
 
@@ -2384,7 +2392,11 @@ class Player(Character):
         
         # その方向にキャラクターがいるか？
         if (chara := mymap.get_chara(next_x, next_y)) is None:
-            MSGWND.set("Nobody is in this direction" if ISENGLISH else "そのほうこうには　だれもいない。")
+            MSGWND.set(
+                "Nobody is in this direction" 
+                if ISENGLISH else 
+                "そのほうこうには　だれもいない。"
+            )
             return False
 
         # キャラクターがいればプレイヤーの方向へ向ける
@@ -2456,7 +2468,10 @@ class Player(Character):
                     
                     for path in path_list:
                         # ここは今後修正する (今はデフォルトのコメントしか設定できない)
-                        item.set_comments(path, "new value set !!" if ISENGLISH else "新しい値が設定されました!!")
+                        item.set_comments(
+                            path, 
+                            "new value set !!" if ISENGLISH else "新しい値が設定されました!!"
+                        )
                         vars_quiz_count += 1
 
                         var_path = (varname, *path)
@@ -2494,7 +2509,10 @@ class Player(Character):
                     その上で、クイズを出す変数をMSGWNDに登録しておく。
                     '''
                     MSGWND.var_quiz_list = random.sample(var_quiz_list, math.ceil(len(var_quiz_list)/2))
-                    MSGWND.set("Variable QUIZ!!" if ISENGLISH else "変数クイズ !!", (["Yes", "No"] if ISENGLISH else ["はい", "いいえ"], 'var_quiz'))   
+                    MSGWND.set(
+                        "Variable QUIZ!!" if ISENGLISH else "変数クイズ !!", 
+                        (["Yes", "No"] if ISENGLISH else ["はい", "いいえ"], 'var_quiz')
+                    )   
                 else:
                     # とりあえずprintfであるかどうかに関わらず同じメッセージを入れる
                     MSGWND.set(chara.message)
@@ -6088,7 +6106,7 @@ class LogWindow(ScrollableWindow):
                     self.draw_string(x, y, help_message_part, self.MISSION_COLOR)
                     y += self.font_size + 4
 
-            y += self.font_sizes + 4
+            y += self.font_size + 4
 
         for log_list in PLAYER.log_lists:
             for log in log_list:

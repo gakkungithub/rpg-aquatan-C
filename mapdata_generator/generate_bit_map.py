@@ -617,7 +617,7 @@ class MapInfo:
                 y = int(chara_return.local_pos[0]+self.offset["y"]),
                 dir = 0, 
                 movetype = 1, 
-                message = ("Congraturations !! Here is A Goal !!" if self.is_english else "おめでとうございます!! ここがゴールです!!") if chara_return.func_name == "main" else (f"This is the end of function {chara_return.func_name} !!" if self.is_english else f"ここが {chara_return.func_name} の終了地点です!!"), 
+                message = ("Congraturations !! Here is A Goal !!" if self.is_english else "おめでとうございます!! ここがゴールです!!") if chara_return.func_name == "main" else (f"This is the end of function \"{chara_return.func_name}\" !!" if self.is_english else f"ここが {chara_return.func_name} の終了地点です!!"), 
                 execution_info = chara_return.execution_info,
                 detail = self.convert_to_comment_window_info(chara_return.comment_window_info),
                 func = chara_return.func_name
@@ -655,7 +655,7 @@ class MapInfo:
                     dir = chara_checkCondition.dir, 
                     moveDir = move_dir,
                     movetype = 1, 
-                    message = "Condition checked !! Get through here !!" if self.is_english else "条件文を確認しました！!　どうぞお通りください！!", 
+                    message = "Condition checked !! Come in !!" if self.is_english else "条件文を確認しました！!　どうぞお通りください！!", 
                     func = chara_checkCondition.func,
                     execution_info = chara_checkCondition.execution_info, 
                     detail = self.convert_to_comment_window_info(chara_checkCondition.comment_window_info)

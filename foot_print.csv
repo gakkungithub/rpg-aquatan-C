@@ -1,10 +1,9 @@
-start,105_pointer,57, 65
-itemget, 105_pointer,54, 69,data
-itemget, 105_pointer,53, 60,p
-itemget, 105_pointer,44, 55,sum
-itemget, 105_pointer,33, 47,max
-itemget, 105_pointer,20, 43,index
-itemget, 105_pointer,6, 35,i
-jump, 105_pointer,5, 6
-jump, 105_pointer,16, 18
+start,tutorial_en,26, 27
+itemget, tutorial_en,27, 27,test
+itemget, tutorial_en,19, 20,c
+jump, tutorial_en,2, 7
+itemget, tutorial_en,5, 11,finalResult
+jump, tutorial_en,16, 2
+moveout, tutorial_en,14, 3
+itemget, tutorial_en,5, 11,finalResult
 finished

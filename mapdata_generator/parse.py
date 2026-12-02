@@ -1296,7 +1296,7 @@ class AST2Flowchart:
     # 通常の初期化子
     def _apply_single_initializer(self, cursor: ci.Cursor, node: VarNode) -> bool:
         # スカラーの場合は、通常の初期化子としてそのまま当てはめられる
-        # ただし、ポインタ
+        # ただし、ポインタはスカラー値と認定して解析する(len(node["children"]) == 0 を満たさなくてもスカラー値とする)
         if len(node["children"]) == 0 or node["children"][0]["name"] == "*":
             expr_info = ExprInfo(self.is_english)
 

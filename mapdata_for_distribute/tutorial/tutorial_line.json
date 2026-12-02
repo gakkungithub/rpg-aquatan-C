@@ -1,1 +1,28 @@
-{"testCheck": {"lines": [3, 4], "onelines": [], "loops": {}, "start": 3, "return": {"4": []}, "voidreturn": [], "input": {}, "file": {}, "memory": {}, "string": {}}, "main": {"lines": [14, 15, 17, 20, 27], "loops": {}, "start": 9, "return": {"27": []}, "voidreturn": [], "input": {}, "file": {}, "memory": {}, "string": {}}}
+{
+    "testCheck":
+    {
+        "lines": [3, 4],
+        "loops": {},
+        "returns": [4],
+        "next_lines": {"3": 4},
+        "stdins": [],
+        "start": 3,
+        "input": {},
+        "file": {},
+        "memory": {},
+        "string": {}
+    },
+    "main":
+    {
+        "lines": [14, 15, 20, 27],
+        "loops": {},
+        "returns": [27],
+        "next_lines": {"9": 11, "11": 14, "14": {"1": 15, "0": 20}, "15": 24, "20": 24, "24": 27},
+        "stdins": [],
+        "start": 9,
+        "input": {},
+        "file": {},
+        "memory": {},
+        "string": {}
+    }
+}
