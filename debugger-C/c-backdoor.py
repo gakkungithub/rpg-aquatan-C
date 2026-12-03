@@ -43,7 +43,7 @@ def evaluate_expression_wrapper(frame: lldb.SBFrame, expression: str):
 
 # 計算式文字列からその計算結果を取得する
 def evaluate_expression(frame: lldb.SBFrame, expression: str) -> str | None:
-    return evaluate_expression_wrapper(frame, expression).GetValue()
+    return get_value_wrapper(evaluate_expression_wrapper(frame, expression))
 
 def evaluate_expression_address(frame: lldb.SBFrame, expression: str) -> str:
     result = evaluate_expression_wrapper(frame, expression).GetValueAsUnsigned()
@@ -51,6 +51,12 @@ def evaluate_expression_address(frame: lldb.SBFrame, expression: str) -> str:
         return ""
     return str(hex(result))
 # endregion
+
+def get_value_wrapper(value: lldb.SBValue):
+    value_str = value.GetValue()
+    if not isinstance(value_str, str) and value_str is not None:
+        sys.exit("value string of SBValue is not found")
+    return value_str
 
 def get_thread(frame: lldb.SBFrame):
     sb_thread = frame.GetThread()
@@ -76,10 +82,28 @@ def get_target(process: lldb.SBProcess):
         sys.exit("invalid SBTarget is found")
     return sb_target
 
+def get_sb_value_name(value: lldb.SBValue):
+    name = value.GetName()
+    if not isinstance(name, str):
+        sys.exit("SBValue name is not found")
+    return name
+
+def get_sb_type_name(type: lldb.SBType):
+    name = type.GetName()
+    if not isinstance(name, str):
+        sys.exit("SBType name is not found")
+    return name
+
 def get_sb_value_type(value: lldb.SBValue):
     sb_type = value.GetType()
     if not (isinstance(sb_type, lldb.SBType) and sb_type.IsValid()):
         sys.exit("invalid SBType is found")
+    return sb_type
+
+def get_sb_pointer_type(type: lldb.SBType):
+    sb_type = type.GetPointeeType()
+    if not isinstance(sb_type, lldb.SBType):
+        sys.exit("SBType is not found")
     return sb_type
 
 def dereference_sb_value(value: lldb.SBValue):
@@ -201,7 +225,6 @@ class DynamicCommentHandler:
         while self.index_scanned_currently < len(self.expr_description_to_show_by_id):
             comment = self.expr_description_to_show_by_id[self.index_scanned_currently]
 
-            print("comment:", comment)
             if isinstance(comment, str):
                 sys.exit("error in type of unscanned comment(should not \"str\")")
             '''
@@ -257,7 +280,6 @@ class DynamicCommentHandler:
                 special_operator: Literal["||", "&&", "?"] | None = None
 
                 for expr_part in expr_description["expr"]:
-                    print("expr_part:", expr_part)
                     if "category" in expr_part:
                         reference_str_base, reference_str_to_show = self.get_reference_expr_comments(expr_part, frame)
                         result_str_to_show, is_pointer = self.get_variable_value(frame, reference_str_base, expr_part["value_type"])
@@ -342,7 +364,6 @@ class DynamicCommentHandler:
                         str_to_show_list.append(f"{str_to_show_base}(={current_value_str})")
                     elif "addr_operator" in expr_part:
                         str_to_show_base = self.get_expr_to_show(expr_part["operand_id"] + 1)
-                        print(str_to_show_base)
                         value = (
                             self.get_value_at_address(frame, expr_part)
                             if expr_part["addr_operator"] == "*" else
@@ -518,7 +539,7 @@ class DynamicCommentHandler:
         pointer_count += value_type.count('*')
         pointer_count += value_type.count('[')
 
-        result_value = data_value.GetValue()
+        result_value = get_value_wrapper(data_value)
 
         if pointer_count == 0 or result_value is not None:
             return result_value, False
@@ -578,8 +599,6 @@ class DynamicCommentHandler:
             sys.exit("result of operand of unary expression is not found")
         operand_address = lldb.SBAddress(int(operand_address_str, 16), target)
 
-        print("address:", operand_address)
-
         sb_value = target.CreateValueFromAddress(
             "value",
             operand_address,
@@ -589,7 +608,7 @@ class DynamicCommentHandler:
         if not (isinstance(sb_value, lldb.SBValue) and sb_value.IsValid()):
             sys.exit(f"value is not found at address {operand_address_str}")
 
-        return sb_value.GetValue()
+        return get_value_wrapper(sb_value)
 
     # 関数の仮引数の計算式コメントを取得する
     # この関数で得たコメントを実引数に設定する
@@ -1063,11 +1082,8 @@ class ForStatusHandler(DynamicNonVarStatusHandler):
                 for value in dynamic_comment_handler.side_effect_values.values():
                     value["current_value_str"] = value["result_value_str"]
                     value["result_value_str"] = None
-
-                print("side_effect:", dynamic_comment_handler.side_effect_values)
             
             if (dynamic_comment_handler := self.condition["dynamic_expr"]):
-                print("side effect of condition expression:", dynamic_comment_handler.side_effect_values)
                 if dynamic_comment_handler.set_expr_comments(frame):
                     return
                 
@@ -1501,7 +1517,7 @@ class ReturnStatusHandler(DynamicNonVarStatusHandler):
             return
         
         # これで取得するのか?
-        if (result := self.thread.GetStopReturnValue().GetValue()) is None:
+        if (result := get_value_wrapper(self.thread.GetStopReturnValue())) is None:
             return
 
         self.result = result
@@ -1545,7 +1561,7 @@ class ReturnStatusHandler(DynamicNonVarStatusHandler):
         thread.StepOut()
 
         # 今はvoid関数は解析できない
-        if (result := self.thread.GetStopReturnValue().GetValue()) is None:
+        if (result := get_value_wrapper(self.thread.GetStopReturnValue())) is None:
             return True
 
         self.result = result
@@ -1807,13 +1823,17 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             crnt_vars: list[tuple[str, int]] = []
 
             for var in vars:
-                name = var.GetName()
+                name = get_sb_value_name(var)
                 line = int(var.GetDeclaration().GetLine())
                 full_name = name
-                value = var.GetValue()
+                value = get_value_wrapper(var)
                 address = var.GetLoadAddress()
 
-                var_previous_value = var_previous_values[(name, line)].value if (name, line) in var_previous_values else None
+                var_previous_value = (
+                    var_previous_values[(name, line)].value 
+                    if (name, line) in var_previous_values else 
+                    None
+                )
 
                 if value != var_previous_value:
                     print(f"{full_name} = {value}    ← changed")
@@ -1845,84 +1865,92 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
                 var_type = get_sb_value_type(var)
                 if var_type.IsPointerType():
-                    pointee_type = var_type.GetPointeeType()
-                    type_name = pointee_type.GetName()
+                    pointee_type = get_sb_pointer_type(var_type)
+                    type_name = get_sb_type_name(pointee_type)
 
                     try:
-                        if not pointee_type.IsPointerType():
-                            addr = int(var.GetValue(), 16)
-                            target = var.GetTarget()
-                            process = target.GetProcess()
-                            error = lldb.SBError()
-                            if type_name == "char":
-                                cstr = process.ReadCStringFromMemory(addr, 100, error)
-                                if error.Success():
-                                    print(f"→ {full_name} points to string: \"{cstr}\"")
-                                    var_previous_value = var_previous_values[(name, line)].children['*'].value if '*' in var_previous_values[(name, line)].children else None
-                                    if cstr != var_previous_value:
-                                        if (name,line) in self.vars_changed:
-                                            self.vars_changed[(name,line)].append(('*', ))
-                                        else:
-                                            self.vars_changed[(name,line)]= [('*', )]
-                                    var_previous_values[(name, line)].children['*'] = VarPreviousValue(cstr, addr)
-                                else:
-                                    print(f"→ {full_name} points to unreadable char*")
-                            elif type_name == "int":
-                                data = process.ReadMemory(addr, 4, error)
-                                if error.Success():
-                                    val = struct.unpack("i", data)[0]
-                                    print(f"→ {full_name} points to int: {val}")
-                                    var_previous_value = var_previous_values[(name, line)].children['*'].value if '*' in var_previous_values[(name, line)].children else None
-                                    if val != var_previous_value:
-                                        if (name,line) in self.vars_changed:
-                                            self.vars_changed[(name,line)].append(('*', ))
-                                        else:
-                                            self.vars_changed[(name,line)]= [('*', )]
-                                    var_previous_values[(name, line)].children['*'] = VarPreviousValue(val, addr)
-                                else:
-                                    print(f"→ {full_name} points to unreadable int*")
-                            elif type_name == "float":
-                                data = process.ReadMemory(addr, 4, error)
-                                if error.Success():
-                                    val = struct.unpack("f", data)[0]
-                                    print(f"→ {full_name} points to float: {val}")
-                                    var_previous_value = var_previous_values[(name, line)].children['*'].value if '*' in var_previous_values[(name, line)].children else None
-                                    if val != var_previous_value:
-                                        if (name,line) in self.vars_changed:
-                                            self.vars_changed[(name,line)].append(('*', ))
-                                        else:
-                                            self.vars_changed[(name,line)]= [('*', )]
-                                    var_previous_values[(name, line)].children['*'] = VarPreviousValue(val, addr)
-                                else:
-                                    print(f"→ {full_name} points to unreadable float*")
-                            elif type_name == "double":
-                                data = process.ReadMemory(addr, 8, error)
-                                if error.Success():
-                                    val = struct.unpack("d", data)[0]
-                                    print(f"→ {full_name} points to double: {val}")
-                                    var_previous_value = var_previous_values[(name, line)].children['*'].value if '*' in var_previous_values[(name, line)].children else None
-                                    if val != var_previous_value:
-                                        if (name,line) in self.vars_changed:
-                                            self.vars_changed[(name,line)].append(('*', ))
-                                        else:
-                                            self.vars_changed[(name,line)]= [('*', )]
-                                    var_previous_values[(name, line)].children['*'] = VarPreviousValue(val, addr)
-                                else:
-                                    print(f"→ {full_name} points to unreadable double*")
-                            else:
-                                # 構造体などの場合
-                                deref = dereference_sb_value(var)
-                                if deref.IsValid() and deref.GetNumChildren() > 0:
-                                    print(f"→ Deref {full_name}")
-                                    self.track([deref.GetChildAtIndex(i) for i in range(deref.GetNumChildren())], var_previous_values[(name, line)].children, [name], line, full_name)
-                        else:
-                            self.track([var.GetChildAtIndex(i) for i in range(num_children)], var_previous_values[(name, line)].children, line, [name], full_name)
+                        if pointee_type.IsPointerType():
+                            self.track(
+                                [
+                                    var.GetChildAtIndex(i) 
+                                    for i in range(num_children)
+                                ], 
+                                var_previous_values[(name, line)].children, 
+                                line, 
+                                [name], 
+                                full_name
+                            )
+                            continue
 
+                        addr = int(get_value_wrapper(var), 16)
+                        target = var.GetTarget()
+                        process = target.GetProcess()
+                        error = lldb.SBError()
+                        
+                        if type_name == "char":
+                            value = process.ReadCStringFromMemory(addr, 100, error)
+                            if not error.Success():
+                                print(f"→ {full_name} points to unreadable char*")
+                                continue
+
+                            print(f'→ {full_name} points to string: "{value}"')
+                        elif type_name in ("int", "float", "double"):
+                            type_info = {
+                                "int": ("i", 4),
+                                "float": ("f", 4),
+                                "double": ("d", 8)
+                            }
+
+                            format_code, size = type_info[type_name]
+                            data = process.ReadMemory(addr, size, error)
+                            if not error.Success() or len(data) != size:
+                                print(f"→ {full_name} points to unreadable {type_name}*")
+                                continue
+
+                            value = struct.unpack(format_code, data)[0]
+                            print(f"→ {full_name} points to {type_name}: {value}")
+                        else:
+                            # 構造体などの場合
+                            deref = dereference_sb_value(var)
+
+                            if not deref.IsValid() or deref.GetNumChildren() == 0:
+                                continue
+
+                            print(f"→ Deref {full_name}")
+
+                            self.track(
+                                [deref.GetChildAtIndex(i) for i in range(deref.GetNumChildren())],
+                                var_previous_values[(name, line)].children,
+                                [name],
+                                line,
+                                full_name
+                            )
+
+                            continue
+
+                        previous_values = var_previous_values[(name, line)].children
+                        var_previous_value = previous_values['*'].value if '*' in previous_values else None
+
+                        if value != var_previous_value:
+                            self.vars_changed.setdefault((name, line), []).append(('*',))
+
+                        previous_values['*'] = VarPreviousValue(value, addr)
+                        continue
                     except Exception as e:
                         print(f"→ {full_name} deref error: {e}")
+                        continue
 
-                elif num_children > 0:
-                    self.track([var.GetChildAtIndex(i) for i in range(num_children)], var_previous_values[(name, line)].children, line, [name], full_name)
+                if num_children == 0:
+                    continue
+
+                # 子要素 (配列や構造体の子要素) があるならその値を解析する
+                self.track(
+                    [var.GetChildAtIndex(i) for i in range(num_children)], 
+                    var_previous_values[(name, line)].children, 
+                    line, 
+                    [name], 
+                    full_name
+                )
         
             if not is_local or len(self.vars_declared) == 0:
                 return
@@ -1940,9 +1968,16 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             indent = "    " * depth
 
             for var in vars:
-                name = '*' if get_sb_value_type(var).IsPointerType() else var.GetName() 
-                full_name = f"{prefix}.{name}"
-                value = var.GetValue()
+                name = '*' if get_sb_value_type(var).IsPointerType() else get_sb_value_name(var)
+
+                # 変数の子要素の種類によってその子要素を意味するfull_nameが変わる
+                if name == '*':
+                    full_name = f"{name}{prefix}"
+                elif name[0] == '[':
+                    full_name = f"{prefix}{name}"
+                else:
+                    full_name = f"{prefix}.{name}"
+                value = get_value_wrapper(var)
                 address = var.GetLoadAddress()
 
                 var_previous_value = var_previous_values[name].value if name in var_previous_values else None
@@ -1977,109 +2012,109 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
                 var_type = get_sb_value_type(var)
                 if var_type.IsPointerType():
-                    pointee_type = var_type.GetPointeeType()
-                    type_name = pointee_type.GetName()
+                    pointee_type = get_sb_pointer_type(var_type)
+                    type_name = get_sb_type_name(pointee_type)
 
                     try:
-                        if not pointee_type.IsPointerType():
-                            addr = int(var.GetValue(), 16)
-                            target = var.GetTarget()
-                            process = target.GetProcess()
-                            error = lldb.SBError()
-                            if type_name == "char":
-                                cstr = process.ReadCStringFromMemory(addr, 100, error)
-                                if error.Success():
-                                    print(f"{indent}→ {full_name} points to string: \"{cstr}\"")
-                                    var_previous_value = var_previous_values[name].children['*'].value if '*' in var_previous_values[name].children else None
-                                    if cstr != var_previous_value:
-                                        if len(vars_path) == 0:
-                                            if (name, line) in self.vars_changed:
-                                                self.vars_changed[(name, line)].append(('*', ))
-                                            else:
-                                                self.vars_changed[(name, line)]= [('*', )]
-                                        else:
-                                            if (vars_path[0], line) in self.vars_changed:
-                                                self.vars_changed[(vars_path[0], line)].append((*vars_path[1:], name, '*'))
-                                            else:
-                                                self.vars_changed[(vars_path[0], line)] = [(*vars_path[1:], name, '*')]
-                                    var_previous_values[name].children['*'] = VarPreviousValue(cstr, addr)
-                                else:
-                                    print(f"{indent}→ {full_name} points to unreadable char*")
-                            elif type_name == "int":
-                                data = process.ReadMemory(addr, 4, error)
-                                if error.Success():
-                                    val = struct.unpack("i", data)[0]
-                                    print(f"{indent}→ {full_name} points to int: {val}")
-                                    var_previous_value = var_previous_values[name].children['*'].value if '*' in var_previous_values[name].children else None
-                                    if val != var_previous_value:
-                                        if len(vars_path) == 0:
-                                            if (name, line) in self.vars_changed:
-                                                self.vars_changed[(name, line)].append(('*', ))
-                                            else:
-                                                self.vars_changed[(name, line)]= [('*', )]
-                                        else:
-                                            if (vars_path[0], line) in self.vars_changed:
-                                                self.vars_changed[(vars_path[0], line)].append((*vars_path[1:], name, '*'))
-                                            else:
-                                                self.vars_changed[(vars_path[0], line)] = [(*vars_path[1:], name, '*')]
-                                    var_previous_values[name].children['*'] = VarPreviousValue(val, addr)
-                                else:
-                                    print(f"{indent}→ {full_name} points to unreadable int*")
-                            elif type_name == "float":
-                                data = process.ReadMemory(addr, 4, error)
-                                if error.Success():
-                                    val = struct.unpack("f", data)[0]
-                                    print(f"{indent}→ {full_name} points to float: {val}")
-                                    var_previous_value = var_previous_values[name].children['*'].value if '*' in var_previous_values[name].children else None
-                                    if val != var_previous_value:
-                                        if len(vars_path) == 0:
-                                            if (name, line) in self.vars_changed:
-                                                self.vars_changed[(name, line)].append(('*', ))
-                                            else:
-                                                self.vars_changed[(name, line)]= [('*', )]
-                                        else:
-                                            if (vars_path[0], line) in self.vars_changed:
-                                                self.vars_changed[(vars_path[0], line)].append((*vars_path[1:], name, '*'))
-                                            else:
-                                                self.vars_changed[(vars_path[0], line)] = [(*vars_path[1:], name, '*')]
-                                    var_previous_values[name].children['*'] = VarPreviousValue(val, addr)
-                                else:
-                                    print(f"{indent}→ {full_name} points to unreadable float*")
-                            elif type_name == "double":
-                                data = process.ReadMemory(addr, 8, error)
-                                if error.Success():
-                                    val = struct.unpack("d", data)[0]
-                                    print(f"{indent}→ {full_name} points to double: {val}")
-                                    var_previous_value = var_previous_values[name].children['*'].value if '*' in var_previous_values[name].children else None
-                                    if val != var_previous_value:
-                                        if len(vars_path) == 0:
-                                            if (name, line) in self.vars_changed:
-                                                self.vars_changed[(name, line)].append(('*', ))
-                                            else:
-                                                self.vars_changed[(name, line)]= [('*', )]
-                                        else:
-                                            if (vars_path[0], line) in self.vars_changed:
-                                                self.vars_changed[(vars_path[0], line)].append((*vars_path[1:], name, '*'))
-                                            else:
-                                                self.vars_changed[(vars_path[0], line)] = [(*vars_path[1:], name, '*')]
-                                    var_previous_values[name].children['*'] = VarPreviousValue(val, addr)
-                                else:
-                                    print(f"{indent}→ {full_name} points to unreadable double*")
-                            else:
-                                # 構造体などの場合
-                                deref = dereference_sb_value(var)
-                                if deref.IsValid() and deref.GetNumChildren() > 0:
-                                    print(f"{indent}→ Deref {full_name}")
-                                    children = [deref.GetChildAtIndex(i) for i in range(deref.GetNumChildren())]
-                                    self.track(children, var_previous_values[name].children, line, vars_path + [name], full_name, depth + 1)
+                        if pointee_type.IsPointerType():
+                            self.track(
+                                [
+                                    var.GetChildAtIndex(i) 
+                                    for i in range(num_children)
+                                ], 
+                                var_previous_values[name].children, 
+                                line, 
+                                [*vars_path, name], 
+                                full_name, 
+                                depth + 1
+                            )
+                            continue
+
+                        addr = int(get_value_wrapper(var), 16)
+                        target = var.GetTarget()
+                        process = target.GetProcess()
+                        error = lldb.SBError()
+
+                        if type_name == "char":
+                            value = process.ReadCStringFromMemory(addr, 100, error)
+
+                            if not error.Success():
+                                print(f"{indent}→ {full_name} points to unreadable char*")
+                                continue
+
+                            print(f'{indent}→ {full_name} points to string: "{value}"')
+                        elif type_name in ("int", "float", "double"):
+                            type_info = {
+                                "int": ("i", 4),
+                                "float": ("f", 4),
+                                "double": ("d", 8)
+                            }
+
+                            format_code, size = type_info[type_name]
+                            data = process.ReadMemory(addr, size, error)
+
+                            if not error.Success() or len(data) != size:
+                                print(f"{indent}→ {full_name} points to unreadable {type_name}*")
+                                continue
+
+                            value = struct.unpack(format_code, data)[0]
+                            print(f"{indent}→ {full_name} points to {type_name}: {value}")
                         else:
-                            children = [var.GetChildAtIndex(i) for i in range(num_children)]
-                            self.track(children, var_previous_values[name].children, line, vars_path + [name], full_name, depth + 1)
+                            # 構造体などの場合
+                            deref = dereference_sb_value(var)
+
+                            if not deref.IsValid() or deref.GetNumChildren() == 0:
+                                continue
+
+                            print(f"{indent}→ Deref {full_name}")
+
+                            self.track(
+                                [
+                                    deref.GetChildAtIndex(i)
+                                    for i in range(deref.GetNumChildren())
+                                ],
+                                var_previous_values[name].children,
+                                line,
+                                [*vars_path, name],
+                                full_name,
+                                depth + 1
+                            )
+
+                            continue
+
+                        # 値の取得に成功した場合、前回値との比較・更新を行う
+                        var_previous_value = var_previous_values[name].children.get('*')
+
+                        if var_previous_value is None or value != var_previous_value.value:
+                            if len(vars_path) == 0:
+                                key = (name, line)
+                                changed_path = ('*',)
+                            else:
+                                key = (vars_path[0], line)
+                                changed_path = (*vars_path[1:], name, '*')
+
+                            self.vars_changed.setdefault(key, []).append(changed_path)
+
+                        var_previous_values[name].children['*'] = VarPreviousValue(value, addr)
+                        continue
                     except Exception as e:
                         print(f"{indent}→ {full_name} deref error: {e}")
-                elif num_children > 0:
-                    children = [var.GetChildAtIndex(i) for i in range(num_children)]
-                    self.track(children, var_previous_values[name].children, line, vars_path + [name], full_name, depth + 1)
+                        continue
+
+                if num_children == 0:
+                    continue
+
+                self.track(
+                    [
+                        var.GetChildAtIndex(i) 
+                        for i in range(num_children)
+                    ], 
+                    var_previous_values[name].children, 
+                    line, 
+                    [*vars_path, name],
+                    full_name, 
+                    depth + 1
+                )
 
         def get_value(self):
             return [
@@ -2155,20 +2190,18 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
             previous_value_children = previous_value.children if previous_value is not None else {}
 
-            children = {
-                child["name"]: self.get_declared_var_value_w_comment_by_part(
-                    child,
-                    previous_value_children.get(child["name"])
-                )
-                for child in var_node["children"]
-            }
-
             return VariableValueWComment(
-                value=value,
-                type=var_node["type"],
-                comment=comment,
-                children=children,
-                initialized=var_node["initialized"],
+                value = value,
+                type = var_node["type"],
+                comment = comment,
+                children = {
+                    child["name"]: self.get_declared_var_value_w_comment_by_part(
+                        child,
+                        previous_value_children.get(child["name"])
+                    )
+                    for child in var_node["children"]
+                },
+                initialized = var_node["initialized"],
             )
 
         def get_arg_value(self, var_info: VarInfo, comment: str | None):
@@ -3077,10 +3110,10 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                     self.analyze_next_function(current_expr_status_handler)
                     return "correct"
 
-            send_event["skipped_function_list"] = current_expr_status_handler.get_skipped_functions()
-            if not self.is_end:
                 send_event["vars_w_value_changed"] = self.get_vars_w_value_changed(list(self.vars_tracker.vars_changed.keys()))
                 send_event["vars_w_value_unchanged"] = self.get_vars_w_value_unchanged()
+
+            send_event["skipped_function_list"] = current_expr_status_handler.get_skipped_functions()
 
             self.event_sender(
                 send_event, 

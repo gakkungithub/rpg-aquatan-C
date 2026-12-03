@@ -1,9 +1,4 @@
-start,105_pointer,68, 69
-itemget, 105_pointer,70, 71,data
-itemget, 105_pointer,58, 65,p
-itemget, 105_pointer,55, 56,sum
-itemget, 105_pointer,43, 55,max
-itemget, 105_pointer,38, 47,index
-jump, 105_pointer,47, 40
-itemget, 105_pointer,41, 29,i
-end, 105_pointer,39, 26
+start,104_array_struct,67, 61
+itemget, 104_array_struct,68, 61,students
+itemget, 104_array_struct,77, 56,test
+end, 104_array_struct,77, 56
