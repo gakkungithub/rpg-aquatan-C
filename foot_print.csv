@@ -1,2 +1,9 @@
-start,105_pointer,2, 70
-end, 105_pointer,22, 41
+start,102_functions_condition,41, 52
+itemget, 102_functions_condition,37, 56,battery
+itemget, 102_functions_condition,27, 49,obstacle_dist
+itemget, 102_functions_condition,17, 45,mode
+itemget, 102_functions_condition,10, 37,action
+jump, 102_functions_condition,8, 33
+moveout, 102_functions_condition,72, 31
+itemget, 102_functions_condition,10, 37,action
+end, 102_functions_condition,9, 38

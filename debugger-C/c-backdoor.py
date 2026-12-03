@@ -123,6 +123,9 @@ class DynamicCommentHandler:
 
         self.side_effect_operand_map: dict[int, int] = {}
 
+        # get_str_of_analyzed_commentsにて、変数単体コメントやmacro単体コメントを""にして表示させないようにするために、その該当expr_idを取得する
+        self.expr_id_w_one_category_or_macro: set[int] = set()
+
         for comment in comments:
             expr_description = comment["comment"]
 
@@ -161,6 +164,11 @@ class DynamicCommentHandler:
                         expr_str_base_list_by_part.append(f"{expr_part["addr_operator"]}{expr_str_base_list[expr_part["operand_id"]]}")
                     else: # expr_id
                         expr_str_base_list_by_part.append(expr_str_base_list[expr_part["expr_id"]])
+
+                if len(expr_description["expr"]) == 1:
+                    expr_part = expr_description["expr"][0]
+                    if "category" in expr_part or "macro" in expr_part:
+                        self.expr_id_w_one_category_or_macro.add(comment["id"])
 
                 expr_str_base_list.append(" ".join(expr_str_base_list_by_part))
         
@@ -217,6 +225,7 @@ class DynamicCommentHandler:
 
             expr_description = comment["comment"]
 
+            str_to_show_list: list[str] = []
             if "func_name" in expr_description:
                 # exprリストにおけるFuncPartなので、'func_name', '(', ')' を追加してexpr_str_dataに登録する
                 # ただし、自作関数の場合、not_to_evaluateがTrue ( = スキップされる関数 ) でない場合は登録しない
@@ -244,7 +253,6 @@ class DynamicCommentHandler:
                 description_to_show = ''.join(description_part_list)
             else:
                 str_for_evaluation_list: list[str | None] = []
-                str_to_show_list: list[str] = []
                 special_operator: Literal["||", "&&", "?"] | None = None
 
                 for expr_part in expr_description["expr"]:
@@ -255,7 +263,7 @@ class DynamicCommentHandler:
                             str_for_evaluation_list.append(result_str_to_show)
                         else:
                             str_for_evaluation_list.append(reference_str_base)
-                        str_to_show_list.append(f"<{reference_str_to_show}>(={result_str_to_show})")
+                        str_to_show_list.append(f"{reference_str_to_show}(={result_str_to_show})")
                     elif "text" in expr_part:
                         if expr_part["text"] in ("||", "&&", "?"):
                             if special_operator is not None:
@@ -266,7 +274,7 @@ class DynamicCommentHandler:
                         str_to_show_list.append(expr_part["text"])
                     elif "macro" in expr_part: # 今はスカラー値のみを考えるが、後々、関数やifdefも考えられると良いかも
                         str_for_evaluation_list.append(expr_part["macro"])
-                        str_to_show_list.append(f"<{expr_part["macro"]}>(={evaluate_expression(frame, expr_part["macro"])})")
+                        str_to_show_list.append(f"{expr_part["macro"]}(={evaluate_expression(frame, expr_part["macro"])})")
                     elif "operator" in expr_part:
                         if "is_front_operator" in expr_part:
                             str_to_show_base = self.get_expr_to_show(expr_part["operand_id"] + 1)
@@ -329,7 +337,7 @@ class DynamicCommentHandler:
                                     result_value_str = current_value_str
                                 )
                         str_for_evaluation_list.append(current_value_str)
-                        str_to_show_list.append(f"<{str_to_show_base}>(={current_value_str})")
+                        str_to_show_list.append(f"{str_to_show_base}(={current_value_str})")
                     elif "addr_operator" in expr_part:
                         str_to_show_base = self.get_expr_to_show(expr_part["operand_id"] + 1)
                         value = (
@@ -338,14 +346,13 @@ class DynamicCommentHandler:
                             evaluate_expression(frame, f"{expr_part["addr_operator"]}{self.get_str_for_evaluation(expr_part["operand_id"])}")
                         )
                         str_for_evaluation_list.append(value)
-                        str_to_show_list.append(f"<{str_to_show_base}>(={value})")
+                        str_to_show_list.append(f"{str_to_show_base}(={value})")
                     else: # expr_id
                         str_to_show_base = self.get_expr_to_show(expr_part["expr_id"])
 
                         result = self.get_expr_result(expr_part["expr_id"])
 
-                        str_for_evaluation_list.append(result)
-                        str_to_show_list.append(f"<{str_to_show_base}>(={result})")
+                        str_to_show_list.append(f"{str_to_show_base}(={result})")
 
                 '''
                 ここで"||", "&&", "?"の演算子の処理を行う
@@ -419,7 +426,14 @@ class DynamicCommentHandler:
                 self.expr_result_by_id[self.index_scanned_currently] = evaluate_expression(frame, str_for_evaluation)
 
             expr_to_show = self.get_expr_to_show(self.index_scanned_currently)
-            self.expr_description_to_show_by_id[self.index_scanned_currently] = f'{expr_to_show}: {description_to_show}' if len(description_to_show) else expr_to_show
+            if description_to_show == "":
+                self.expr_description_to_show_by_id[self.index_scanned_currently] = ' '.join(str_to_show_list)
+            else:
+                if expr_to_show == "":
+                    self.expr_description_to_show_by_id[self.index_scanned_currently] = description_to_show
+                else:
+                    self.expr_description_to_show_by_id[self.index_scanned_currently] = f'{expr_to_show}: {description_to_show}'
+
             self.str_for_evaluation_by_id[self.index_scanned_currently] = str_for_evaluation
 
             self.index_scanned_currently += 1
@@ -430,8 +444,20 @@ class DynamicCommentHandler:
         if self.current_function_comment is None:
             sys.exit("current function comment is not found")
 
+        func_name = self.current_function_comment["func_name"]
         self.expr_result_by_id[self.index_scanned_currently] = return_value
-        self.expr_description_to_show_by_id[self.index_scanned_currently] = f'{self.get_expr_to_show(self.index_scanned_currently)}: {return_value}'
+
+        arg_str_list: list[str] = []
+        for i, arg_expr_part in enumerate(self.current_function_comment["expr"]):
+            if "text" in arg_expr_part:
+                arg_str_list.append(arg_expr_part["text"])
+            else:
+                arg_str = self.expr_description_to_show_by_id[arg_expr_part["expr_id"]]
+                if not isinstance(arg_str, str):
+                    sys.exit(f"analyzed comment of argument no.{i+1} of {func_name} is not found")
+                arg_str_list.append(arg_str)
+
+        self.expr_description_to_show_by_id[self.index_scanned_currently] = f'{func_name}({", ".join(arg_str_list)}): {return_value}'
 
         self.skipped_function_list = []
 
@@ -577,15 +603,25 @@ class DynamicCommentHandler:
         return result_bool
 
     # ゲーム上で表示するための解析済みのコメントを取得する
+    # self.expr_id_w_one_category_or_macro
     def get_str_of_analyzed_comments(self, is_completed: bool = True) -> str:
         # 全て解析済みなら、全ての解析済みコメントがstrであることを確認する
         if is_completed:
             if any(not isinstance(expr_description, str) for expr_description in self.expr_description_to_show_by_id):
                 sys.exit("this expression is not completely analyzed yet")
-            
-            return '\f'.join(expr for expr in self.expr_description_to_show_by_id if expr != "")
+            expr_description_to_show_by_id = self.expr_description_to_show_by_id
         else:
-            return '\f'.join(expr for expr in self.expr_description_to_show_by_id[:self.index_scanned_currently] if expr != "")
+            expr_description_to_show_by_id = self.expr_description_to_show_by_id[:self.index_scanned_currently]
+
+        # 最後のstrだけは確定で表示させる (そうしないと、最終的な値をプレイヤーが参照できないため。""である時以外)
+        final_str_index = len(expr_description_to_show_by_id) - 1
+
+        return '\f'.join(
+            expr
+            for i, expr 
+            in enumerate(expr_description_to_show_by_id) 
+            if expr != "" and (i not in self.expr_id_w_one_category_or_macro or i == final_str_index)
+        )
 
 
 # 変数の実行処理ハンドラ

@@ -245,7 +245,7 @@ class ExprInfo:
         self.expr_descriptions.append(
             Comment(
                 id = self.id,
-                comment=ExprDescription(
+                comment = ExprDescription(
                     description = description,
                     expr = expr
                 ),
@@ -834,7 +834,7 @@ class AST2Flowchart:
         elif var_type.kind in (ci.TypeKind.CONSTANTARRAY, ci.TypeKind.INCOMPLETEARRAY, ci.TypeKind.VARIABLEARRAY, ci.TypeKind.DEPENDENTSIZEDARRAY):
             # 現在のシステムでは定数長配列だけを扱う (配列長などに関してプログラムが複雑になるため)
             if var_type.kind != ci.TypeKind.CONSTANTARRAY:
-                set_sys_exit_error_msg("our game system only receives constant array (e.g. a[3])")
+                set_sys_exit_error_msg("our game system only allows constant array (e.g. a[3])")
 
             # 次の階層の型を取得する
             elem_type = var_type.get_array_element_type()
@@ -1083,6 +1083,7 @@ class AST2Flowchart:
 
             index_expr_info = ExprInfo(self.is_english)
 
+            array_index_dimension: int = 1
             for i, token in enumerate(tokens):
                 if self.get_token_spelling(token) != '[':
                     continue
@@ -1093,49 +1094,64 @@ class AST2Flowchart:
                             TextPart
                             (
                                 text = 
-                                f"index of this part (number of elements) was automatically set {type_info_for_array["size"]}" 
+                                f"Dim. 1 index (number of elements) was automatically set {type_info_for_array["size"]}" 
                                 if self.is_english else 
-                                f"この部分の添字 (要素数 )は {type_info_for_array["size"]} に自動的に設定されました"
+                                f"第1次元の添字 (要素数 )は {type_info_for_array["size"]} に自動的に設定されました"
                             )
                         ], 
-                        expr = [TextPart(text = "")],
+                        expr = [],
                         execution_condition = {},
                         expr_type = "int"
                     )
                     
                     # ここは必ずTypeInfoになるので型を固定する
                     type_info_for_array = type_info_for_array["children"]
+                    array_index_dimension += 1
                     break
 
-            while "size" in type_info_for_array:
-                if len(content_cursors) == 0:
-                    set_sys_exit_error_msg("error in number of children cursors of array")
+            index_size_list: list[int] = []
 
-                expr_description = self.parse_expr(content_cursors.pop(0), index_expr_info, {})
+            while "size" in type_info_for_array:
+                index_size_list.append(type_info_for_array["size"])
+                type_info_for_array = type_info_for_array["children"]
+
+            index_size_len = len(index_size_list)
+            content_len = len(content_cursors)
+
+            if index_size_len == content_len:
+                initializer_cursor = None
+                index_cursor_w_size_list = list(zip(list(reversed(content_cursors)), index_size_list))
+            elif index_size_len == content_len - 1:
+                initializer_cursor = content_cursors[-1]
+                index_cursor_w_size_list = list(zip(list(reversed(content_cursors[:-1])), index_size_list))
+            else:
+                set_sys_exit_error_msg("error in number of children cursor")
+                return var_nodeID
+
+            for index_cursor, size in index_cursor_w_size_list:
+                # expr_description = self.parse_expr(index_cursor, index_expr_info, {})
                 index_expr_info.append_expr_description(
                     description=[
                         TextPart(
                             text = (
-                                f"index of this part (number of elements) was set {type_info_for_array["size"]}"
+                                f"Dim. {array_index_dimension} index (number of elements) was set {size}"
                                 if self.is_english else
-                                f"この部分の添字 (要素数 )は {type_info_for_array["size"]}に設定されました"
+                                f"{array_index_dimension}次元の添字 (要素数 )は {size}に設定されました"
                             )
                         )
                     ],
-                    expr=[expr_description],
+                    # expr=[expr_description],
+                    expr = [],
                     execution_condition = {},
                     expr_type = "int"
                 )
-                type_info_for_array = type_info_for_array["children"]
 
-            # 子カーソルの数がおかしい場合
-            if len(content_cursors) >= 2:
-                set_sys_exit_error_msg("error in number of children cursors of array")
+                array_index_dimension += 1
 
             var_node["comments"] = index_expr_info.expr_descriptions
             # 初期化子がある場合
-            if len(content_cursors) == 1:
-                self.apply_initializer(content_cursors[0], var_node)
+            if initializer_cursor is not None:
+                self.apply_initializer(initializer_cursor, var_node)
             # 初期化子がない場合
             else:
                 var_node["comments"].append(
@@ -1147,7 +1163,7 @@ class AST2Flowchart:
                                     text = "all element values are indeterminate" if self.is_english else "変数すべての要素が不定値を持ちます"
                                 )
                             ],
-                            expr = [TextPart(text = "")]
+                            expr = []
                         ),
                         execution_condition = {},
                         expr_type = self.get_type_spelling(var_type)
@@ -1178,7 +1194,7 @@ class AST2Flowchart:
                                         text = "this is an uninitialized part" if self.is_english else "初期化されていない要素です"
                                     )
                                 ], 
-                                expr = [TextPart(text = "")]
+                                expr = []
                             ),
                             execution_condition = {},
                             expr_type = self.get_type_spelling(var_type)
@@ -1232,7 +1248,7 @@ class AST2Flowchart:
                                     text = "this is an uninitialized item" if self.is_english else "初期化されていないアイテムです"
                                 )
                             ], 
-                            expr = [TextPart(text = "")]
+                            expr = []
                         ),
                         execution_condition = {},
                         expr_type = self.get_type_spelling(var_type)
@@ -1318,12 +1334,19 @@ class AST2Flowchart:
                 elif func_name == "fopen":
                     var_info_for_func["varname"] = node["name"]
 
-            self.parse_expr_to_id(
+            expr_description = self.parse_expr_to_id(
                 cursor, 
                 expr_info, 
                 {}, 
                 var_info_for_func = var_info_for_func
             )
+            # expr_description = self.parse_expr(
+            #     cursor, 
+            #     expr_info, 
+            #     {}, 
+            #     var_info_for_func = var_info_for_func
+            # )
+
             if expr_info.has_standard_func_reference and self.get_cursor_extent_start(cursor).line != self.get_cursor_extent_end(cursor).line:
                 set_sys_exit_error_msg("expression includes standarad functions has to be in a line")
 
@@ -1429,10 +1452,10 @@ class AST2Flowchart:
             return expr_description
 
         return expr_info.append_expr_description(
-            [expr_description], 
-            [expr_description], 
-            execution_condition,
-            self.get_expr_type_spelling(cursor)
+            description = [], 
+            expr = [expr_description], 
+            execution_condition = execution_condition,
+            expr_type = self.get_expr_type_spelling(cursor)
         )
 
     def parse_expr_to_text_or_id(self, cursor: ci.Cursor, expr_info: ExprInfo, execution_condition: dict[int, bool], var_info_for_func: dict[str, any] | None = None):
@@ -1441,10 +1464,10 @@ class AST2Flowchart:
             return expr_description
 
         return expr_info.append_expr_description(
-            [expr_description], 
-            [expr_description], 
-            execution_condition,
-            self.get_expr_type_spelling(cursor)
+            description = [], 
+            expr = [expr_description], 
+            execution_condition = execution_condition,
+            expr_type = self.get_expr_type_spelling(cursor)
         )
 
     # 式の項を一つずつ解析
@@ -1489,6 +1512,7 @@ class AST2Flowchart:
             tokens = list(cursor.get_tokens())
             if len(tokens) != 1:
                 set_sys_exit_error_msg("number of child tokens of const value has to be 1")
+                
             expr_description = TextPart(text = self.get_token_spelling(tokens[0]))
         # スカラー変数の呼び出し
         elif cursor.kind == ci.CursorKind.DECL_REF_EXPR:
@@ -1860,6 +1884,7 @@ class AST2Flowchart:
                 execution_condition,
                 expr_type
             )
+            
             if expr_info.has_standard_func_reference:
                 set_sys_exit_error_msg("this game does not allow standard function in conditional operator expression")
         # キャスト型
@@ -2154,64 +2179,6 @@ class AST2Flowchart:
             set_sys_exit_error_msg("file name is not found")
 
         return file.name in self.c_files
-
-    # typedefの解析
-    def parse_typedef(self, cursor: ci.Cursor):
-        print(f"{self.get_type_spelling(cursor.underlying_typedef_type)} {self.get_cursor_spelling(cursor)}")
-
-    # 構造体の解析 (メンバの型を取得しておいて、解析に用いる)
-    def parse_struct(self, cursor: ci.Cursor):
-        print(f"struct {self.get_cursor_spelling(cursor)}")
-        self.struct_info[f"struct {self.get_cursor_spelling(cursor)}"] = []
-        for cr in self.get_child_cursor_list(cursor) :
-            print(f"    {self.get_expr_type_spelling(cr)} {self.get_cursor_spelling(cr)}")
-            # type = self.get_cursor_type(cr)
-            # if type.kind in (ci.TypeKind.INCOMPLETEARRAY, ci.TypeKind.VARIABLEARRAY):
-            #     set_sys_exit_error_msg("our system cannot receive variable array member of a struct variable")
-            
-            # array_size: list[int] = []
-            # if type.kind == ci.TypeKind.CONSTANTARRAY:
-            #     while type.kind == ci.TypeKind.CONSTANTARRAY:
-            #         array_size.append(type.element_count)
-            #         type = type.element_type
-            #         if not isinstance(type, ci.Type):
-            #             set_sys_exit_error_msg("type has to be ci.Type")
-            #     print(f"    length = {array_size}")
-            #     print(f"    type = {type.kind}")
-            # else:
-            #     print("    length = 1")
-            #     print(f"    type = {type.kind}")
-
-            # self.struct_info[f"struct {self.get_cursor_spelling(cursor)}"].append((self.get_cursor_spelling(cr), array_size))
-
-    # 共用体の解析(フローチャートには含めないが、アイテムには必要なので解析)
-    def parse_union(self, cursor):
-        print(f"union {self.get_cursor_spelling(cursor)}")
-        for cr in self.get_child_cursor_list(cursor) :
-            print(f"    {self.get_expr_type_spelling(cr)} {self.get_cursor_spelling(cr)}")
-    
-    # 列挙型の解析(フローチャートには含めないが、アイテムには必要なので解析)
-    def parse_enum(self, cursor):
-        print(f"enum {self.get_cursor_spelling(cursor)}")
-        value = 0
-        for cr in self.get_child_cursor_list(cursor):
-            children = self.get_child_cursor_list(cr, (0, 1))
-            if len(children):
-                int_cursor = children[0]
-                value = int(self.get_token_spelling(next(int_cursor.get_tokens())))
-            print(f"    {self.get_expr_type_spelling(cr)} {self.get_cursor_spelling(cr)} = {value}")
-            value += 1
-
-    # 分岐で新たな部屋情報を登録する
-    def create_room_size_estimate(self, nodeID: str | None):
-        if self.room_size_estimate:
-            # 部屋情報が完成したらroomSize辞書に移す
-            self.room_size_info[self.scanning_func][f'"{self.room_size_estimate[0]}"'] = self.room_size_estimate[1]
-        
-        # gotoのラベルを探っている最中は登録しない
-        if nodeID is not None:
-            #部屋のサイズの初期値は9 (5*4などの部屋ができる)
-            self.room_size_estimate = (nodeID, 9)
 
     # if文
     # 現在ノードに全ての子ノードをくっつける。出口ノードを作成する
@@ -2825,3 +2792,61 @@ class AST2Flowchart:
                     break_in_switch["condition_line"]
                 )
             )
+
+    # typedefの解析
+    def parse_typedef(self, cursor: ci.Cursor):
+        print(f"{self.get_type_spelling(cursor.underlying_typedef_type)} {self.get_cursor_spelling(cursor)}")
+
+    # 構造体の解析 (メンバの型を取得しておいて、解析に用いる)
+    def parse_struct(self, cursor: ci.Cursor):
+        print(f"struct {self.get_cursor_spelling(cursor)}")
+        self.struct_info[f"struct {self.get_cursor_spelling(cursor)}"] = []
+        for cr in self.get_child_cursor_list(cursor) :
+            print(f"    {self.get_expr_type_spelling(cr)} {self.get_cursor_spelling(cr)}")
+            # type = self.get_cursor_type(cr)
+            # if type.kind in (ci.TypeKind.INCOMPLETEARRAY, ci.TypeKind.VARIABLEARRAY):
+            #     set_sys_exit_error_msg("our system cannot receive variable array member of a struct variable")
+            
+            # array_size: list[int] = []
+            # if type.kind == ci.TypeKind.CONSTANTARRAY:
+            #     while type.kind == ci.TypeKind.CONSTANTARRAY:
+            #         array_size.append(type.element_count)
+            #         type = type.element_type
+            #         if not isinstance(type, ci.Type):
+            #             set_sys_exit_error_msg("type has to be ci.Type")
+            #     print(f"    length = {array_size}")
+            #     print(f"    type = {type.kind}")
+            # else:
+            #     print("    length = 1")
+            #     print(f"    type = {type.kind}")
+
+            # self.struct_info[f"struct {self.get_cursor_spelling(cursor)}"].append((self.get_cursor_spelling(cr), array_size))
+
+    # 共用体の解析(フローチャートには含めないが、アイテムには必要なので解析)
+    def parse_union(self, cursor):
+        print(f"union {self.get_cursor_spelling(cursor)}")
+        for cr in self.get_child_cursor_list(cursor) :
+            print(f"    {self.get_expr_type_spelling(cr)} {self.get_cursor_spelling(cr)}")
+    
+    # 列挙型の解析(フローチャートには含めないが、アイテムには必要なので解析)
+    def parse_enum(self, cursor):
+        print(f"enum {self.get_cursor_spelling(cursor)}")
+        value = 0
+        for cr in self.get_child_cursor_list(cursor):
+            children = self.get_child_cursor_list(cr, (0, 1))
+            if len(children):
+                int_cursor = children[0]
+                value = int(self.get_token_spelling(next(int_cursor.get_tokens())))
+            print(f"    {self.get_expr_type_spelling(cr)} {self.get_cursor_spelling(cr)} = {value}")
+            value += 1
+
+    # 分岐で新たな部屋情報を登録する
+    def create_room_size_estimate(self, nodeID: str | None):
+        if self.room_size_estimate:
+            # 部屋情報が完成したらroomSize辞書に移す
+            self.room_size_info[self.scanning_func][f'"{self.room_size_estimate[0]}"'] = self.room_size_estimate[1]
+        
+        # gotoのラベルを探っている最中は登録しない
+        if nodeID is not None:
+            #部屋のサイズの初期値は9 (5*4などの部屋ができる)
+            self.room_size_estimate = (nodeID, 9)
