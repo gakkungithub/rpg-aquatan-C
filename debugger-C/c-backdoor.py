@@ -201,6 +201,7 @@ class DynamicCommentHandler:
         while self.index_scanned_currently < len(self.expr_description_to_show_by_id):
             comment = self.expr_description_to_show_by_id[self.index_scanned_currently]
 
+            print("comment:", comment)
             if isinstance(comment, str):
                 sys.exit("error in type of unscanned comment(should not \"str\")")
             '''
@@ -256,6 +257,7 @@ class DynamicCommentHandler:
                 special_operator: Literal["||", "&&", "?"] | None = None
 
                 for expr_part in expr_description["expr"]:
+                    print("expr_part:", expr_part)
                     if "category" in expr_part:
                         reference_str_base, reference_str_to_show = self.get_reference_expr_comments(expr_part, frame)
                         result_str_to_show, is_pointer = self.get_variable_value(frame, reference_str_base, expr_part["value_type"])
@@ -340,11 +342,13 @@ class DynamicCommentHandler:
                         str_to_show_list.append(f"{str_to_show_base}(={current_value_str})")
                     elif "addr_operator" in expr_part:
                         str_to_show_base = self.get_expr_to_show(expr_part["operand_id"] + 1)
+                        print(str_to_show_base)
                         value = (
                             self.get_value_at_address(frame, expr_part)
                             if expr_part["addr_operator"] == "*" else
                             evaluate_expression(frame, f"{expr_part["addr_operator"]}{self.get_str_for_evaluation(expr_part["operand_id"])}")
                         )
+
                         str_for_evaluation_list.append(value)
                         str_to_show_list.append(f"{str_to_show_base}(={value})")
                     else: # expr_id
@@ -352,6 +356,7 @@ class DynamicCommentHandler:
 
                         result = self.get_expr_result(expr_part["expr_id"])
 
+                        str_for_evaluation_list.append(result)
                         str_to_show_list.append(f"{str_to_show_base}(={result})")
 
                 '''
@@ -420,15 +425,18 @@ class DynamicCommentHandler:
                             str_for_evaluation_list_wo_None.append(str_for_evaluation)
                     str_for_evaluation = " ".join(str_for_evaluation_list_wo_None)
 
-            if comment["expr_type"].count('*') + comment["expr_type"].count('['):
-                self.expr_result_by_id[self.index_scanned_currently] = evaluate_expression_address(frame, str_for_evaluation)
+            if str_for_evaluation:
+                if comment["expr_type"].count('*') + comment["expr_type"].count('['):
+                    self.expr_result_by_id[self.index_scanned_currently] = evaluate_expression_address(frame, str_for_evaluation)
+                else:
+                    self.expr_result_by_id[self.index_scanned_currently] = evaluate_expression(frame, str_for_evaluation)
             else:
-                self.expr_result_by_id[self.index_scanned_currently] = evaluate_expression(frame, str_for_evaluation)
+                self.expr_result_by_id[self.index_scanned_currently] = str_for_evaluation
 
-            expr_to_show = self.get_expr_to_show(self.index_scanned_currently)
             if description_to_show == "":
                 self.expr_description_to_show_by_id[self.index_scanned_currently] = ' '.join(str_to_show_list)
             else:
+                expr_to_show = self.get_expr_to_show(self.index_scanned_currently)
                 if expr_to_show == "":
                     self.expr_description_to_show_by_id[self.index_scanned_currently] = description_to_show
                 else:
@@ -569,6 +577,8 @@ class DynamicCommentHandler:
         if (operand_address_str := self.get_expr_result(addr_operand_part["operand_id"])) is None:
             sys.exit("result of operand of unary expression is not found")
         operand_address = lldb.SBAddress(int(operand_address_str, 16), target)
+
+        print("address:", operand_address)
 
         sb_value = target.CreateValueFromAddress(
             "value",
