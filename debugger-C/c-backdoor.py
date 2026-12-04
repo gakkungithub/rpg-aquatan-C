@@ -66,8 +66,16 @@ def get_thread(frame: lldb.SBFrame):
         sys.exit("invalid SBThread is found")
     return sb_thread
 
-def get_process(thread: lldb.SBThread):
+def get_process_from_thread(thread: lldb.SBThread):
     sb_process = thread.GetProcess()
+    if not isinstance(sb_process, lldb.SBProcess):
+        sys.exit("error in GetProcess")
+    if not sb_process.IsValid():
+        sys.exit("invalid SBProcess is found")
+    return sb_process
+
+def get_process_from_target(target: lldb.SBTarget):
+    sb_process = target.GetProcess()
     if not isinstance(sb_process, lldb.SBProcess):
         sys.exit("error in GetProcess")
     if not sb_process.IsValid():
@@ -99,6 +107,63 @@ def get_sb_value_type(value: lldb.SBValue):
     if not (isinstance(sb_type, lldb.SBType) and sb_type.IsValid()):
         sys.exit("invalid SBType is found")
     return sb_type
+
+def read_char_value_from_var_address(process: lldb.SBProcess, addr: int, full_name: str, indent: str | None = None):
+    error = lldb.SBError()
+    value = process.ReadCStringFromMemory(addr, 100, error)
+
+    if indent is None:
+        indent = ""
+
+    if not error.Success() or value is None:
+        print(f"{indent}→ {full_name} points to unreadable char*")
+        return None
+
+    if not isinstance(value, str):
+        print(f"{indent}→ value pointed by {full_name} char* was unreadable")
+        return None
+
+    print(f'{indent}→ {full_name} points to string: "{value}"')
+    return value
+
+type_info = {
+    "int": ("i", 4),
+    "float": ("f", 4),
+    "double": ("d", 8)
+}
+
+def read_value_from_var_address(process: lldb.SBProcess, type_name: Literal["int", "float", "double"], addr: int, full_name: str, indent: str | None = None) -> int | float | None:
+    '''
+    C言語のint, float, double型の値を読み取る
+    addr: 値を格納しているアドレスで、10進数 (16進数にはしない)
+    error: ReadMemoryに渡すエラーハンドラ。このハンドラ上にエラーが見つかったら値を取得できなかったことを示すメッセージを出力し、Noneを返す
+    '''
+    format_code, size = type_info[type_name]
+    error = lldb.SBError()
+    data = process.ReadMemory(addr, size, error)
+
+    if indent is None:
+        indent = ""
+
+    if not error.Success() or data is None:
+        print(f"{indent}→ {full_name} points to unreadable {type_name}*")
+        return None
+
+    if not isinstance(data, bytes):
+        print(f"{indent}→ value pointed by {full_name} {type_name}* was unreadable")
+        return None
+
+    if len(data) != size:
+        print(f"{indent}→ size of value pointed by {full_name} {type_name}* unmatched to {size}")
+        return None
+
+    value = struct.unpack(format_code, data)[0]
+
+    if not isinstance(value, (int, float)):
+        sys.exit(f"value at pointer {hex(addr)} is not found")
+
+    print(f"{indent}→ {full_name} points to {type_name}: {value}")
+    return value
 
 def get_sb_pointer_type(type: lldb.SBType):
     sb_type = type.GetPointeeType()
@@ -580,7 +645,7 @@ class DynamicCommentHandler:
         return self.expr_str_to_show_by_id[index]
 
     def get_value_at_address(self, frame: lldb.SBFrame, addr_operand_part: AddressOperandPart) -> str | None:
-        target = get_target(get_process(get_thread(frame)))
+        target = get_target(get_process_from_thread(get_thread(frame)))
         result_type = addr_operand_part["result_type"]
         pointer_count = result_type.count("*")
         base_type_name = result_type.replace("*", "").strip()
@@ -1606,12 +1671,12 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
         print("Disconnected from the client" if args.english else "クライアントとの接続が切れました")
 
     class VarPreviousValue:
-        def __init__(self, value: str | None = None, address: int | None = None):
+        def __init__(self, value: int | float | str | None = None, address: int | None = None):
             self.value = value
             self.address = address
             self.children: dict[str, VarPreviousValue] = {}  # 配列の添字や構造体のメンバ
 
-        def update_value(self, value: str | None, address: str | None):
+        def update_value(self, value: int | float | str | None, address: str | None):
             """LLDBのSBValueから最新値を更新"""
             self.value = value
             self.address = address
@@ -1647,12 +1712,15 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             gvars = []
             for module in target.module_iter():
                 for sym in module:
-                    if sym.GetType() != lldb.eSymbolTypeData:  # データシンボル（変数
+                    if sym.GetType() != lldb.eSymbolTypeData:  # データシンボル（変数)
                         continue
-                    if (name := sym.GetName()):
-                        var = target.FindFirstGlobalVariable(name)
-                        if var.IsValid():
-                            gvars.append(var)
+
+                    if not (name := sym.GetName()):
+                        continue
+
+                    var = target.FindFirstGlobalVariable(name)
+                    if var.IsValid():
+                        gvars.append(var)
             self.track_var(gvars, self.global_previous_values, is_local=False)
             
         def start_tracking(self, frame: lldb.SBFrame):
@@ -1870,7 +1938,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
                     try:
                         if pointee_type.IsPointerType():
-                            self.track(
+                            self.track_var_children(
                                 [
                                     var.GetChildAtIndex(i) 
                                     for i in range(num_children)
@@ -1884,31 +1952,12 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
                         addr = int(get_value_wrapper(var), 16)
                         target = var.GetTarget()
-                        process = target.GetProcess()
-                        error = lldb.SBError()
+                        process = get_process_from_target(target)
                         
                         if type_name == "char":
-                            value = process.ReadCStringFromMemory(addr, 100, error)
-                            if not error.Success():
-                                print(f"→ {full_name} points to unreadable char*")
-                                continue
-
-                            print(f'→ {full_name} points to string: "{value}"')
+                            value = read_char_value_from_var_address(process, addr, full_name)
                         elif type_name in ("int", "float", "double"):
-                            type_info = {
-                                "int": ("i", 4),
-                                "float": ("f", 4),
-                                "double": ("d", 8)
-                            }
-
-                            format_code, size = type_info[type_name]
-                            data = process.ReadMemory(addr, size, error)
-                            if not error.Success() or len(data) != size:
-                                print(f"→ {full_name} points to unreadable {type_name}*")
-                                continue
-
-                            value = struct.unpack(format_code, data)[0]
-                            print(f"→ {full_name} points to {type_name}: {value}")
+                            value = read_value_from_var_address(process, type_name, addr, full_name)
                         else:
                             # 構造体などの場合
                             deref = dereference_sb_value(var)
@@ -1918,14 +1967,20 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
                             print(f"→ Deref {full_name}")
 
-                            self.track(
-                                [deref.GetChildAtIndex(i) for i in range(deref.GetNumChildren())],
+                            self.track_var_children(
+                                [
+                                    deref.GetChildAtIndex(i) 
+                                    for i in range(deref.GetNumChildren())
+                                ],
                                 var_previous_values[(name, line)].children,
-                                [name],
                                 line,
+                                [name],
                                 full_name
                             )
 
+                            value = None
+
+                        if value is None:
                             continue
 
                         previous_values = var_previous_values[(name, line)].children
@@ -1944,8 +1999,11 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                     continue
 
                 # 子要素 (配列や構造体の子要素) があるならその値を解析する
-                self.track(
-                    [var.GetChildAtIndex(i) for i in range(num_children)], 
+                self.track_var_children(
+                    [
+                        var.GetChildAtIndex(i) 
+                        for i in range(num_children)
+                    ], 
                     var_previous_values[(name, line)].children, 
                     line, 
                     [name], 
@@ -1964,7 +2022,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 self.vars_declared[-1].remove(var_removed)
                 var_previous_values.pop(var_removed, None)
                         
-        def track(self, vars: list[lldb.SBValue], var_previous_values: dict[str, VarPreviousValue], line: int, vars_path: list[str], prefix: str, depth: int = 1) -> list[str]:
+        def track_var_children(self, vars: list[lldb.SBValue], var_previous_values: dict[str, VarPreviousValue], line: int, vars_path: list[str], prefix: str, depth: int = 1) -> list[str]:
             indent = "    " * depth
 
             for var in vars:
@@ -2016,8 +2074,9 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                     type_name = get_sb_type_name(pointee_type)
 
                     try:
+                        # 子要素がスカラーでない(ポインタである)なら子要素として解析を進める
                         if pointee_type.IsPointerType():
-                            self.track(
+                            self.track_var_children(
                                 [
                                     var.GetChildAtIndex(i) 
                                     for i in range(num_children)
@@ -2032,33 +2091,12 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
                         addr = int(get_value_wrapper(var), 16)
                         target = var.GetTarget()
-                        process = target.GetProcess()
-                        error = lldb.SBError()
+                        process = get_process_from_target(target)
 
                         if type_name == "char":
-                            value = process.ReadCStringFromMemory(addr, 100, error)
-
-                            if not error.Success():
-                                print(f"{indent}→ {full_name} points to unreadable char*")
-                                continue
-
-                            print(f'{indent}→ {full_name} points to string: "{value}"')
+                            value = read_char_value_from_var_address(process, addr, full_name, indent)
                         elif type_name in ("int", "float", "double"):
-                            type_info = {
-                                "int": ("i", 4),
-                                "float": ("f", 4),
-                                "double": ("d", 8)
-                            }
-
-                            format_code, size = type_info[type_name]
-                            data = process.ReadMemory(addr, size, error)
-
-                            if not error.Success() or len(data) != size:
-                                print(f"{indent}→ {full_name} points to unreadable {type_name}*")
-                                continue
-
-                            value = struct.unpack(format_code, data)[0]
-                            print(f"{indent}→ {full_name} points to {type_name}: {value}")
+                            value = read_value_from_var_address(process, type_name, addr, full_name, indent)
                         else:
                             # 構造体などの場合
                             deref = dereference_sb_value(var)
@@ -2068,7 +2106,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
                             print(f"{indent}→ Deref {full_name}")
 
-                            self.track(
+                            self.track_var_children(
                                 [
                                     deref.GetChildAtIndex(i)
                                     for i in range(deref.GetNumChildren())
@@ -2079,7 +2117,9 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                                 full_name,
                                 depth + 1
                             )
+                            value = None
 
+                        if value is None:
                             continue
 
                         # 値の取得に成功した場合、前回値との比較・更新を行う
@@ -2104,7 +2144,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 if num_children == 0:
                     continue
 
-                self.track(
+                self.track_var_children(
                     [
                         var.GetChildAtIndex(i) 
                         for i in range(num_children)
@@ -2437,7 +2477,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                         self.switch_expr_status_handler = None
                                 
             self.thread = get_thread(self.frame)
-            self.process = get_process(self.thread)
+            self.process = get_process_from_thread(self.thread)
 
             self.check_skipped_var_declarations()
                 
