@@ -597,7 +597,7 @@ def main():
             LIGHTWND.draw(offset)
             MSGWND.draw(screen)
             STATUSWND.draw(screen)
-            CTRLGWND.draw(screen, bool(MSGWND.choice_messages))
+            
             LOGWND.draw(screen, fieldmap.name in ("tutorial", "tutorial_en"))
             ITEMWND.draw(screen)
             BTNWND.draw(screen)
@@ -606,6 +606,8 @@ def main():
                 MMAPWND.draw(screen, fieldmap)
 
             PCODEWND.draw(screen, fieldmap)
+
+            CTRLGWND.draw(screen, bool(MSGWND.choice_messages), ITEMWND.clicked_info_line[1] is not None)
 
             draw_string(
                 screen, 
@@ -624,7 +626,7 @@ def main():
                 label_info: tuple[str, str] | None = None
 
                 given_command: str | None = None
-                if ITEMWND.clicked_info_line is not None:
+                if ITEMWND.clicked_info_line[1] is not None:
                     label_info = (f"Offset of \'{ITEMWND.clicked_info_line[1].var_name}\' (-20~20)", "offset")
                     given_command = "offset"
 
@@ -632,7 +634,7 @@ def main():
                 CMNDWND.hide()
 
                 if result is None:
-                    break
+                    continue
 
                 parts = result.split(' ', 1)
                 cmd = parts[0]
@@ -3389,30 +3391,32 @@ class MessageWindow(Window):
                     )
                 message_list.append(f"value of \"{varname}\" has changed ?" if ISENGLISH else f"「{varname}」 は 値が変わりましたか?")
 
-        if len(message_list) or choice_message_info:
-            self.cur_pos = 0
-            self.cur_page = 0
-            self.next_flag = False
-            self.hide_flag = False
-            # 全角スペースで初期化
-            self.text = ""
-            # メッセージをセット
-            p = 0
-            message = "\f".join(message_list)
-            for ch in message:
-                if ch == "\n":  # \nは改行文字
-                    self.text += "\n"
-                    self.text += "　" * (self.max_chars_per_line - (p+1) % self.max_chars_per_line)
-                    p = int(p//self.max_chars_per_line+1)*self.max_chars_per_line
-                elif ch == "\f":  # \fは改ページ文字
-                    self.text += "\f"
-                    self.text += "　" * (self.max_chars_per_page - (p+1) % self.max_chars_per_page)
-                    p = int(p//self.max_chars_per_page+1)*self.max_chars_per_page
-                else:
-                    self.text += ch
-                    p += 1
+        if len(message_list) == 0 and choice_message_info is None:
+            return
+        
+        self.cur_pos = 0
+        self.cur_page = 0
+        self.next_flag = False
+        self.hide_flag = False
+        # 全角スペースで初期化
+        self.text = ""
+        # メッセージをセット
+        p = 0
+        message = "\f".join(message_list)
+        for ch in message:
+            if ch == "\n":  # \nは改行文字
+                self.text += "\n"
+                self.text += "　" * (self.max_chars_per_line - (p+1) % self.max_chars_per_line)
+                p = int(p//self.max_chars_per_line+1)*self.max_chars_per_line
+            elif ch == "\f":  # \fは改ページ文字
+                self.text += "\f"
+                self.text += "　" * (self.max_chars_per_page - (p+1) % self.max_chars_per_page)
+                p = int(p//self.max_chars_per_page+1)*self.max_chars_per_page
+            else:
+                self.text += ch
+                p += 1
 
-            self.show()
+        self.show()
 
     def update(self):
         """メッセージウィンドウを更新する
@@ -3827,19 +3831,21 @@ class MessageWindow(Window):
             self.selecting_choice_index = 0
             return
 
-        if self.is_visible:
-            # 現在のページが最後のページだったらウィンドウを閉じる
-            if self.hide_flag:
-                if PLAYER.completed_checked_func_location:
-                    PLAYER.checked_funcs.pop(PLAYER.completed_checked_func_location, [])
-                    PLAYER.completed_checked_func_location = None
-                self.hide()
-            # ▼が表示されてれば次のページへ
-            if self.next_flag:
-                SMANAGER.play_se("message_window")
-                self.cur_page += 1
-                self.cur_pos = 0
-                self.next_flag = False
+        if not self.is_visible:
+            return
+        
+        # 現在のページが最後のページだったらウィンドウを閉じる
+        if self.hide_flag:
+            if PLAYER.completed_checked_func_location:
+                PLAYER.checked_funcs.pop(PLAYER.completed_checked_func_location, [])
+                PLAYER.completed_checked_func_location = None
+            self.hide()
+        # ▼が表示されてれば次のページへ
+        if self.next_flag:
+            SMANAGER.play_se("message_window")
+            self.cur_page += 1
+            self.cur_pos = 0
+            self.next_flag = False
 
 # 88888888ba                                            I8,        8        ,8I 88                      88                                 
 # 88      "8b                                           `8b       d8b       d8' ""                      88                                 
@@ -6061,7 +6067,7 @@ class CommandWindow(Window):
     label_infoは、name: John の name: のような、何を入力するかを説明するラベルの情報
     tuple[ラベル名, コマンド名] となる
     '''
-    def read(self, screen: pygame.Surface, font: pygame.font.Font, label_info: tuple[str, str] | None) -> str:
+    def read(self, screen: pygame.Surface, font: pygame.font.Font, label_info: tuple[str, str] | None) -> str | None:
         text = ""
         is_end = False
 
@@ -6082,9 +6088,8 @@ class CommandWindow(Window):
                 if event.key == K_RETURN:
                     is_end = True
                 elif event.key == K_ESCAPE:
-                    text = ""
-                    is_end = True
                     SMANAGER.play_se("command_close")
+                    return None
                 elif event.key in (K_LEFT, K_BACKSPACE):
                     text = text[:-1]
                 elif event.key == K_SPACE and len(text) < self.MAX_LEN:
@@ -6135,13 +6140,13 @@ class CommandWindow(Window):
 #   `"Y8888Y"'   `"YbbdP"'  88       88  "Y888 88          `"YbbdP"'  88 88  `"Ybbd8"' 88           `"Y88888P"   `"YbbdP'Y8 88  `"8bbdP"Y8  `"Ybbd8"'    `8'       `8'      88 88       88  `"8bbdP"Y8  `"YbbdP"'      YP      YP      
 
 class ControllerGuideWindow(ScrollableWindow):
-    def __init__(self, rect, mmapwnd: "MiniMapWindow", cmndwnd: "CommandWindow"):
+    def __init__(self, rect: pygame.Rect, mmapwnd: MiniMapWindow, cmndwnd: CommandWindow):
         ScrollableWindow.__init__(self, rect, 12)
 
         self.mmapwnd = mmapwnd
         self.cmndwnd = cmndwnd
 
-    def draw(self, screen: pygame.Surface, is_choice_messages: bool):
+    def draw(self, screen: pygame.Surface, is_choice_messages: bool, has_offset_command: bool):
         if not self.is_visible:
             return
         
@@ -6150,16 +6155,24 @@ class ControllerGuideWindow(ScrollableWindow):
         y = self.TITLE_FONT_SIZE + 4
 
         if self.cmndwnd.is_visible:
+            self.draw_string(x, y, "Command Window" if ISENGLISH else "コマンドウィンドウ", Color(100, 248, 248, 255))
+            y += self.font_size + 4
             self.draw_string(x, y, "escape:")
             y += self.font_size
             self.draw_string(x, y, "close the Command Window" if ISENGLISH else "コマンドウィンドウを閉じる")
             y += self.font_size + 4
-            self.draw_string(x, y, "space: execute command" if ISENGLISH else "space: コマンドを実行")
+            self.draw_string(x, y, "return: execute command" if ISENGLISH else "return: コマンドを実行")
             y += (self.font_size + 4) * 2
-            self.draw_string(x, y, "input command:" if ISENGLISH else "入力コマンド:", Color(255, 0, 0, 255))
-            y += self.font_size + 4
-            self.draw_string(x, y, "rollback: back to past" if ISENGLISH else "rollback: 過去に戻る")
-            y += self.font_size + 4
+            if has_offset_command:
+                self.draw_string(x, y, "input value:" if ISENGLISH else "入力する値:", Color(255, 0, 0, 255))
+                y += self.font_size + 4
+                self.draw_string(x, y, "integer (-20 ~ 20)" if ISENGLISH else "整数 (-20 ~ 20)")
+                y += self.font_size + 4 
+            else:
+                self.draw_string(x, y, "input command:" if ISENGLISH else "入力コマンド:", Color(255, 0, 0, 255))
+                y += self.font_size + 4
+                self.draw_string(x, y, "rollback: back to past" if ISENGLISH else "rollback: 過去に戻る")
+                y += self.font_size + 4
             # self.draw_string(x, y, "stdio A B...:")
             # y += self.font_size
             # self.draw_string(x, y, "input A B..." if ISENGLISH else "A B...を標準入力")
