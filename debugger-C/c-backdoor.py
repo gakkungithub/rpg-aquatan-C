@@ -1990,6 +1990,25 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                             self.vars_changed.setdefault((name, line), []).append(('*',))
 
                         previous_values['*'] = VarPreviousValue(value, addr)
+
+                        element_size = pointee_type.GetByteSize()
+                        max_addr_offset = 20
+                        for i in range(-max_addr_offset, max_addr_offset+1):
+                            if i == 0:
+                                continue
+                            element_addr = addr + i * element_size
+
+                            full_name_next = f"{full_name}[{i}]"
+                            if type_name == "char":
+                                value_next = read_char_value_from_var_address(process, element_addr, full_name_next)
+                            else:
+                                value_next = read_value_from_var_address(process, type_name, element_addr, full_name_next)
+
+                            if value_next is not None:
+                                print("value:", value_next)
+                                # previous_values[f"{i}"] = value_next
+                            else:
+                                print("any value is not stored")
                         continue
                     except Exception as e:
                         print(f"→ {full_name} deref error: {e}")
@@ -2124,7 +2143,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
                         # 値の取得に成功した場合、前回値との比較・更新を行う
                         var_previous_value = var_previous_values[name].children.get('*')
-
+                        
                         if var_previous_value is None or value != var_previous_value.value:
                             if len(vars_path) == 0:
                                 key = (name, line)
@@ -2226,14 +2245,12 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             else:
                 value = previous_value.value if previous_value else None
 
-            comment = dynamic_comment_handler.get_str_of_analyzed_comments() if dynamic_comment_handler else None
-
             previous_value_children = previous_value.children if previous_value is not None else {}
 
             return VariableValueWComment(
                 value = value,
                 type = var_node["type"],
-                comment = comment,
+                comment = dynamic_comment_handler.get_str_of_analyzed_comments() if dynamic_comment_handler else None,
                 children = {
                     child["name"]: self.get_declared_var_value_w_comment_by_part(
                         child,
