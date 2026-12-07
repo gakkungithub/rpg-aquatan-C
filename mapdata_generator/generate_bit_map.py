@@ -1588,24 +1588,22 @@ class BitMapGenerator:
                     )
 
                 if end_nodeID is not None:
-                    comment_window_info = self.create_comment_window_info(
-                        detail = [
-                            ["switch condition", f"of line {switch_expr_node_info["line"]} is not true for any cases"]
-                        ] 
-                        if self.is_english else 
-                        [
-                            [f"{switch_expr_node_info["line"]}行目のswitch文条件の", "がいずれのcaseにも該当しない"]
-                        ], 
-                        hover = [
-                            switch_expr_node_info["comments"]
-                        ],
-                        func_reference_group=func_reference_group,
-                    )
-
                     self.map_info.set_move_event(
                         crnt_room_nodeID, 
                         end_nodeID, 
-                        comment_window_info, 
+                        self.create_comment_window_info(
+                            detail = [
+                                ["switch condition", f"of line {switch_expr_node_info["line"]} is not true for any cases"]
+                            ] 
+                            if self.is_english else 
+                            [
+                                [f"{switch_expr_node_info["line"]}行目のswitch文条件の", "がいずれのcaseにも該当しない"]
+                            ], 
+                            hover = [
+                                switch_expr_node_info["comments"]
+                            ],
+                            func_reference_group=func_reference_group,
+                        ), 
                         self.func_name, 
                     )
 
@@ -1829,29 +1827,27 @@ class BitMapGenerator:
             if (expr_node_info := self.get_expr_node_info(nodeID)) is None:
                 set_sys_exit_error_msg(f"flowchart node of change expression statement in return statement is not found")
 
-            # まだvoidができていない? 後でvoidのやり方を考える
-            if expr_node_info["line"] is None:
-                set_sys_exit_error_msg("our game does not accept void function yet")
-
-            comment_window_info = self.create_comment_window_info(
-                detail = [
-                    ["get a return value executing", f"of line {expr_node_info["line"]}"]
-                    if self.is_english else 
-                    [f"{expr_node_info["line"]}行目の", "を実行した値を戻り値として取得します"]
-                ], 
-                hover = [
-                    expr_node_info["comments"]
-                ],
-                func_reference_group = FuncReferenceGroup(
-                    name = f"return statement line of {expr_node_info["line"]}" if self.is_english else f"{expr_node_info["line"]}行目のreturn文",
-                    func = expr_node_info["funcs"]
-                ) if len(expr_node_info["funcs"]) else None
-            )
+            # # まだvoidができていない? 後でvoidのやり方を考える (もう今はexpr_node_info["line"]になることはない。void関数も最終行が存在するため)
+            # if expr_node_info["line"] is None:
+            #     set_sys_exit_error_msg("our game does not accept void function yet")
 
             self.map_info.set_chara_return(
                 crnt_room_nodeID,
                 nodeID,
-                comment_window_info,
+                self.create_comment_window_info(
+                    detail = [
+                        ["get a return value executing", f"of line {expr_node_info["line"]}"]
+                        if self.is_english else 
+                        [f"{expr_node_info["line"]}行目の", "を実行した値を戻り値として取得します"]
+                    ], 
+                    hover = [
+                        expr_node_info["comments"]
+                    ],
+                    func_reference_group = FuncReferenceGroup(
+                        name = f"return statement line of {expr_node_info["line"]}" if self.is_english else f"{expr_node_info["line"]}行目のreturn文",
+                        func = expr_node_info["funcs"]
+                    ) if len(expr_node_info["funcs"]) else None
+                ),
                 self.func_name, 
             )
 
@@ -2120,9 +2116,7 @@ class BitMapGenerator:
                     warp_nodeID = nodeID
                 )
 
-                self.map_info.execution_comment_handler.register_control_flow_comment(
-                    execution_info
-                )
+                self.map_info.execution_comment_handler.register_control_flow_comment(execution_info)
             else:
                 set_sys_exit_error_msg("unknown node is found")
 
@@ -2199,14 +2193,15 @@ class BitMapGenerator:
                     break
 
                 to_nodeID = temp_nodeID
- 
-            self.create_room(to_nodeID, crnt_room_nodeID)
-            self.map_info.set_move_event(
-                crnt_room_nodeID,
-                to_nodeID, 
-                None, 
-                self.func_name
-            )
+
+            if to_nodeID != crnt_room_nodeID:
+                self.create_room(to_nodeID, crnt_room_nodeID)
+                self.map_info.set_move_event(
+                    crnt_room_nodeID,
+                    to_nodeID, 
+                    None, 
+                    self.func_name
+                )
 
             next_nodeID_info = self.pop_next_node_info(to_nodeID)
             if len(next_nodeID_info) == 0:

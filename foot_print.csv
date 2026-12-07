@@ -1,4 +1,15 @@
-start,105_pointer,14, 62
-itemget, 105_pointer,8, 59,data
-itemget, 105_pointer,20, 55,p
-end, 105_pointer,20, 55
+start,102_functions_condition,26, 35
+itemget, 102_functions_condition,28, 38,battery
+itemget, 102_functions_condition,18, 30,obstacle_dist
+itemget, 102_functions_condition,6, 26,mode
+itemget, 102_functions_condition,2, 21,action
+jump, 102_functions_condition,36, 33
+moveout, 102_functions_condition,46, 29
+itemget, 102_functions_condition,2, 21,action
+jump, 102_functions_condition,19, 21
+itemget, 102_functions_condition,22, 24,score
+jump, 102_functions_condition,29, 19
+jump, 102_functions_condition,40, 10
+jump, 102_functions_condition,47, 6
+moveout, 102_functions_condition,47, 6
+finished

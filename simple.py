@@ -50,8 +50,15 @@ FONT_NAME = "PixelMplus12-Bold.ttf"
 MAX_FRAME_PER_SEC = 24
 
 GS = 32
-DOWN, LEFT, RIGHT, UP = 0, 1, 2, 3
-STOP, MOVE = 0, 1  # 移動タイプ
+
+DOWN = 0
+LEFT = 1
+RIGHT = 2
+UP = 3
+
+STOP = 0
+MOVE = 1  # 移動タイプ
+
 PROB_MOVE = 0.0075  # 移動確率
 TRANS_COLOR = (190, 179, 145)  # マップチップの透明色
 
@@ -66,7 +73,6 @@ ITEMWND = None
 
 PLAYER = None
 
-e = []
 AUTOMOVE = 1
 
 BUTTON_WINDOW = None
@@ -74,10 +80,7 @@ BUTTON_WIDTH = 50
 PATH = "foot_print.csv"
 
 cmd = "aquatan"
-# time [ms]
-INTERVAL = 100
 mouse_down = False
-last_action_time = 0
 
 LONGPRESS_EVENT = pygame.USEREVENT + 1
 
@@ -414,7 +417,6 @@ def main():
         screen.blit(input_surface, (10, SCR_RECT.height + 40))
         # endregion
 
-        atxt = ""
         # コマンド入力ウィンドウ
         CMNDWND = CommandWindow(TXTBOX_RECT)
         CMNDWND.hide()
@@ -626,15 +628,15 @@ def main():
                     label_info = (f"Offset of \'{ITEMWND.clicked_info_line[1].var_name}\' (-20~20)", "offset")
                     given_command = "offset"
 
-                atxt = CMNDWND.draw(screen, font, label_info)
+                result = CMNDWND.draw(screen, font, label_info)
                 CMNDWND.hide()
 
-                if atxt is None:
+                if result is None:
                     break
 
-                parts = atxt.split(' ', 1)
+                parts = result.split(' ', 1)
                 cmd = parts[0]
-                atxt = parts[1] if len(parts) > 1 else ''
+                parameter = parts[1] if len(parts) > 1 else ''
 
                 if cmd == "":
                     continue
@@ -668,7 +670,7 @@ def main():
                 #         fieldmap.warp_player(move['mapname'], move['x'], move['y'])
 
                 #     cmd = "\0"
-                #     atxt = "\0"
+                #     parameter = "\0"
                 #     PLAYER.fp.write("undo, " + mapname + "," + str(PLAYER.x)+", " + str(PLAYER.y) + "\n")
                 elif cmd == "break":
                     try:
@@ -681,7 +683,7 @@ def main():
                         MSGWND.set("No history.")
 
                     cmd = "\0"
-                    atxt = "\0"
+                    parameter = "\0"
                     PLAYER.fp.write("break, " + mapname + "," + str(PLAYER.x)+", " + str(PLAYER.y) + "\n")
                 elif cmd == "restart":
                     # ゲームを最初から始める
@@ -694,15 +696,15 @@ def main():
                     fieldmap.warp_player(dest_map, dest_x, dest_y)
 
                     cmd = "\0"
-                    atxt = "\0"
+                    parameter = "\0"
                     PLAYER.fp.write("restart, " + mapname + "," + str(PLAYER.x)+", " + str(PLAYER.y) + "\n")
                 elif cmd == "echo":
-                    MSGWND.set(atxt)
-                    atxt = "\0"
+                    MSGWND.set(parameter)
+                    parameter = "\0"
                     cmd = "\0"
                 elif cmd == "goto":
                     ## 任意の座標まで飛ばしてくれる 同じマップ内だけ
-                    parts = atxt.split(",", 1)
+                    parts = parameter.split(",", 1)
                     dest_x = int(parts[0])
                     dest_y = int(parts[1])
 
@@ -711,11 +713,11 @@ def main():
                     fieldmap.warp_player(mapname, dest_x, dest_y)
 
                     cmd = "\0"
-                    atxt = "\0"
+                    parameter = "\0"
                     PLAYER.fp.write( "goto, " + mapname + "," + str(PLAYER.x)+", " + str(PLAYER.y) + "\n")
                 elif cmd == "stdin":
                     try:
-                        parts = atxt.split(' ', 1)
+                        parts = parameter.split(' ', 1)
                         value = " ".join(parts)
                         sender.send_event(
                             Game2DebuggerEvent(
@@ -734,22 +736,22 @@ def main():
                     except (IndexError, ValueError):
                         MSGWND.set("ERROR...")
                     cmd = "\0"
-                    atxt = "\0"
+                    parameter = "\0"
                 elif cmd == "jump":
                     # 関数の入り口まで飛ばしてくれる　同じマップ内だけ 
                     # 部屋と関数名の関連付けを取得できるようになったらこのコマンドを有効にする
                     # jumpするなら、デバッグモードに移行するなどを考える
                     MSGWND.set("not valid yet...")
-                    # MSGWND.set("Function \'"+atxt+"\' is not found...")
+                    # MSGWND.set("Function \'"+parameter+"\' is not found...")
                     cmd = "\0"
-                    atxt = "\0"
+                    parameter = "\0"
                 elif cmd == "aquatan":
                     MSGWND.set("Make aquatan\nGrate Again!!!")
-                    atxt = "\0"
+                    parameter = "\0"
                     cmd = "\0"
                 elif cmd == given_command == "offset":
                     try:
-                        offset = int(atxt)
+                        offset = int(parameter)
                         if offset < -20 or 20 < offset:
                             MSGWND.set("offset has to be integer (-20~20)")
                         else:
@@ -767,12 +769,12 @@ def main():
                     except:
                         MSGWND.set("Undefined command")
                 elif cmd in ("down", "left", "right", "up"):
-                    if atxt != "":
+                    if parameter != "":
                         cmd = "\0"
                     continue
                 else:
                     MSGWND.set("Undefined command")
-                    atxt = "\0"
+                    parameter = "\0"
                     cmd = "\0"
 
             for event in pygame.event.get():
@@ -6059,7 +6061,7 @@ class CommandWindow(Window):
     label_infoは、name: John の name: のような、何を入力するかを説明するラベルの情報
     tuple[ラベル名, コマンド名] となる
     '''
-    def read(self, screen: pygame.Surface, font: pygame.font.Font, label_info: tuple[str, str] | None):
+    def read(self, screen: pygame.Surface, font: pygame.font.Font, label_info: tuple[str, str] | None) -> str:
         text = ""
         is_end = False
 

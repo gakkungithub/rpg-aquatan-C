@@ -1898,6 +1898,29 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
         def set_expr_comments(self, dynamic_comment_handler: DynamicCommentHandler, frame: lldb.SBFrame):
             return dynamic_comment_handler.set_expr_comments(frame)
 
+        def track_adjacent_pointer_values(self, type_name: str, pointee_type: lldb.SBType, full_name: str, address: int, previous_values: dict[str, VarPreviousValue]):
+            element_size = pointee_type.GetByteSize()
+
+            if not isinstance(element_size, int):
+                sys.exit(f"element size of {type_name} is not found")
+
+            max_addr_offset = 20
+            for i in range(-max_addr_offset, max_addr_offset+1):
+                if i == 0:
+                    continue
+                element_addr = address + i * element_size
+
+                full_name_next = f"{full_name}[{i}]"
+                if type_name == "char":
+                    value_next = read_char_value_from_var_address(process, element_addr, full_name_next)
+                else:
+                    value_next = read_value_from_var_address(process, type_name, element_addr, full_name_next)
+
+                if value_next is not None:
+                    previous_values[str(i)] = VarPreviousValue(value_next, element_addr)
+                else:
+                    print("any value is not stored")
+
         def track_var(self, vars: list[lldb.SBValue] | lldb.SBValueList, var_previous_values: dict[tuple[str, int], VarPreviousValue], is_local: bool = True):
             crnt_vars: list[tuple[str, int]] = []
 
@@ -2002,23 +2025,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
                         previous_values['*'] = VarPreviousValue(value, address)
 
-                        element_size = pointee_type.GetByteSize()
-                        max_addr_offset = 20
-                        for i in range(-max_addr_offset, max_addr_offset+1):
-                            if i == 0:
-                                continue
-                            element_addr = address + i * element_size
-
-                            full_name_next = f"{full_name}[{i}]"
-                            if type_name == "char":
-                                value_next = read_char_value_from_var_address(process, element_addr, full_name_next)
-                            else:
-                                value_next = read_value_from_var_address(process, type_name, element_addr, full_name_next)
-
-                            if value_next is not None:
-                                previous_values[str(i)] = VarPreviousValue(value_next, element_addr)
-                            else:
-                                print("any value is not stored")
+                        self.track_adjacent_pointer_values(type_name, pointee_type, full_name, address, previous_values)
 
                         continue
                     except Exception as e:
@@ -2167,23 +2174,8 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
                         var_previous_values[name].children['*'] = VarPreviousValue(value, address)
 
-                        element_size = pointee_type.GetByteSize()
-                        max_addr_offset = 20
-                        for i in range(-max_addr_offset, max_addr_offset+1):
-                            if i == 0:
-                                continue
-                            element_addr = address + i * element_size
+                        self.track_adjacent_pointer_values(type_name, pointee_type, full_name, address, var_previous_values[name].children)
 
-                            full_name_next = f"{full_name}[{i}]"
-                            if type_name == "char":
-                                value_next = read_char_value_from_var_address(process, element_addr, full_name_next)
-                            else:
-                                value_next = read_value_from_var_address(process, type_name, element_addr, full_name_next)
-
-                            if value_next is not None:
-                                var_previous_values[name].children[str(i)] = VarPreviousValue(value_next, element_addr)
-                            else:
-                                print("any value is not stored")
                         continue
                     except Exception as e:
                         print(f"{indent}→ {full_name} deref error: {e}")
@@ -2314,7 +2306,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 type = var_node["type"] if var_node else "",
                 comment = None,
                 children = {
-                    self.get_arg_value_by_part(
+                    name: self.get_arg_value_by_part(
                         child_previous_value, 
                         child_var_node_dict.get(name)
                     )
