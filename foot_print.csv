@@ -1,4 +1,4 @@
-start,105_pointer,74, 64
-itemget, 105_pointer,69, 63,data
-itemget, 105_pointer,68, 58,p
-end, 105_pointer,68, 58
+start,105_pointer,14, 62
+itemget, 105_pointer,8, 59,data
+itemget, 105_pointer,20, 55,p
+end, 105_pointer,20, 55

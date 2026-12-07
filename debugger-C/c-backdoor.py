@@ -108,6 +108,17 @@ def get_sb_value_type(value: lldb.SBValue):
         sys.exit("invalid SBType is found")
     return sb_type
 
+def get_var_address(value: lldb.SBValue):
+    address = value.GetLoadAddress()
+
+    if address == lldb.LLDB_INVALID_ADDRESS:
+        return None
+    
+    if not isinstance(address, int):
+        return None
+    
+    return address
+
 def read_char_value_from_var_address(process: lldb.SBProcess, addr: int, full_name: str, indent: str | None = None):
     error = lldb.SBError()
     value = process.ReadCStringFromMemory(addr, 100, error)
@@ -1671,7 +1682,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
         print("Disconnected from the client" if args.english else "クライアントとの接続が切れました")
 
     class VarPreviousValue:
-        def __init__(self, value: int | float | str | None = None, address: int | None = None):
+        def __init__(self, value: int | float | str | None, address: str | None):
             self.value = value
             self.address = address
             self.children: dict[str, VarPreviousValue] = {}  # 配列の添字や構造体のメンバ
@@ -1895,7 +1906,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 line = int(var.GetDeclaration().GetLine())
                 full_name = name
                 value = get_value_wrapper(var)
-                address = var.GetLoadAddress()
+                address = get_var_address(var)
 
                 var_previous_value = (
                     var_previous_values[(name, line)].value 
@@ -1950,14 +1961,14 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                             )
                             continue
 
-                        addr = int(get_value_wrapper(var), 16)
+                        address = int(get_value_wrapper(var), 16)
                         target = var.GetTarget()
                         process = get_process_from_target(target)
                         
                         if type_name == "char":
-                            value = read_char_value_from_var_address(process, addr, full_name)
+                            value = read_char_value_from_var_address(process, address, full_name)
                         elif type_name in ("int", "float", "double"):
-                            value = read_value_from_var_address(process, type_name, addr, full_name)
+                            value = read_value_from_var_address(process, type_name, address, full_name)
                         else:
                             # 構造体などの場合
                             deref = dereference_sb_value(var)
@@ -1989,14 +2000,14 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                         if value != var_previous_value:
                             self.vars_changed.setdefault((name, line), []).append(('*',))
 
-                        previous_values['*'] = VarPreviousValue(value, addr)
+                        previous_values['*'] = VarPreviousValue(value, address)
 
                         element_size = pointee_type.GetByteSize()
                         max_addr_offset = 20
                         for i in range(-max_addr_offset, max_addr_offset+1):
                             if i == 0:
                                 continue
-                            element_addr = addr + i * element_size
+                            element_addr = address + i * element_size
 
                             full_name_next = f"{full_name}[{i}]"
                             if type_name == "char":
@@ -2005,10 +2016,10 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                                 value_next = read_value_from_var_address(process, type_name, element_addr, full_name_next)
 
                             if value_next is not None:
-                                print("value:", value_next)
-                                # previous_values[f"{i}"] = value_next
+                                previous_values[str(i)] = VarPreviousValue(value_next, element_addr)
                             else:
                                 print("any value is not stored")
+
                         continue
                     except Exception as e:
                         print(f"→ {full_name} deref error: {e}")
@@ -2055,7 +2066,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 else:
                     full_name = f"{prefix}.{name}"
                 value = get_value_wrapper(var)
-                address = var.GetLoadAddress()
+                address = get_var_address(var)
 
                 var_previous_value = var_previous_values[name].value if name in var_previous_values else None
 
@@ -2108,14 +2119,14 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                             )
                             continue
 
-                        addr = int(get_value_wrapper(var), 16)
+                        address = int(get_value_wrapper(var), 16)
                         target = var.GetTarget()
                         process = get_process_from_target(target)
 
                         if type_name == "char":
-                            value = read_char_value_from_var_address(process, addr, full_name, indent)
+                            value = read_char_value_from_var_address(process, address, full_name, indent)
                         elif type_name in ("int", "float", "double"):
-                            value = read_value_from_var_address(process, type_name, addr, full_name, indent)
+                            value = read_value_from_var_address(process, type_name, address, full_name, indent)
                         else:
                             # 構造体などの場合
                             deref = dereference_sb_value(var)
@@ -2154,7 +2165,25 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
                             self.vars_changed.setdefault(key, []).append(changed_path)
 
-                        var_previous_values[name].children['*'] = VarPreviousValue(value, addr)
+                        var_previous_values[name].children['*'] = VarPreviousValue(value, address)
+
+                        element_size = pointee_type.GetByteSize()
+                        max_addr_offset = 20
+                        for i in range(-max_addr_offset, max_addr_offset+1):
+                            if i == 0:
+                                continue
+                            element_addr = address + i * element_size
+
+                            full_name_next = f"{full_name}[{i}]"
+                            if type_name == "char":
+                                value_next = read_char_value_from_var_address(process, element_addr, full_name_next)
+                            else:
+                                value_next = read_value_from_var_address(process, type_name, element_addr, full_name_next)
+
+                            if value_next is not None:
+                                var_previous_values[name].children[str(i)] = VarPreviousValue(value_next, element_addr)
+                            else:
+                                print("any value is not stored")
                         continue
                     except Exception as e:
                         print(f"{indent}→ {full_name} deref error: {e}")
@@ -2237,30 +2266,33 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             var_previous_value = self.previous_values[-1].get(var)
             return self.get_declared_var_value_w_comment_by_part(var_node, var_previous_value)
 
-        def get_declared_var_value_w_comment_by_part(self, var_node: DynamicVarNode, previous_value: VarPreviousValue | None,):
-            dynamic_comment_handler = var_node["comments"]
+        def get_declared_var_value_w_comment_by_part(self, var_node: DynamicVarNode | None, previous_value: VarPreviousValue):
+            dynamic_comment_handler = var_node["comments"] if var_node else None
 
             if dynamic_comment_handler:
-                value = dynamic_comment_handler.get_expr_result() or (previous_value.value if previous_value else None)
+                value = dynamic_comment_handler.get_expr_result() or previous_value.value
             else:
                 value = previous_value.value if previous_value else None
 
-            previous_value_children = previous_value.children if previous_value is not None else {}
+            child_var_node_dict = {
+                vn["name"]: vn 
+                for vn in var_node["children"]
+            } if var_node else {}
 
             return VariableValueWComment(
                 value = value,
-                type = var_node["type"],
+                type = var_node["type"] if var_node else "",
                 comment = dynamic_comment_handler.get_str_of_analyzed_comments() if dynamic_comment_handler else None,
                 children = {
-                    child["name"]: self.get_declared_var_value_w_comment_by_part(
-                        child,
-                        previous_value_children.get(child["name"])
+                    name: self.get_declared_var_value_w_comment_by_part(
+                        child_var_node_dict.get(name),
+                        child_previous_value
                     )
-                    for child in var_node["children"]
+                    for name, child_previous_value in previous_value.children.items()
                 },
-                initialized = var_node["initialized"],
+                initialized = var_node["initialized"] if var_node else True,
             )
-
+        
         def get_arg_value(self, var_info: VarInfo, comment: str | None):
             variable_value_w_comment = self.get_arg_value_by_part(
                 self.previous_values[-1][(var_info["var_node"]["name"], var_info["start"])],
@@ -2271,26 +2303,26 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
             return variable_value_w_comment
 
-        def get_arg_value_by_part(self, previous_value: VarPreviousValue, var_node: VarNode):
-            children: dict[str, VariableValueWComment] = {}
-
-            for child_var_node in var_node["children"]:
-                if child_var_node["name"] not in previous_value.children:
-                    sys.exit("child keys of previous value do not match child keys of var node")
-
-                children[child_var_node["name"]] = self.get_arg_value_by_part(
-                    previous_value.children[child_var_node["name"]], 
-                    child_var_node
-                )
+        def get_arg_value_by_part(self, previous_value: VarPreviousValue, var_node: VarNode | None):
+            child_var_node_dict = {
+                vn["name"]: vn 
+                for vn in var_node["children"]
+            } if var_node else {}
 
             return VariableValueWComment(
                 value = previous_value.value,
-                type = var_node["type"],
+                type = var_node["type"] if var_node else "",
                 comment = None,
-                children = children,
-                initialized = var_node["initialized"]
+                children = {
+                    self.get_arg_value_by_part(
+                        child_previous_value, 
+                        child_var_node_dict.get(name)
+                    )
+                    for name, child_previous_value in previous_value.children.items()
+                },
+                initialized = var_node["initialized"] if var_node else True
             )
-        
+
         def set_variable_declared(self, name: tuple[str, int]):
             return self.vars_declared[-1].append(name)
 
@@ -3388,6 +3420,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             if line_number_to_back != self.line_number:
                 self.vars_checker(self.line_number)
 
+            # region for_statement var_initializer
             # if not len(self.expr_status_handler_list):
             #     return PROGRESS
             
@@ -3402,6 +3435,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             #     return PROGRESS
             
             # current_expr_status_handler.required_var_list = None
+            # endregion
             return PROGRESS
 
         def event_receiver(self):

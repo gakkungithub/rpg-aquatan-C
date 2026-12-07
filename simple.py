@@ -100,7 +100,7 @@ def start_timer():
 def end_timer():
     pygame.time.set_timer(LONGPRESS_EVENT, 0)
 
-def resource_path(relative_path):
+def resource_path(relative_path: str):
     if hasattr(sys, "_MEIPASS"):
         return os.path.join(sys._MEIPASS, relative_path)
     return os.path.join(os.path.abspath("."), relative_path)
@@ -415,6 +415,9 @@ def main():
         # endregion
 
         atxt = ""
+        # コマンド入力ウィンドウ
+        CMNDWND = CommandWindow(TXTBOX_RECT)
+        CMNDWND.hide()
         # endregion
 
         ## set mouse visible for debug
@@ -432,8 +435,8 @@ def main():
         init_player_y = int(config.get("game", "player_y"))
         mapname = str(config.get("game", "map"))
 
-        # グローバル変数 = 初期アイテム
-        items = ast.literal_eval(config.get("game", "items"))
+        # # グローバル変数 = 初期アイテム
+        # items = ast.literal_eval(config.get("game", "items"))
 
         ## コードウィンドウを作る
         PCODEWND = ProgramCodeWindow(MCODE_RECT, mapname)
@@ -502,12 +505,9 @@ def main():
         STATUSWND = StatusWindow(pygame.Rect(10, 10, SCR_WIDTH // 5 - 10, 100), PLAYER, stage_index)
         STATUSWND.show()
 
-        ## ミニマップを作る
+        # ミニマップを作る
         MMAPWND = MiniMapWindow(MMAP_RECT, mapname)
         MMAPWND.show()
-
-        CMNDWND = CommandWindow(TXTBOX_RECT)
-        CMNDWND.hide()
 
         # 操作説明ウィンドウ
         CTRLGWND = ControllerGuideWindow(pygame.Rect(10, 120, SCR_WIDTH // 5 - 10, 150), MMAPWND, CMNDWND)
@@ -615,15 +615,18 @@ def main():
 
             pygame.display.update()
 
-            if cmd == "command":
+            if CMNDWND.is_visible:
                 cmd = ""
                 mouse_down = False
-                if MSGWND.is_visible:
-                    CMNDWND.hide()
-                    continue
 
-                CMNDWND.show()
-                atxt = CMNDWND.draw(screen, font)
+                label_info: tuple[str, str] | None = None
+
+                given_command: str | None = None
+                if ITEMWND.clicked_info_line is not None:
+                    label_info = (f"Offset of \'{ITEMWND.clicked_info_line[1].var_name}\' (-20~20)", "offset")
+                    given_command = "offset"
+
+                atxt = CMNDWND.draw(screen, font, label_info)
                 CMNDWND.hide()
 
                 if atxt is None:
@@ -744,6 +747,25 @@ def main():
                     MSGWND.set("Make aquatan\nGrate Again!!!")
                     atxt = "\0"
                     cmd = "\0"
+                elif cmd == given_command == "offset":
+                    try:
+                        offset = int(atxt)
+                        if offset < -20 or 20 < offset:
+                            MSGWND.set("offset has to be integer (-20~20)")
+                        else:
+                            if (itemValue := ITEMWND.clicked_info_line[1]) is not None and (pointer_comments := itemValue.pointer_comments) is not None:
+                                checked_value = pointer_comments[offset]
+                                checked_var_name = f"*({itemValue.var_name}{f"{offset:+}" if offset >= 0 else f"{offset}"})" if offset != 0 else f"{itemValue.children['*'].var_name}"
+                                MSGWND.set(
+                                    f"{checked_var_name} is {checked_value}"
+                                    if ISENGLISH else
+                                    f"{checked_var_name} は {checked_value} です"
+                                )
+                            # あり得ないが念の為
+                            else:
+                                MSGWND.set("item value is not found")
+                    except:
+                        MSGWND.set("Undefined command")
                 elif cmd in ("down", "left", "right", "up"):
                     if atxt != "":
                         cmd = "\0"
@@ -783,6 +805,8 @@ def main():
                                 itemWindow_expand_mouse_pos = event.pos
                             elif action_type == 'scroll':
                                 itemWindow_scroll_mouse_pos = event.pos
+                            elif action_type == "check offset":
+                                CMNDWND.show()
                     if CTRLGWND.is_visible:
                         if CTRLGWND.is_cursor_in_window(event.pos):
                             controllerGuideWindow_scroll_mouse_pos = event.pos
@@ -798,6 +822,7 @@ def main():
                         pygame.mouse.set_system_cursor(pygame.SYSTEM_CURSOR_ARROW)
                     elif itemWindow_scroll_mouse_pos:
                         ITEMWND.is_in_action = True
+
                     end_timer()
 
                     if cmd == "pause" == BTNWND.is_clicked(event.pos):
@@ -875,8 +900,7 @@ def main():
                 
                 # region keydown event
                 ## open map
-                if event.type == KEYDOWN and event.key == K_c:
-                    cmd = "command"
+                if event.type == KEYDOWN and event.key == K_c and not MSGWND.is_visible:
                     CMNDWND.show()
 
                 if event.type == KEYDOWN and event.key == K_p:
@@ -1113,7 +1137,7 @@ def load_mapchips():
 
 class ItemChips():
     def __init__(self):
-        self.typeModifierUIMap = {
+        self.type_modifier_UI_map: dict[str, dict[frozenset[str], pygame.Surface]] = {
             'int' : {
                 frozenset() : self.load_itemChip('jewel2l-5.png'),
                 frozenset(['long']) : self.load_itemChip('jewel2l-3.png'),
@@ -1138,9 +1162,15 @@ class ItemChips():
                 frozenset() : self.load_itemChip('jewel2t-5.png'),
             }
         }
-        self.constUIMap: dict[bool, pygame.Surface] = {
+
+        self.const_UI_map: dict[bool, pygame.Surface] = {
             True : pygame.transform.smoothscale(self.load_itemChip('shield.png'), (12,12)),
             False: None
+        }
+
+        self.info_UI: dict[bool, pygame.Surface] = {
+            True: pygame.image.load(resource_path("item_info_open.png")).convert_alpha(),
+            False: pygame.image.load(resource_path("item_info_close.png")).convert_alpha()
         }
 
     def load_itemChip(self, name):
@@ -1176,7 +1206,7 @@ class ItemChips():
                 break
 
         if struct_type is not None:
-            return [pygame.transform.smoothscale(self.load_itemChip('struct.png'), (8,8)) for _ in range(3)] if is_array else pygame.transform.smoothscale(self.load_itemChip('struct.png'), (20,20)), self.constUIMap[is_const]
+            return [pygame.transform.smoothscale(self.load_itemChip('struct.png'), (8,8)) for _ in range(3)] if is_array else pygame.transform.smoothscale(self.load_itemChip('struct.png'), (20,20)), self.const_UI_map[is_const]
         
         tokens = [t for t in tokens if t not in tokens_to_remove]
 
@@ -1185,8 +1215,8 @@ class ItemChips():
         
         modifier_set = frozenset(tokens)
 
-        base_icon: pygame.Surface = self.typeModifierUIMap.get(base_type, self.typeModifierUIMap['other']).get(modifier_set, self.typeModifierUIMap['other'][frozenset()])
-        const_overlay = self.constUIMap[is_const]
+        base_icon = self.type_modifier_UI_map.get(base_type, self.type_modifier_UI_map['other']).get(modifier_set, self.type_modifier_UI_map['other'][frozenset()])
+        const_overlay = self.const_UI_map[is_const]
 
         if is_array:
             w, h = base_icon.get_size()
@@ -3044,12 +3074,12 @@ class ScrollableWindow(Window):
         surf, rect = self.font.render(string, color or self.STRING_COLOR)
         if self.offset_y + y >= 10+self.TITLE_FONT_SIZE:
             y += (self.font_size + 4 - rect.height) // 2
-            self.surface.blit(surf, (self.offset_x+x, self.offset_y+y))
-        self.local_right_edge_x = max(self.local_right_edge_x, x+rect.width+4)
-        self.local_bottom_edge_y = max(self.local_bottom_edge_y, y+rect.height+4)
+            self.surface.blit(surf, (self.offset_x + x, self.offset_y + y))
+        self.local_right_edge_x = max(self.local_right_edge_x, x + rect.width+4)
+        self.local_bottom_edge_y = max(self.local_bottom_edge_y, y + rect.height+4)
     
     # スクロールウィンドウの共通部分を描画する
-    def draw_base(self, title: str, maxHeight: int | None = None, maxWidth: int|None=None):
+    def draw_base(self, title: str, max_height: int | None = None, max_width: int|None=None):
         # まずはタイトル
         self.font.size = self.TITLE_FONT_SIZE
         surf, _ = self.font.render(title, self.TITLE_COLOR)
@@ -3068,7 +3098,7 @@ class ScrollableWindow(Window):
                 self.surface, 
                 self.STRING_COLOR,
                 (
-                    self.font_size*2 + (self.width-self.font_size*6) * (10 - self.offset_x) / -(self.width - (maxWidth or self.local_right_edge_x)), 
+                    self.font_size*2 + (self.width-self.font_size*6) * (10 - self.offset_x) / -(self.width - (max_width or self.local_right_edge_x)), 
                     self.height-self.font_size
                 ), 
                 self.KNOB_SIZE
@@ -3086,7 +3116,7 @@ class ScrollableWindow(Window):
                 self.STRING_COLOR,
                 (
                     self.width-self.font_size, 
-                    self.font_size*2 + (self.height-self.font_size*6) * (10-self.offset_y) / -(self.height-(maxHeight or self.local_bottom_edge_y))
+                    self.font_size*2 + (self.height-self.font_size*6) * (10-self.offset_y) / -(self.height-(max_height or self.local_bottom_edge_y))
                 ), 
                 self.KNOB_SIZE
             )
@@ -4007,30 +4037,70 @@ class ItemWindow(ScrollableWindow):
         self.player = player
         self.itemChips = ItemChips()
         self.item_changed_lines: set[int] = set()
+
+        self.info_lines: set[int] = set()
+        info_icon_left_x = self.width - 24 - self.itemChips.info_UI[False].get_width()
+        self.info_icon_x_bounds = (info_icon_left_x - 3, info_icon_left_x + self.itemChips.info_UI[False].get_width() + 3)
+        self.clicked_info_line: tuple[int, ItemValue | None] = (-1, None)
+
         self.check_comments_line: tuple[int, bool] = (-1, False)
         self.file_buttons: dict[str, pygame.Rect] = {}
         self.file_window = FileWindow()
         self.is_in_action = True
-        self.action_trigger_line_dict: dict[int, tuple[ItemValue, int]] = {}
+        self.children_toggle_button_dict: dict[int, tuple[ItemValue, int]] = {}
 
-    def draw_changed_itemvalue_rect(self, comments: str, local_y: int):
+    def draw_changed_itemvalue_rect(self, comment: str, local_y: int, is_declared_comment: bool):
         y = self.offset_y + local_y
         if y < 34:
             return
-        
-        if not MSGWND.is_visible and self.check_comments_line[0] == y // 24:
+
+        line = y // 24
+        if not MSGWND.is_visible and self.check_comments_line[0] == line:
             if self.check_comments_line[1]:
                 self.check_comments_line = (-1, False)
             else:
-                MSGWND.set(comments)
+                MSGWND.set(comment)
                 self.check_comments_line = (self.check_comments_line[0], True)
-                
-        self.item_changed_lines.add(y // 24)
+    
+        self.item_changed_lines.add(line)
+
+        if self.check_comments_line[0] == line and self.check_comments_line[1]:
+            color = self.RED
+        else:
+            color = self.CYAN if is_declared_comment else self.WHITE
+
         pygame.draw.rect(
             self.surface, 
-            self.RED if self.check_comments_line[0] == y // 24 and self.check_comments_line[1] else self.WHITE, 
+            color, 
             pygame.Rect(0, y, self.rect.width, 24)
         )
+
+    def draw_itemValue(self, itemValue: ItemValue, x: int, y: int, color: pygame.Color):
+        '''値 (item.itemvalue.value) を描画する'''
+        if itemValue.value is None or itemValue.type == "FILE *":
+            return
+
+        self.draw_string(x+30, y, f"({itemValue.value})", color)
+
+    def draw_highlight(self, itemValue: ItemValue, y: int):
+        # 値が変化している変数に対しては白ハイライトをつける
+        if itemValue.expression_comment is None:
+            return False
+
+        comment, is_declared_comment = itemValue.expression_comment
+        self.draw_changed_itemvalue_rect(comment, y, is_declared_comment)
+
+        return True
+
+    def draw_toggle(self, itemValue: ItemValue, x: int, y: int, color: pygame.Color):
+        if not itemValue.children or itemValue.type == "FILE *":
+            return x
+        
+        self.draw_string(x, y, '▼' if itemValue.is_open else '▶', color)
+        if self.is_in_action:
+            self.children_toggle_button_dict[y // 24] = (itemValue, x)
+
+        return x + 20
 
     def draw_icon(self, icon, local_x, local_y):
         y = self.offset_y + local_y
@@ -4038,7 +4108,45 @@ class ItemWindow(ScrollableWindow):
             return
         
         self.surface.blit(icon, (self.offset_x + local_x, y))
-        
+
+    def draw_item_icon(self, icon: list[pygame.Surface] | pygame.Surface, x: int, y: int):
+        if isinstance(icon, list):
+            top_icon_x = x + (24 - icon[0].get_width()) // 2
+            top_icon_y = y + 24 // 2 - icon[0].get_height()
+            self.draw_icon(icon[0], top_icon_x, top_icon_y)
+            left_icon_x = x + 24 // 2 - icon[0].get_width()
+            left_icon_y = y + 24 // 2
+            self.draw_icon(icon[1], left_icon_x, left_icon_y)
+            right_icon_x = x + 24 // 2
+            right_icon_y = y + 24 // 2
+            self.draw_icon(icon[2], right_icon_x, right_icon_y)
+            text_x = x + icon[0].get_width() * 2 + 10
+        else:
+            self.draw_icon(icon, x, y)
+            text_x = x + icon.get_width() + 10
+
+        return text_x
+
+    def draw_info_icon(self, itemValue: ItemValue, y: int):
+        if itemValue.pointer_comments is None:
+            return
+
+        line = (y + self.offset_y) // 24
+
+        is_checking = False
+        if not MSGWND.is_visible and self.clicked_info_line[0] == line:
+            if self.clicked_info_line[1] is None:
+                self.clicked_info_line = (self.clicked_info_line[0], itemValue)
+                is_checking = True
+            else:
+                self.clicked_info_line = (-1, None)
+
+        self.info_lines.add(line)
+
+        info_icon = self.itemChips.info_UI[is_checking]
+        info_icon_y = y + (24 - info_icon.get_height()) // 2
+        self.draw_icon(info_icon, self.info_icon_x_bounds[0], info_icon_y)
+
     def draw(self, screen):
         """メッセージを描画する
         メッセージウィンドウが表示されていないときは何もしない"""
@@ -4047,38 +4155,19 @@ class ItemWindow(ScrollableWindow):
         
         ScrollableWindow.draw(self)
 
-        x = 0
-        y = self.TITLE_FONT_SIZE + 4
+        x: int = 0
+        y: int = self.TITLE_FONT_SIZE + 4
 
         # グローバル変数
         for item in PLAYER.common_itembag.get_current_item_layer():
-            is_item_changed = True
-            # 値が変化している変数に対しては白ハイライトをつける
-            if item.itemvalue.declared_comments is not None:
-                self.draw_changed_itemvalue_rect(item.itemvalue.declared_comments, y)
-            elif item.itemvalue.changed_comments is not None:
-                self.draw_changed_itemvalue_rect(item.itemvalue.changed_comments, y)
-            else:
-                is_item_changed = False
+            is_itemValue_changed = self.draw_highlight(item.itemvalue, y)
                 
-            icon_x = x
-            if item.itemvalue.children:
-                self.draw_string(icon_x, y, '▼' if item.itemvalue.is_open else '▶', self.GREEN)
-                if self.is_in_action:
-                    self.action_trigger_line_dict[y // 24] = (item.itemvalue, icon_x)
-                icon_x += 15
+            icon_x = self.draw_toggle(item.itemvalue, x, y, self.GREEN)
 
             # 型に応じたアイコンを blit（描画）(typeの型はまだ修正途中なのでNoneの場合は""にする)
             icon, constLock = self.itemChips.get_chip(item.itemvalue.type or "")
 
-            if isinstance(icon, list):
-                self.draw_icon(icon[0], icon_x+8, y)
-                self.draw_icon(icon[1], icon_x+4, y+8)
-                self.draw_icon(icon[2], icon_x+12, y+8)
-                text_x = icon_x + icon[0].get_width() * 2 + 10
-            else:
-                self.draw_icon(icon, icon_x, y)
-                text_x = icon_x + icon.get_width() + 10  # ← アイコン幅 + 余白（6px）
+            text_x = self.draw_item_icon(icon, icon_x, y)
 
             if constLock:
                 self.draw_icon(constLock, icon_x + icon.get_width() - 12, y)
@@ -4086,60 +4175,42 @@ class ItemWindow(ScrollableWindow):
             # アイコンの右に名前と値を描画
             self.draw_string(text_x, y, f"{item.name:<8}", self.GREEN)
 
-            offset_name = self.font.get_rect(item.name).width + text_x
+            self.draw_itemValue(item.itemvalue, self.font.get_rect(item.name).width + text_x, y, self.GREEN)
 
-            # 配列などの値がないvalueは表示しない
-            if item.itemvalue.value is not None:
-                offset_name += 30
-                self.draw_string(offset_name, y, f"({item.itemvalue.value})", self.GREEN)
-            
+            self.draw_info_icon(item.itemvalue, y)
+
             y += 24
 
-            if item.itemvalue.is_open:
-                y = self.draw_values(
-                    [item.name],
-                    item.name,
-                    item.itemvalue.children, 
-                    y, icon_x, 
-                    False
-                )
+            if not item.itemvalue.is_open:
+                continue
+
+            y = self.draw_values(
+                [item.name],
+                item.itemvalue.children, 
+                y, icon_x, 
+                False
+            )
             
         # ローカル変数
         for item in PLAYER.itembag.get_current_item_layer():
-            is_item_changed = True
-            if item.itemvalue.declared_comments is not None:
-                self.draw_changed_itemvalue_rect(item.itemvalue.declared_comments, y)
-            elif item.itemvalue.changed_comments is not None:
-                self.draw_changed_itemvalue_rect(item.itemvalue.changed_comments, y)
-            else:
-                is_item_changed = False
+            is_itemValue_changed = self.draw_highlight(item.itemvalue, y)
 
-            icon_x = x
-            if item.itemvalue.children and item.itemvalue.type != "FILE *":
-                self.draw_string(icon_x, y, '▼' if item.itemvalue.is_open else '▶', self.BLACK if is_item_changed else self.WHITE)
-                if self.is_in_action:
-                    self.action_trigger_line_dict[y // 24] = (item.itemvalue, icon_x)
-                icon_x += 15
+            color = self.BLACK if is_itemValue_changed else self.WHITE
+
+            icon_x = self.draw_toggle(item.itemvalue, x, y, color)
 
             # 型に応じたアイコンを blit（描画）
             icon, constLock = self.itemChips.get_chip(item.itemvalue.type or "")
-            if isinstance(icon, list):
-                self.draw_icon(icon[0], icon_x+8, y)
-                self.draw_icon(icon[1], icon_x+4, y+8)
-                self.draw_icon(icon[2], icon_x+12, y+8)
-                text_x = icon_x + icon[0].get_width() * 2 + 10
-            else:
-                text_x = icon_x + icon.get_width() + 10  # アイコン幅 + 余白（10px）
-                self.draw_icon(icon, icon_x, y)
+            text_x = self.draw_item_icon(icon, icon_x, y)
 
             if constLock:
                 self.draw_icon(constLock, icon_x + icon.get_width() - 12, y)
 
             if item.itemvalue.value in PLAYER.address_to_size:
-                self.draw_string(text_x - 12, y, PLAYER.address_to_size[item.itemvalue.value]["size"], self.BLACK if is_item_changed else self.WHITE)
+                self.draw_string(text_x - 12, y, PLAYER.address_to_size[item.itemvalue.value]["size"], color)
 
             # アイコンの右に名前と値を描画
-            self.draw_string(text_x, y, f"{item.name:<8}", self.BLACK if is_item_changed else self.WHITE)
+            self.draw_string(text_x, y, f"{item.name:<8}", color)
 
             if item.itemvalue.type == "FILE *" and item.itemvalue.value in PLAYER.address_to_fname and self.offset_y+y >= 34:
                 offset_name = self.font.get_rect(item.name).width + 30
@@ -4150,23 +4221,21 @@ class ItemWindow(ScrollableWindow):
                 self.file_buttons[PLAYER.address_to_fname[item.itemvalue.value]] = file_button
                 self.surface.blit(label_surf, label_rect)
 
-            offset_name = self.font.get_rect(item.name).width + text_x
-            # 配列などの値がないvalueは表示しない
-            if item.itemvalue.value is not None and item.itemvalue.type != "FILE *":
-                value_color = self.BLACK if is_item_changed else self.WHITE 
-                offset_name += 30
-                self.draw_string(offset_name, y, f"({item.itemvalue.value})", value_color)
+            self.draw_itemValue(item.itemvalue, self.font.get_rect(item.name).width + text_x, y, color)
+
+            self.draw_info_icon(item.itemvalue, y)
 
             y += 24
 
-            if item.itemvalue.is_open and item.itemvalue.type != "FILE *":
-                y = self.draw_values(
-                    [item.name],
-                    item.name,
-                    item.itemvalue.children, 
-                    y, icon_x, 
-                    True
-                )
+            if not item.itemvalue.is_open or item.itemvalue.type == "FILE *":
+                continue
+
+            y = self.draw_values(
+                [item.name],
+                item.itemvalue.children, 
+                y, icon_x, 
+                True
+            )
 
         if self.is_in_action:
             self.is_in_action = False
@@ -4177,79 +4246,27 @@ class ItemWindow(ScrollableWindow):
         self.file_window.draw(screen)
         ScrollableWindow.blit(self, screen)
 
-    def draw_values(self, var_path: list[str], var_name: str, itemvalue_children: dict[str, ItemValue], y: int, x: int, is_local: bool):
+    def draw_values(self, var_path: list[str], itemvalue_children: dict[str, ItemValue], y: int, x: int, is_local: bool):
         for child_part_name, itemvalue in itemvalue_children.items():
-            is_item_changed = True
-            if itemvalue.declared_comments is not None:
-                self.draw_changed_itemvalue_rect(itemvalue.declared_comments, y)
-            elif itemvalue.changed_comments is not None:
-                self.draw_changed_itemvalue_rect(itemvalue.changed_comments, y)
-            else:
-                is_item_changed = False
-                
+            is_itemValue_changed = self.draw_highlight(itemvalue, y)
+
+            color = (self.BLACK if is_itemValue_changed else self.WHITE) if is_local else self.GREEN
+
+            icon_x = self.draw_toggle(itemvalue, x, y, color)
+
             # 型に応じたアイコンを blit（描画)
-            if child_part_name[0] == '[' or child_part_name == '*':
-                icon, constLock = self.itemChips.get_chip(itemvalue.type or "")
-            else:
-                icon, constLock = self.itemChips.get_chip(itemvalue.type or "")
+            icon, constLock = self.itemChips.get_chip(itemvalue.type or "")
 
-            # アイコンの右に名前と値を描画
-            if is_local:
-                color = self.BLACK if is_item_changed else self.WHITE
-            else:
-                color = self.GREEN
-                
-            icon_x = x
-            if itemvalue.children:
-                self.draw_string(icon_x, y, '▼' if itemvalue.is_open else '▶', color)
-                if self.is_in_action:
-                    self.action_trigger_line_dict[y // 24] = (itemvalue, icon_x)
-                icon_x += 15
-
-            if isinstance(icon, list):
-                # (4,4),(12,4),(8,12)の順で描画
-                self.draw_icon(icon[0], icon_x+8, y)
-                self.draw_icon(icon[1], icon_x+4, y+8)
-                self.draw_icon(icon[2], icon_x+12, y+8)
-                text_x = icon_x + icon[0].get_width() * 2 + 10
-            else:
-                self.draw_icon(icon, icon_x, y)
-                text_x = icon_x + icon.get_width() + 10  # アイコン幅 + 余白（10px）
+            text_x = self.draw_item_icon(icon, icon_x, y)
 
             if constLock:
                 self.draw_icon(constLock, icon_x + icon.get_width() - 12, y)
 
-            if child_part_name == '*':
-                if var_name[-1] == ')' or not (len(var_path) >= 2 and (var_path[-2] == '.' or var_path[-1][0] == '[')):
-                    var_name = f"*{var_name}"
-                else:
-                    var_name = f"*({var_name})"
-                display_var_name = var_name
-                var_path = [child_part_name, *var_path]
-            else:
-                if child_part_name[0] == '[':
-                    if var_name[0] == '*':
-                        var_name = f"({var_name}){child_part_name}"
-                    else:
-                        var_name = f"{var_name}{child_part_name}"
-                    display_var_name = child_part_name
-                    var_path = [*var_path, child_part_name]
-                else:
-                    if var_name[0] == '*':
-                        var_name = f"({var_name}).{child_part_name}"
-                    else:
-                        var_name = f"{var_name}.{child_part_name}"
-                    display_var_name = child_part_name
-                    var_path = [*var_path, ".", child_part_name]
-            
-            self.draw_string(text_x, y, f"{display_var_name:<8}", color)
-            offset_name = self.font.get_rect(display_var_name).width + text_x
+            self.draw_string(text_x, y, f"{itemvalue.display_name:<8}", color)
 
-            # 配列などの値がないvalueは表示しない
-            if itemvalue.value is not None:
-                value_color = self.BLACK if is_item_changed else self.WHITE 
-                offset_name += 30
-                self.draw_string(offset_name, y, f"({itemvalue.value})", value_color)
+            self.draw_itemValue(itemvalue, self.font.get_rect(itemvalue.display_name).width + text_x, y, color)
+
+            self.draw_info_icon(itemvalue, y)
 
             y += 24
 
@@ -4258,7 +4275,6 @@ class ItemWindow(ScrollableWindow):
 
             y = self.draw_values(
                 var_path,
-                var_name,
                 itemvalue.children, 
                 y, icon_x, 
                 is_local
@@ -4267,6 +4283,7 @@ class ItemWindow(ScrollableWindow):
         return y
 
     def is_cursor_in_window(self, pos: tuple[int, int]):
+        # アクション中は操作できないようにする
         if self.is_in_action:
             return None
         
@@ -4278,25 +4295,36 @@ class ItemWindow(ScrollableWindow):
                 return None
             
         y_line = (local_pos[1] - 10) // 24
-        if (y_line in self.action_trigger_line_dict and self.action_trigger_line_dict[y_line][1] <= local_pos[0] <= self.action_trigger_line_dict[y_line][1] + 20 
-            and not MSGWND.is_visible):
+
+        # ▶︎ ▼ による開閉ボタンの操作
+        children_toggle_button = self.children_toggle_button_dict.get(y_line)
+        if (children_toggle_button and children_toggle_button[0].is_open is not None and 
+            children_toggle_button[1] <= local_pos[0] <= children_toggle_button[1] + 20 and 
+            not MSGWND.is_visible):
             # ▶︎を閉じた後に表示文字列の見切れがなくなることもあるので右端/下端の判別をリセットする
-            if self.action_trigger_line_dict[y_line][0].is_open:
+            if children_toggle_button[0].is_open:
                 self.local_right_edge_x = 0
                 self.local_bottom_edge_y = 0
-            self.action_trigger_line_dict[y_line][0].is_open = not self.action_trigger_line_dict[y_line][0].is_open
+            children_toggle_button[0].is_open = not children_toggle_button[0].is_open
             self.is_in_action = True
-            self.action_trigger_line_dict = {}
+            self.children_toggle_button_dict = {}
+            self.info_lines = set()
             self.item_changed_lines = set()
             return None
-        
+
+        # ポインタのオフセット参照操作
+        if y_line in self.info_lines and self.info_icon_x_bounds[0] <= local_pos[0] <= self.info_icon_x_bounds[1]:
+            self.clicked_info_line = (y_line, None)
+            return "check offset"
+
+        # 値変化の計算式の内容の確認操作
         if 10 <= local_pos[0] <= self.rect[2] and y_line in self.item_changed_lines and not MSGWND.is_visible:
             self.check_comments_line = (y_line, False)
             return None
         
         if 10 <= local_pos[0] <= self.rect[2] and self.y <= local_pos[1] <= self.rect[3]:
             self.item_changed_lines = set()
-            self.action_trigger_line_dict = {}
+            self.children_toggle_button_dict = {}
             return 'scroll'
         
         return None
@@ -5457,7 +5485,7 @@ class Item:
         self.line = line
         # アイテムの追加なのでitemwindowの属性の初期化は必要ない
         ITEMWND.is_in_action = True
-        self.itemvalue = ItemValue.from_dict(data)
+        self.itemvalue = ItemValue.from_dict(data, [], None, name)
 
     def get_value(self):
         """値を返す"""
@@ -5476,7 +5504,7 @@ class Item:
         temp_itemvalue = self.itemvalue
         while len(path) != 0:
             temp_itemvalue = temp_itemvalue.children[path.pop(0)]
-        temp_itemvalue.changed_comments = comments
+        temp_itemvalue.expression_comment = (comments, False)
 
     def update_value(self, data: VariableValue):
         # 値を更新するだけなのでitemwindowの属性の初期化は必要ない
@@ -5496,37 +5524,121 @@ class Item:
 # 88   "Y888 `"Ybbd8"' 88      88      88    `8'     `"8bbdP"Y8 88  `"YbbdP'Y8  `"Ybbd8"'  
                                                                                          
 class ItemValue:
-    def __init__(self, value: str | None, type: str | None, comments: str | None, children: dict[str, ItemValue]):
+    def __init__(self, value: str | None, display_name: str, var_name: str, type: str, declared_comment: str | None, pointer_comments: dict[int, str] | None, children: dict[str, ItemValue]):
+        '''
+        value: この変数階層の値(int p = 5; の 5 など)
+        display_name: アイテムウィンドウにて、現階層で表示する名前(配列の添字やメンバの名前 など)。var_nameと違って表示用に短くしておりフルネームではない
+        var_name: 変数のフルネーム。ポインタのオフセット値 (p+2 など) の表示や、今後の構想ではあるが、変数宣言の最後のメッセージ作成のために用いるかもしれない
+        type: 現階層の型名
+        declared_comment: 変数宣言時のコメント (アイテムウィンドウでは水色表示にする)
+        pointer_comments: ポインタのオフセット値のコメント辞書。オフセットの値(-20~20, int)をキーとして、それに対応するコメント (str) を値として保持する
+        children: 現階層の子要素 (int p[3] の場合、p → {[0], [1], [2]} となる)
+        '''
+        
         self.value = value
+        self.display_name = display_name
+        self.var_name = var_name
         self.type = type
         self.is_open = True if children else None
-        self.declared_comments = comments
-        self.changed_comments: str | None = None
+        self.expression_comment: tuple[str, bool] | None = (declared_comment, True) if declared_comment is not None else None
+        self.pointer_comments = pointer_comments
         self.children = children
 
     @classmethod
-    def from_dict(cls, data: VariableValueWComment) -> ItemValue:
-        value: str | None = data["value"]
-        type = data["type"]
-        itemvalue_comments = data["comment"]
-        children = {name: cls.from_dict(value) for name, value in data["children"].items()}
-        return cls(value, type, itemvalue_comments, children)
+    def from_dict(cls, variable_info: VariableValueWComment, var_path: list[str], var_name: str | None, child_part_name: str) -> ItemValue:
+        value = variable_info["value"]
+        type = variable_info["type"]
+        declared_comment = variable_info["comment"]
+
+        '''
+        var_path: 現在の階層までの「変数の部分」文字列リスト
+        display_name: アイテムウィンドウで表示するための変数名
+        name: 現在の階層の変数の全体式
+
+        var_pathの履歴を見てnameやdisplay_nameを生成していく
+        '''
+        if var_name is None:
+            var_name = child_part_name
+            display_name = child_part_name
+        elif child_part_name == '*':
+            if var_name[-1] == ')' or not (
+                len(var_path) >= 2 and (var_path[-2] == '.' or var_path[-1][0] == '[')
+            ):
+                var_name = f"*{var_name}"
+            else:
+                var_name = f"*({var_name})"
+
+            display_name = var_name
+            var_path = [child_part_name, *var_path]
+        elif child_part_name[0] == '[':
+            if var_name[0] == '*':
+                var_name = f"({var_name}){child_part_name}"
+            else:
+                var_name = f"{var_name}{child_part_name}"
+
+            display_name = child_part_name
+            var_path = [*var_path, child_part_name]
+        else:
+            if var_name[0] == '*':
+                var_name = f"({var_name}).{child_part_name}"
+            else:
+                var_name = f"{var_name}.{child_part_name}"
+
+            display_name = child_part_name
+            var_path = [*var_path, ".", child_part_name]
+
+        if type != "FILE *" and (pointer_info := variable_info["children"].pop('*', None)) is not None:
+            children = {
+                '*': cls.from_dict(pointer_info, var_path, var_name, '*')
+            }
+            pointer_comments = {
+                int(child_part_name) : child_itemValue["value"] if child_itemValue["value"] is not None else '???'
+                for child_part_name, child_itemValue in variable_info["children"].items()
+            }
+            pointer_comments[0] = pointer_info["value"] if pointer_info["value"] is not None else '???'
+        else:
+            children = {
+                child_part_name: cls.from_dict(value, var_path, var_name, child_part_name) 
+                for child_part_name, value in variable_info["children"].items()
+            }
+            pointer_comments = None
+        
+        return cls(
+            value, 
+            display_name,
+            var_name,
+            type, 
+            declared_comment, 
+            pointer_comments, 
+            children
+        )
 
     # Debugger2GameEventの"items"キーの値による一括更新
     # typeは更新しない (Unionなどの場合はどうするかは後で考える)
-    def update(self, data: VariableValue):
-        self.value = data["value"]
+    def update(self, variable_info: VariableValue):
+        self.value = variable_info["value"]
         self.is_open = True
-        self.declared_comments = None
-        self.changed_comments = None
-        for name, value in data["children"].items():
+        self.expression_comment = None
+
+        if self.type != "FILE *" and (value := variable_info["children"].pop('*', None)) is not None:
+            self.pointer_comments = {
+                int(child_part_name) : child_itemValue["value"] if child_itemValue["value"] is not None else '???'
+                for child_part_name, child_itemValue in variable_info["children"].items()
+            }
+            self.pointer_comments[0] = value["value"] if value["value"] is not None else '???'
+
+            name = '*'
             if name not in self.children:
                 sys.exit(f"itemvalue of {name} is not found")
             self.children[name].update(value)
+        else:
+            for name, value in variable_info["children"].items():
+                if name not in self.children:
+                    sys.exit(f"itemvalue of {name} is not found")
+                self.children[name].update(value)
 
     def remove_comments(self):
-        self.declared_comments = None
-        self.changed_comments = None
+        self.expression_comment = None
         for itemvalue in self.children.values():
             itemvalue.remove_comments()
 
@@ -5919,13 +6031,13 @@ class Button:
 class CommandWindow(Window):
     """コマンドボックス"""
     WHITE = pygame.Color(255, 255, 255, 255)
+    GRAY = pygame.Color(160, 160, 160, 255)
     MAX_LEN = 20
 
     def __init__(self, rect: pygame.Rect):
         Window.__init__(self, rect, 28)
         self.color = self.WHITE
-        
-        self.txt = ""
+
         self.key_char_map = {
             K_PERIOD: (".", ">"),
             K_COMMA: (",", "<"),
@@ -5943,9 +6055,21 @@ class CommandWindow(Window):
             K_0: ("0", ")"),
         }
 
-    def read(self,screen,font):
-        self.txt = ""
+    '''
+    label_infoは、name: John の name: のような、何を入力するかを説明するラベルの情報
+    tuple[ラベル名, コマンド名] となる
+    '''
+    def read(self, screen: pygame.Surface, font: pygame.font.Font, label_info: tuple[str, str] | None):
+        text = ""
         is_end = False
+
+        if label_info is not None:
+            label = f"{label_info[0]} : "
+            cmd = label_info[1]
+        else:
+            label = None
+            cmd = None
+
         while not is_end:
             for event in pygame.event.get():
                 if event.type == QUIT:
@@ -5956,39 +6080,47 @@ class CommandWindow(Window):
                 if event.key == K_RETURN:
                     is_end = True
                 elif event.key == K_ESCAPE:
-                    self.txt = ""
+                    text = ""
                     is_end = True
                     SMANAGER.play_se("command_close")
                 elif event.key in (K_LEFT, K_BACKSPACE):
-                    self.txt = self.txt[:-1]
-                elif event.key == K_SPACE and len(self.txt) < self.MAX_LEN:
-                    self.txt += " "
-                elif event.key == K_TAB and len(self.txt) < self.MAX_LEN - 4:
-                    self.txt += "    "
-                elif len(self.txt) < self.MAX_LEN:
+                    text = text[:-1]
+                elif event.key == K_SPACE and len(text) < self.MAX_LEN:
+                    text += " "
+                elif event.key == K_TAB and len(text) < self.MAX_LEN - 4:
+                    text += "    "
+                elif len(text) < self.MAX_LEN:
                     shift_held = bool(pygame.key.get_mods() & (KMOD_LSHIFT | KMOD_RSHIFT))
                     capslock_on = bool(event.mod & KMOD_CAPS)
                     is_upper = shift_held | capslock_on
 
                     # 数字・記号キーの入力処理
                     if event.key in self.key_char_map:
-                        self.txt += self.key_char_map[event.key][is_upper]
+                        text += self.key_char_map[event.key][is_upper]
                     # アルファベットキー（大文字・小文字対応）
                     elif K_a <= event.key <= K_z:
                         char = chr(event.key)
-                        self.txt += char.upper() if is_upper else char
+                        text += char.upper() if is_upper else char
 
-            txtg = font.render(self.txt, True, (255,255,255))
             self.blit(screen)
-            screen.blit(txtg, [5, SCR_HEIGHT-TXTBOX_HEIGHT+txtg.get_height() // 2])
-            pygame.display.update()  # 描画反映
-        return self.txt
 
-    def draw(self, screen, font):
+            label_width: int = 0
+            if label is not None:
+                label_surface = font.render(label, True, self.GRAY)
+                screen.blit(label_surface, [5, SCR_HEIGHT-TXTBOX_HEIGHT+label_surface.get_height()//2])
+                label_width = label_surface.get_width()
+
+            text_surface = font.render(text, True, self.WHITE)
+            screen.blit(text_surface, [label_width+5, SCR_HEIGHT-TXTBOX_HEIGHT+text_surface.get_height()//2])
+            pygame.display.update()
+
+        return f"{cmd} {text}" if cmd is not None else text
+
+    def draw(self, screen: pygame.Surface, font: pygame.font.Font, label_info: tuple[str, str] | None):
         Window.draw(self)
         Window.blit(self, screen)
         SMANAGER.play_se("command_open")
-        result = self.read(screen, font)
+        result = self.read(screen, font, label_info)
         return result
                                                                                                                                                                                                                                    
 #   ,ad8888ba,                                                        88 88                         ,ad8888ba,              88          88          I8,        8        ,8I 88                      88                                 
@@ -6330,7 +6462,7 @@ class ProgramCodeWindow(ScrollableWindow):
             label_rect = label_surf.get_rect(center=self.auto_scroll_button_rect.center)
             self.surface.blit(label_surf, label_rect)
         
-        self.draw_base("CODE" if ISENGLISH else "ソースコード", maxHeight=self.maxY)
+        self.draw_base("CODE" if ISENGLISH else "ソースコード", max_height=self.maxY)
 
         ScrollableWindow.blit(self, screen)
     
