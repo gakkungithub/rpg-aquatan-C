@@ -147,7 +147,7 @@ class Debugger2GameEvent(TypedDict):
     vars_w_value_unchanged: NotRequired[list[VariablePartWithValue]]
     return_value: NotRequired[str]
     gvars: NotRequired[list[VariableInfo]]
-    vars: NotRequired[list[list[VariableInfo]]]
+    vars: NotRequired[list[list[DeclaredVariableInfo]]]
     std: NotRequired[list[str]]
     files: NotRequired[list[FileInfo]]
     memory: NotRequired[list[MemoryAllocation | MemoryFree]]
@@ -156,8 +156,9 @@ class Debugger2GameEvent(TypedDict):
     analyzed_comments: AnalyzedComments | None
 
 class DeclaredVariableInfo(TypedDict):
-    value: VariableValueWComment | VariableValue
+    name: str
     line: int
+    declared_value: VariableValueWComment
 
 class VariableValueWComment(TypedDict):
     value: str | None
@@ -193,7 +194,7 @@ class NextFunctionInfo(TypedDict):
 class ArgumentItemInfo(TypedDict):
     name: str
     line: int
-    value: VariableValueWComment
+    declared_value: VariableValueWComment
 
 class FunctionReturnInfo(TypedDict):
     func_name: str

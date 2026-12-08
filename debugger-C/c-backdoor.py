@@ -1711,7 +1711,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             self.vars_changed: dict[tuple[str, int], list[tuple[str, ...]]] = {}
             self.vars_unchanged: list[tuple[tuple[str, int], tuple[str, ...]]] = []
             self.vars_unchanged_count = 0
-            self.vars_declared: list[list[tuple[str, int]]] = []
+            self.vars_declared: list[dict[tuple[str, int], VariableValueWComment]] = []
             self.vars_removed: set[tuple[str, int]] = set()
             self.frames: list[str] = ['start']
             self.declared_variables_by_line: dict[str, list[VarInfo]] = {}
@@ -1743,7 +1743,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             # 何かしらの関数に遷移したとき
             if len(current_frames) > len(self.frames):
                 self.previous_values.append({})
-                self.vars_declared.append([])
+                self.vars_declared.append({})
                 self.frames = current_frames
             # 何かしらの関数から戻ってきたとき
             elif len(current_frames) < len(self.frames):
@@ -2056,7 +2056,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 if var_removed not in self.vars_declared[-1]:
                     continue
 
-                self.vars_declared[-1].remove(var_removed)
+                self.vars_declared[-1].pop(var_removed)
                 var_previous_values.pop(var_removed, None)
                         
         def track_var_children(self, vars: list[lldb.SBValue], var_previous_values: dict[str, VarPreviousValue], line: int, vars_path: list[str], prefix: str, depth: int = 1) -> list[str]:
@@ -2206,26 +2206,42 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                         children = self.get_value_by_part(self.previous_values[-1][var_key].children)
                     )
                 )
-                for var_key in self.vars_declared[-1] if var_key in self.previous_values[-1]
+                for var_key in self.vars_declared[-1].keys() if var_key in self.previous_values[-1]
             ]
-        
-        def get_value_by_frame(self):
+
+        def get_local_var_by_frame(self):
             return [
                 [
-                    VariableInfo(
+                    DeclaredVariableInfo(
                         name = var_key[0],
                         line = var_key[1],
-                        variable_value = VariableValue(
-                            value = self.previous_values[i][var_key].value,
-                            children = self.get_value_by_part(self.previous_values[i][var_key].children)
+                        declared_value = self.get_local_var_by_part(
+                            variableValue_w_comment, 
+                            self.previous_values[i][var_key]
                         )
                     )
-                    for var_key in self.vars_declared[i] if var_key in self.previous_values[i]
+                    for var_key, variableValue_w_comment in self.vars_declared[i].items() if var_key in self.previous_values[i]
                 ]
                 for i in range(len(self.vars_declared))
             ]
+
+        def get_local_var_by_part(self, variableValue_w_comment: VariableValueWComment, previous_value: VarPreviousValue):
+            children: dict[str, VariableValueWComment] = {}
+
+            for name, child_previous_value in previous_value.children.items():
+                if name not in variableValue_w_comment["children"]:
+                    sys.exit(f"variable-value-with-comment of part {name} is not found ")
+                children[name] = self.get_local_var_by_part(variableValue_w_comment["children"][name], child_previous_value)
+
+            return VariableValueWComment(
+                value = previous_value.value,
+                type = variableValue_w_comment["type"],
+                comment = None,
+                children = children,
+                initialized = variableValue_w_comment["initialized"] or previous_value.value != variableValue_w_comment["value"]
+            )
         
-        def get_global_value(self):
+        def get_global_var(self):
             return [
                 VariableInfo(
                     name = var_key[0],
@@ -2315,8 +2331,8 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 initialized = var_node["initialized"] if var_node else True
             )
 
-        def set_variable_declared(self, name: tuple[str, int]):
-            return self.vars_declared[-1].append(name)
+        def set_variable_declared(self, name: tuple[str, int], variableValue_w_comment):
+            self.vars_declared[-1][name] = variableValue_w_comment
 
                                                                                                                                                    
 # 88888888ba,              88                                  88b           d88                                                                      
@@ -2382,7 +2398,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                         Debugger2GameEvent(
                             message = "The first step" if self.is_english else "最初の処理",
                             line = self.line_data[self.func_name]["start"], 
-                            items = self.vars_tracker.get_global_value(), 
+                            items = self.vars_tracker.get_global_var(), 
                             first_func = self.func_name, 
                             status = "ok"
                         ), 
@@ -3004,15 +3020,18 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                     # 関数後はまた解析する
                     self.vars_tracker.analyze_var_nodes(str(var[1]), self.frame)
 
+                variableValue_w_comment = self.vars_tracker.get_declared_var_value_w_comment(var, dynamic_variable_info["dynamic_var_node"])
+                
                 # 取得した変数を宣言済リストに登録する
-                self.vars_tracker.set_variable_declared(var)
+                self.vars_tracker.set_variable_declared(var, variableValue_w_comment)
 
                 # 全ての宣言が完了した/完了していないに関わらずこの4つは共通しているので先に取得しておく
                 send_event = Debugger2GameEvent(
                     message = f"You got item {var[0]} !!" if self.is_english else f"アイテム {var[0]} を正確に取得できました!!",
                     status = "ok",
                     item = DeclaredVariableInfo(
-                        value = self.vars_tracker.get_declared_var_value_w_comment(var, dynamic_variable_info["dynamic_var_node"]),
+                        declared_value = variableValue_w_comment,
+                        name = var[0],
                         line = var[1]
                     ),
                     skipped_function_list = dynamic_variable_info["skipped_function_list"]
@@ -3297,6 +3316,22 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                     if len(arg_comment_list) != len(func_warp["args"]):
                         sys.exit("number of argument comments does not match number of arguments in func warp")
 
+                    items: list[ArgumentItemInfo] = []
+
+                    for i, var_info in enumerate(func_warp["args"]):
+                        name = var_info["var_node"]["name"]
+                        line = var_info["start"]
+                        variableValue_w_comment = self.vars_tracker.get_arg_value(var_info, arg_comment_list[i])
+                        self.vars_tracker.set_variable_declared((name, line), variableValue_w_comment)
+
+                        items.append(
+                            ArgumentItemInfo(
+                                name = name,
+                                line = line,
+                                declared_value = variableValue_w_comment
+                            )
+                        )
+
                     send_event = Debugger2GameEvent(
                         message = f"skip is canceled. move to function {self.func_crnt_name}" if self.is_english else f"スキップをキャンセルしました。関数 {self.func_crnt_name} に遷移します", 
                         status = "ok",
@@ -3306,14 +3341,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                             name = func_warp["name"], 
                             x = func_warp["x"], 
                             y = func_warp["y"], 
-                            items = [
-                                ArgumentItemInfo(
-                                    name = var_info["var_node"]["name"],
-                                    line = var_info["start"],
-                                    value = self.vars_tracker.get_arg_value(var_info, arg_comment_list[i])
-                                )
-                                for i, var_info in enumerate(func_warp["args"])
-                            ]
+                            items = items
                         )
                     )
 
@@ -3420,7 +3448,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             # if not isinstance(current_expr_status_handler, ForStatusHandler) or not current_expr_status_handler.required_var_list:
             #     return PROGRESS
             
-            # vars_declared = set(self.vars_tracker.vars_declared[-1])
+            # vars_declared = set(self.vars_tracker.vars_declared[-1].keys())
             # vars_required = current_expr_status_handler.required_var_list
             # current_expr_status_handler.required_var_list = [v for v in vars_required if v not in vars_declared]
             # if not len(current_expr_status_handler.required_var_list):
@@ -3484,14 +3512,15 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 できたことになるのでrollbackアクションが終了したことを示すメッセージを送信する
                 同時に現時点での全ての変数の内容もゲーム側に反映させるために送信する
                 '''
+
                 if len(self.events_history) != self.rollback_index:
                     return
-                
+
                 send_event = Debugger2GameEvent(
                     message = "",
                     status = "rollback_success", 
-                    gvars = self.vars_tracker.get_global_value(), 
-                    vars = self.vars_tracker.get_value_by_frame()
+                    gvars = self.vars_tracker.get_global_var(), 
+                    vars = self.vars_tracker.get_local_var_by_frame()
                 )
 
                 # ゲーム側で行番は取得済みなのでget_lineフラグはFalseにする
@@ -3710,6 +3739,24 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
             return self.expr_status_handler_dict_by_frame[frame_index][line]
 
+    def launch_process(target: lldb.SBTarget):
+        stdout_file = tempfile.NamedTemporaryFile(delete=False)
+        stderr_file = tempfile.NamedTemporaryFile(delete=False)
+
+        launch_info = lldb.SBLaunchInfo([])
+        launch_info.SetWorkingDirectory(os.getcwd())
+
+        launch_info.AddOpenFileAction(1, stdout_file.name, True, True)
+        launch_info.AddOpenFileAction(2, stderr_file.name, True, True)
+
+        error = lldb.SBError()
+        process = target.Launch(launch_info, error)
+
+        if not isinstance(process, lldb.SBProcess):
+            sys.exit("failed in launching process")
+
+        return stdout_file, stderr_file, process, error
+
     print(f"[connected] {addr} is connected" if args.english else f"[接続] {addr} が接続しました")
 
     stdout_file = None
@@ -3728,18 +3775,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
         # breakpointを行で指定するならByLocation
         breakpoint: lldb.SBBreakpoint = target.BreakpointCreateByName("main", target.GetExecutable().GetFilename())
 
-        launch_info = lldb.SBLaunchInfo([])
-        launch_info.SetWorkingDirectory(os.getcwd())
-
-        stdout_file = tempfile.NamedTemporaryFile(delete=False)
-        stderr_file = tempfile.NamedTemporaryFile(delete=False)
-
-        # stdout, stderr を別々のパイプにする
-        launch_info.AddOpenFileAction(1, stdout_file.name, True, True)  # fd=1 → stdout
-        launch_info.AddOpenFileAction(2, stderr_file.name, True, True)  # fd=2 → stderr
-
-        error = lldb.SBError()
-        process: lldb.SBProcess = target.Launch(launch_info, error)
+        stdout_file, stderr_file, process, error = launch_process(target)
     except Exception as e:
         # エラーの行番をトラックするためのコード
         tb = e.__traceback__
@@ -3781,6 +3817,33 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
         except ProgramFinished:
             print("プログラムが終了しました")
             break
+        except RollBack as e:
+            if stdout_r:
+                stdout_r.close()
+            if stderr_r:
+                stderr_r.close()
+            os.unlink(stdout_file.name)
+            os.unlink(stderr_file.name)
+
+            lldb.SBDebugger.Initialize()
+            debugger: lldb.SBDebugger = lldb.SBDebugger.Create()
+            debugger.SetAsync(False)
+
+            target: lldb.SBTarget = debugger.CreateTargetWithFileAndArch(args.name, lldb.LLDB_ARCH_DEFAULT)
+            if not target:
+                print("failed in build of target")
+                exit(-1)
+
+            breakpoint = target.BreakpointCreateByName(
+                "main", target.GetExecutable().GetFilename()
+            )
+
+            # 新しい一時ファイルを作成してプロセスを再起動
+            stdout_file, stderr_file, process, error = launch_process(target)
+
+            debug_manager.rollback_index = 0
+            debug_manager.reset_state()
+            debug_manager.vars_tracker.reset_state()
         except Exception as e:
             # エラーの行番をトラックするためのコード
             tb = e.__traceback__
@@ -3797,22 +3860,17 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             os.unlink(stdout_file.name)
             os.unlink(stderr_file.name)
 
-            if isinstance(e, RollBack):
-                lldb.SBDebugger.Initialize()
-                debugger: lldb.SBDebugger = lldb.SBDebugger.Create()
-                debugger.SetAsync(False)
-
-                target: lldb.SBTarget = debugger.CreateTargetWithFileAndArch(args.name, lldb.LLDB_ARCH_DEFAULT)
-                if not target:
-                    print("failed in build of target")
-                    exit(-1)
-
-                debug_manager.rollback_index = 0
-                debug_manager.reset_state()
-                debug_manager.vars_tracker.reset_state()
-            else:
-                print(e, "サーバ終了")
-                break
+            print(e, "サーバ終了")
+            break
+       
+#                               88              
+#                               ""              
+                                              
+# 88,dPYba,,adPYba,  ,adPPYYba, 88 8b,dPPYba,   
+# 88P'   "88"    "8a ""     `Y8 88 88P'   `"8a  
+# 88      88      88 ,adPPPPP88 88 88       88  
+# 88      88      88 88,    ,88 88 88       88  
+# 88      88      88 `"8bbdP"Y8 88 88       88  
 
 # region コマンドライン引数の確認
 parser = argparse.ArgumentParser(description='for the c-backdoor')

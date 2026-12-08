@@ -79,7 +79,7 @@ BUTTON_WINDOW = None
 BUTTON_WIDTH = 50
 PATH = "foot_print.csv"
 
-cmd = "aquatan"
+cmd = ""
 mouse_down = False
 
 LONGPRESS_EVENT = pygame.USEREVENT + 1
@@ -625,6 +625,7 @@ def main():
 
                 label_info: tuple[str, str] | None = None
 
+                # 今はここで確認しているが、これからはここまでにcmdを設定しておいて、そのcmdをCMNDWND.drawの引数に設定する
                 given_command: str | None = None
                 if ITEMWND.clicked_info_line[1] is not None:
                     label_info = (f"Offset of \'{ITEMWND.clicked_info_line[1].var_name}\' (-20~20)", "offset")
@@ -1936,7 +1937,6 @@ class MovingCharaCheckCondition(TypedDict):
     avoiding_y: int
     avoiding_dir: Literal[0,1,2,3]
 
-
 #                                                              
 # 88888888ba  88                                               
 # 88      "8b 88                                               
@@ -1970,18 +1970,17 @@ class Player(Character):
         self.common_itembag = ItemBag()
         self.sender : EventSender = sender
         self.sender.programCodeWindow.history.append(
-            (
-                "", 0, 
-                {
-                    "x": self.x, 
-                    "y": self.y, 
-                    "door": None, 
-                    "ccchara": None, 
-                    "checked_funcs": {}, 
-                    "func": "main", 
-                    "gvars": {}, 
-                    "vars": []
-                }
+            ProgramHistory(
+                message = "",
+                line = 0,
+                x = self.x,
+                y = self.y,
+                door = None,
+                ccchara = None,
+                checked_funcs = {},
+                func = "main",
+                log_lists = [],
+                move_history = []
             )
         )
         self.is_item_name_show: bool = True
@@ -2010,7 +2009,6 @@ class Player(Character):
         self.helps_aquired: list[tuple[int, int]] = []
         self.is_foot_action_valid: bool = False
         self.is_foward_action_valid: bool = False
-        self.is_before_loop_statement_in: bool = False
         self.log_lists: list[list[str]] = []
         self.help_dict: dict[int, tuple[list[list[str]], list[str], tuple[int, int]]] = {
             3: ([["関数をスキップしなければ、その関数に応じた部屋に遷移します!!"]], ["再び計算式キャラクター", "と話せ!!"], (13,6)),
@@ -3362,7 +3360,7 @@ class MessageWindow(Window):
         if base_message or len(self.new_std_messages) or len(self.str_messages) or len(self.file_message) or len(self.memory_message):
             SMANAGER.play_se("message_window")
             if len(self.new_std_messages):
-                message_list.append("\n".join(["Output:" if ISENGLISH else "コンソール出力:"] + self.new_std_messages))
+                message_list.append("\n".join(["Output:" if ISENGLISH else "コンソール出力:", *self.new_std_messages]))
                 self.new_std_messages = []
             if len(self.str_messages):
                 message_list.append("\n".join(self.str_messages))
@@ -3656,7 +3654,7 @@ class MessageWindow(Window):
                             Item(
                                 arg_item_info["name"],
                                 arg_item_info["line"],
-                                arg_item_info["value"]
+                                arg_item_info["declared_value"]
                             )
                             for arg_item_info in skip_result["next_func"]["items"]
                         ]
@@ -3723,6 +3721,9 @@ class MessageWindow(Window):
                 self.sender.programCodeWindow.scrollY = 0
                 self.sender.programCodeWindow.scrollX = 0
                 if self.choice_messages[self.selecting_choice_index] in ("はい", "Yes"):
+                    if self.sender.programCodeWindow.rollback_index is None:
+                        sys.exit("rollback index is not found")
+
                     self.sender.send_event(
                         Game2DebuggerEvent(
                             rollback = True,
@@ -3731,7 +3732,7 @@ class MessageWindow(Window):
                     )
                     rollback_result = self.sender.receive_json()
                     player_history = self.sender.programCodeWindow.history[self.sender.programCodeWindow.rollback_index]
-                    self.sender.programCodeWindow.linenum = player_history[1]
+                    self.sender.programCodeWindow.linenum = player_history["line"]
                     # 暗転
                     DIMWND.show(200, 'rollback')
                     PLAYER.dest = {}
@@ -3740,8 +3741,8 @@ class MessageWindow(Window):
                     PLAYER.waitingMove = None
                     PLAYER.move_history = []
                     PLAYER.move5History = []
-                    PLAYER.common_itembag = ItemBag()
 
+                    PLAYER.common_itembag = ItemBag()
                     # items = ast.literal_eval(config.get("game", "items"))
                     for gvar_info in rollback_result["gvars"]:
                         PLAYER.common_itembag.add(
@@ -3762,30 +3763,31 @@ class MessageWindow(Window):
                                 Item(
                                     variable_info["name"], 
                                     variable_info["line"], 
-                                    variable_info["variable_value"]
+                                    variable_info["declared_value"]
                                 )
                                 for variable_info in variable_info_list
                             ]
                         )
 
-                    PLAYER.opened_door = player_history[2]["door"]
-                    PLAYER.ccchara = player_history[2]["ccchara"]
-                    PLAYER.checked_funcs = player_history[2]["checked_funcs"]
+                    PLAYER.opened_door = player_history["door"]
+                    PLAYER.ccchara = player_history["ccchara"]
+                    PLAYER.checked_funcs = player_history["checked_funcs"]
                     PLAYER.codeElementWindow_list = []
                     PLAYER.codeElementWindow_index = 0
                     PLAYER.std_messages = []
                     PLAYER.address_to_fname = {}
                     PLAYER.address_to_size = {}
-                    PLAYER.func = player_history[2]["func"]
-                    PLAYER.log_lists = player_history[2]["logLists"]
+                    PLAYER.func = player_history["func"]
+                    PLAYER.log_lists = player_history["log_lists"]
+                    PLAYER.move_history = player_history["move_history"]
 
                     del self.sender.programCodeWindow.history[self.sender.programCodeWindow.rollback_index:]
 
-                    fieldmap.warp_player(fieldmap.name, player_history[2]["x"], player_history[2]["y"])
+                    fieldmap.warp_player(fieldmap.name, player_history["x"], player_history["y"])
 
                     PLAYER.prev_pos = [(PLAYER.x, PLAYER.y), (PLAYER.x, PLAYER.y)]
 
-                    MSGWND.set(f"{player_history[1]}行目の処理の実行前まで巻き戻しました")
+                    MSGWND.set(f"{player_history["line"]}行目の処理の実行前まで巻き戻しました")
                 else:
                     self.sender.send_event(
                         Game2DebuggerEvent(
@@ -3798,6 +3800,7 @@ class MessageWindow(Window):
             elif self.choice_type == 'rollback_to_init':
                 if self.choice_messages[self.selecting_choice_index] in ("はい", "Yes"):
                     player_history = self.sender.programCodeWindow.history[0]
+
                     # 暗転
                     DIMWND.show(200, 'rollback')
                     PLAYER.dest = {}
@@ -3806,18 +3809,20 @@ class MessageWindow(Window):
                     PLAYER.waitingMove = None
                     PLAYER.move_history = []
                     PLAYER.move5History = []
-                    PLAYER.opened_door = player_history[2]["door"]
-                    PLAYER.ccchara = player_history[2]["ccchara"]
-                    PLAYER.checked_funcs = player_history[2]["checked_funcs"]
+                    PLAYER.opened_door = player_history["door"]
+                    PLAYER.ccchara = player_history["ccchara"]
+                    PLAYER.checked_funcs = player_history["checked_funcs"]
                     PLAYER.codeElementWindow_list = []
                     PLAYER.codeElementWindow_index = 0
                     PLAYER.std_messages = []
                     PLAYER.address_to_fname = {}
                     PLAYER.address_to_size = {}
-                    PLAYER.func = player_history[2]["func"]
-                    del self.sender.programCodeWindow.history[self.sender.programCodeWindow.rollback_index:]
+                    PLAYER.func = player_history["func"]
+
+
+                    del self.sender.programCodeWindow.history[1:]
                     
-                    fieldmap.warp_player(fieldmap.name, player_history[2]["x"], player_history[2]["y"])
+                    fieldmap.warp_player(fieldmap.name, player_history["x"], player_history["y"])
                     PLAYER.prev_pos = [(PLAYER.x, PLAYER.y), (PLAYER.x, PLAYER.y)]
 
                     MSGWND.set("Back to rightly after game began" if ISENGLISH else "ゲーム開始時点まで巻き戻しました")
@@ -5221,7 +5226,7 @@ class Treasure(Event):
         item = Item(
             self.name, 
             data["line"], 
-            data["value"],
+            data["declared_value"],
         )
         PLAYER.itembag.add(item)
 
@@ -6395,6 +6400,39 @@ class MiniMapWindow(Window, Map):
 #                                     aa,    ,88                                                                                                                                                                            
 #                                      "Y8bbdP"                                                                                                                                                                             
 
+# (
+#     msg["message"], 
+#     self.programCodeWindow.linenum, 
+#     {
+#         "x": PLAYER.x, 
+#         "y": PLAYER.y, 
+#         "door": PLAYER.opened_door, 
+#         "ccchara": PLAYER.ccchara, 
+#         "checked_funcs": PLAYER.checked_funcs.copy(), 
+#         "func": PLAYER.func,
+#         "is_before_loop_statement_in": PLAYER.is_before_loop_statement_in, 
+#         "logLists": PLAYER.log_lists.copy()
+#     }
+# )
+class PlayerHistory(TypedDict):
+    message: str
+    line: int
+    x: int
+    y: int
+
+class ProgramHistory(TypedDict):
+    message: str
+    line: int
+    x: int
+    y: int
+    door: OpenedDoor | None
+    ccchara: MovingCharaCheckCondition | None
+    checked_funcs: dict[CheckedFuncLocation, list[list[CheckedFuncState]]]
+    func: str | None
+    log_lists: list[list[str]]
+    move_history: list[PlayerFuncHistory]
+
+
 class ProgramCodeWindow(ScrollableWindow):
     """プログラムコードウィンドウ"""
     HIGHLIGHT_COLOR = (0, 0, 255)
@@ -6410,7 +6448,7 @@ class ProgramCodeWindow(ScrollableWindow):
         self.maxY = len(self.lines) * (self.font_size + 4) + self.TITLE_FONT_SIZE + 4
         self.linenum: int = 1
         self.is_auto_scroll = True
-        self.history: list[tuple] = []
+        self.history: list[ProgramHistory] = []
         self.history_index_not_allowed_chosen_list = []
         self.rollback_index: int | None = None
         self.auto_scroll_button_rect = pygame.Rect(self.rect.width - 110, self.rect.height - 40, 100, 30)
@@ -6458,7 +6496,7 @@ class ProgramCodeWindow(ScrollableWindow):
                     (self.font_size + 4) * (bottom_line - i)
                 )
                 pygame.draw.rect(self.surface, self.HIGHLIGHT_COLOR, bg_rect)
-            if self.rollback_index is not None and (i + 1) == self.history[self.rollback_index][1]:
+            if self.rollback_index is not None and (i + 1) == self.history[self.rollback_index]["line"]:
                 bottom_line = fieldmap.execution_lines.get(i+1, i+1)
                 bg_rect = pygame.Rect(
                     5,
@@ -6494,7 +6532,7 @@ class ProgramCodeWindow(ScrollableWindow):
             self.rollback_index -= 1
         self.is_auto_scroll = True
 
-        self.update_displayed_area(self.history[self.rollback_index][1])
+        self.update_displayed_area(self.history[self.rollback_index]["line"])
 
     def select_rollback_line(self, dir: int):
         if self.rollback_index is None or (self.rollback_index == 1 and dir == -1) or (self.rollback_index == len(self.history) - 1 and dir == 1):
@@ -6515,7 +6553,7 @@ class ProgramCodeWindow(ScrollableWindow):
         SMANAGER.play_se("rollback_cursor")
 
         if self.is_auto_scroll:
-            self.update_displayed_area(self.history[self.rollback_index][1])
+            self.update_displayed_area(self.history[self.rollback_index]["line"])
 
     # 自動更新の場合のコードの表示領域の調整
     def update_displayed_area(self, linenum: int):
@@ -6588,29 +6626,26 @@ class EventSender:
                 
                 if msg["status"] == "rollback_fail":
                     return msg
-                
+
                 if msg["status"] == "ok" and not "first_func" in msg:
                     self.programCodeWindow.history.append(
-                        (
-                            msg["message"], 
-                            self.programCodeWindow.linenum, 
-                            {
-                                "x": PLAYER.x, 
-                                "y": PLAYER.y, 
-                                "door": PLAYER.opened_door, 
-                                "ccchara": PLAYER.ccchara, 
-                                "checked_funcs": PLAYER.checked_funcs.copy(), 
-                                "func": PLAYER.func,
-                                "is_before_loop_statement_in": PLAYER.is_before_loop_statement_in, 
-                                "logLists": PLAYER.log_lists.copy()
-                            }
+                        ProgramHistory(
+                            message = msg["message"],
+                            line = self.programCodeWindow.linenum,
+                            x = PLAYER.x, 
+                            y = PLAYER.y, 
+                            door = PLAYER.opened_door,
+                            ccchara = PLAYER.ccchara, 
+                            checked_funcs = PLAYER.checked_funcs.copy(), 
+                            func = PLAYER.func,
+                            log_lists = PLAYER.log_lists.copy(),
+                            move_history = PLAYER.move_history.copy()
                         )
                     )
-                    
-                    if "loop_skip" in msg or 'skipReturn' in msg or "func_skip" in msg:
+
+                    if "loop_skip" in msg or "func_skip" in msg:
                         self.programCodeWindow.history_index_not_allowed_chosen_list.append(len(self.programCodeWindow.history))
                     
-                    PLAYER.is_before_loop_statement_in = False
                     PLAYER.toggle_analyzed_comments(False, msg.get("analyzed_comments"))
 
                 if "line" in msg:
@@ -6625,26 +6660,13 @@ class EventSender:
                         if (item := PLAYER.find_item_belong_to_player(itemvalues["item"]["name"], itemvalues["item"]["line"])) is not None:
                             item.set_value(itemvalues)
 
-                # if "vars_w_value_unchanged" in msg:
-
-                #     for var_w_value_unchanged in msg["vars_w_value_unchanged"]:
-                #         varname = var_w_value_unchanged["item"]["name"]
-                #         for path_element in var_w_value_unchanged["path"]:
-                #             if path_element[0] in ('[', '*'):
-                #                 varname += path_element
-                #             else:
-                #                 varname += '.' + path_element
-
-                #     # MSGWND.vars_for_questions = 
-                #     print("unchanged: ", msg["vars_w_value_unchanged"])
-
                 for str_info in msg.get("str", []):
                     if str_info['value'] is None:
                         MSGWND.str_messages.append(f"{str_info['original']}を{str_info['destination']}に代入しました!!")
                     else:
                         MSGWND.str_messages.append(f"{str_info['original']}({str_info['value'][1:-1]})を{str_info['destination']}に代入しました!!")
                 
-                if "std" in msg and len(msg["std"]) > len(PLAYER.std_messages):
+                if "std" in msg and MSGWND is not None:
                     MSGWND.new_std_messages = msg["std"][len(PLAYER.std_messages):]
                     PLAYER.std_messages = msg["std"]
 
