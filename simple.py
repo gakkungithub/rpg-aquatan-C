@@ -407,16 +407,6 @@ def main():
         PAUSEWND = PauseWindow(PAUSE_RECT)
         # endregion
 
-        # region コマンドラインの設定
-        pygame.draw.rect(screen, (0,0,0), TXTBOX_RECT)
-        font = pygame.font.Font(None, 36)
-        text_surface = font.render("Command Box:", True, (255, 255, 255))
-        screen.blit(text_surface, (10, SCR_RECT.height + 10))
-        input_text = "hogehoge"
-        input_surface = font.render(input_text, True, (255, 255, 255))
-        screen.blit(input_surface, (10, SCR_RECT.height + 40))
-        # endregion
-
         # コマンド入力ウィンドウ
         CMNDWND = CommandWindow(TXTBOX_RECT)
         CMNDWND.hide()
@@ -537,7 +527,6 @@ def main():
         PLAYER.fp.write("start," + mapname + "," + str(PLAYER.x)+", " + str(PLAYER.y) + "\n")
 
         programCodeWindow_scroll_mouse_pos = None
-        itemWindow_expand_mouse_pos = None
         itemWindow_scroll_mouse_pos = None
         controllerGuideWindow_scroll_mouse_pos = None
         logWindow_scroll_mouse_pos = None
@@ -607,7 +596,7 @@ def main():
 
             PCODEWND.draw(screen, fieldmap)
 
-            CTRLGWND.draw(screen, bool(MSGWND.choice_messages), ITEMWND.clicked_info_line[1] is not None)
+            CTRLGWND.draw(screen, bool(MSGWND.choice_messages), ITEMWND.clicked_info_line is not None)
 
             draw_string(
                 screen, 
@@ -617,22 +606,19 @@ def main():
                 pygame.Color(255, 255, 255, 128)
             )  # プレイヤー座標
 
-            pygame.display.update()
+            # pygame.display.update()
 
             if CMNDWND.is_visible:
                 cmd = ""
                 mouse_down = False
 
-                label_info: tuple[str, str] | None = None
-
                 # 今はここで確認しているが、これからはここまでにcmdを設定しておいて、そのcmdをCMNDWND.drawの引数に設定する
                 given_command: str | None = None
-                if ITEMWND.clicked_info_line[1] is not None:
-                    label_info = (f"Offset of \'{ITEMWND.clicked_info_line[1].var_name}\' (-20~20)", "offset")
+                if ITEMWND.clicked_info_line is not None:
+                    CMNDWND.label_info = (f"Offset of \'{ITEMWND.clicked_info_line[1].var_name}\' (-20~20)", "offset")
                     given_command = "offset"
 
-                result = CMNDWND.draw(screen, font, label_info)
-                CMNDWND.hide()
+                result = CMNDWND.draw(screen)
 
                 if result is None:
                     continue
@@ -641,21 +627,7 @@ def main():
                 cmd = parts[0]
                 parameter = parts[1] if len(parts) > 1 else ''
 
-                if cmd == "":
-                    continue
-                elif cmd == "rollback":
-                    if len(PCODEWND.history) > 1:
-                        sender.send_event(
-                            Game2DebuggerEvent(
-                                rollback_request = True
-                            )
-                        )
-                        sender.receive_json()
-                    else:
-                        if ISENGLISH:
-                            MSGWND.set("Would you go back to rightly after the dungeon began ?", (['Yes', 'No'], 'rollback_to_init'))
-                        else:
-                            MSGWND.set("ゲーム開始時点に戻りますか?", (['はい', 'いいえ'], 'rollback_to_init'))
+                # region undo
                 # elif cmd == "undo":
                 #     if len(PLAYER.move5History) < 1:
                 #         MSGWND.set("No history...")
@@ -675,6 +647,23 @@ def main():
                 #     cmd = "\0"
                 #     parameter = "\0"
                 #     PLAYER.fp.write("undo, " + mapname + "," + str(PLAYER.x)+", " + str(PLAYER.y) + "\n")
+                # endregion
+
+                if cmd == "":
+                    continue
+                elif cmd == "rollback":
+                    if len(PCODEWND.history) > 1:
+                        sender.send_event(
+                            Game2DebuggerEvent(
+                                rollback_request = True
+                            )
+                        )
+                        sender.receive_json()
+                    else:
+                        if ISENGLISH:
+                            MSGWND.set("Would you go back to rightly after the dungeon began ?", (['Yes', 'No'], 'rollback_to_init'))
+                        else:
+                            MSGWND.set("ゲーム開始時点に戻りますか?", (['はい', 'いいえ'], 'rollback_to_init'))
                 elif cmd == "break":
                     try:
                         move = PLAYER.move_history.pop()
@@ -758,19 +747,22 @@ def main():
                         if offset < -20 or 20 < offset:
                             MSGWND.set("offset has to be integer (-20~20)")
                         else:
-                            if (itemValue := ITEMWND.clicked_info_line[1]) is not None and (pointer_comments := itemValue.pointer_comments) is not None:
-                                checked_value = pointer_comments[offset]
-                                checked_var_name = f"*({itemValue.var_name}{f"{offset:+}" if offset >= 0 else f"{offset}"})" if offset != 0 else f"{itemValue.children['*'].var_name}"
-                                MSGWND.set(
-                                    f"{checked_var_name} is {checked_value}"
-                                    if ISENGLISH else
-                                    f"{checked_var_name} は {checked_value} です"
-                                )
+                            if ITEMWND.clicked_info_line is not None:
+                                itemValue = ITEMWND.clicked_info_line[1]
+                                if (pointer_comments := itemValue.pointer_comments) is not None:
+                                    checked_value = pointer_comments[offset]
+                                    checked_var_name = f"*({itemValue.var_name}{f"{offset:+}" if offset >= 0 else f"{offset}"})" if offset != 0 else f"{itemValue.children['*'].var_name}"
+                                    MSGWND.set(
+                                        f"{checked_var_name} is {checked_value}"
+                                        if ISENGLISH else
+                                        f"{checked_var_name} は {checked_value} です"
+                                    )
                             # あり得ないが念の為
                             else:
                                 MSGWND.set("item value is not found")
                     except:
                         MSGWND.set("Undefined command")
+                    ITEMWND.clicked_info_line = None
                 elif cmd in ("down", "left", "right", "up"):
                     if parameter != "":
                         cmd = "\0"
@@ -780,21 +772,104 @@ def main():
                     parameter = "\0"
                     cmd = "\0"
 
+    # def read(self, screen: pygame.Surface) -> str | None:
+    #     text = ""
+    #     is_end = False
+
+    #     if self.label_info is not None:
+    #         label = f"{self.label_info[0]} : "
+    #         cmd = self.label_info[1]
+    #     else:
+    #         label = None
+    #         cmd = None
+
+    #     while not is_end:
+    #         for event in pygame.event.get():
+    #             if event.type == QUIT:
+    #                 sys.exit()
+    #             elif event.type != KEYDOWN:
+    #                 continue
+
+    #             if event.key == K_RETURN:
+    #                 is_end = True
+    #             elif event.key == K_ESCAPE:
+    #                 SMANAGER.play_se("command_close")
+    #                 self.hide()
+    #                 return None
+    #             elif event.key in (K_LEFT, K_BACKSPACE):
+    #                 text = text[:-1]
+    #             elif event.key == K_SPACE and len(text) < self.MAX_LEN:
+    #                 text += " "
+    #             elif event.key == K_TAB and len(text) < self.MAX_LEN - 4:
+    #                 text += "    "
+    #             elif len(text) < self.MAX_LEN:
+    #                 shift_held = bool(pygame.key.get_mods() & (KMOD_LSHIFT | KMOD_RSHIFT))
+    #                 capslock_on = bool(event.mod & KMOD_CAPS)
+    #                 is_upper = shift_held | capslock_on
+
+    #                 # 数字・記号キーの入力処理
+    #                 if event.key in self.key_char_map:
+    #                     text += self.key_char_map[event.key][is_upper]
+    #                 # アルファベットキー（大文字・小文字対応）
+    #                 elif K_a <= event.key <= K_z:
+    #                     char = chr(event.key)
+    #                     text += char.upper() if is_upper else char
+
+    #         self.blit(screen)
+
+    #         label_width: int = 0
+    #         if label is not None:
+    #             label_surface = self.font.render(label, True, self.GRAY)
+    #             screen.blit(label_surface, [5, SCR_HEIGHT-TXTBOX_HEIGHT+label_surface.get_height()//2])
+    #             label_width = label_surface.get_width()
+
+    #         text_surface = self.font.render(text, True, self.WHITE)
+    #         screen.blit(text_surface, [label_width+5, SCR_HEIGHT-TXTBOX_HEIGHT+text_surface.get_height()//2])
+    #         pygame.display.update()
+
+    #     self.hide()
+    #     return f"{cmd} {text}" if cmd is not None else text
+    
             for event in pygame.event.get():
                 if event.type == QUIT:
                     PLAYER.fp.write("end, " + mapname + "," + str(PLAYER.x)+", " + str(PLAYER.y) + "\n")
                     PLAYER.fp.close()
                     server.terminate()
                     sys.exit()
-                # Command + W の同時押し検知 (Mac: KMOD_META、Windows/Linuxなら KMOD_CTRL)
-                if event.type == KEYDOWN and event.key == K_w and (event.mod & KMOD_META):
-                    PLAYER.fp.write( "end, " + mapname + "," + str(PLAYER.x)+", " + str(PLAYER.y) + "\n")
-                    PLAYER.fp.close()
-                    server.terminate()
-                    sys.exit()
+                elif event.type == KEYDOWN:
+                    # Command + W の同時押し検知 (Mac: KMOD_META、Windows/Linuxなら KMOD_CTRL)
+                    if event.key == K_w and (event.mod & KMOD_META):
+                        PLAYER.fp.write("end, " + mapname + "," + str(PLAYER.x)+", " + str(PLAYER.y) + "\n")
+                        PLAYER.fp.close()
+                        server.terminate()
+                        sys.exit()
+                    elif event.key == K_c and not MSGWND.is_visible:
+                        CMNDWND.show()
+                    elif event.key == K_p:
+                        SMANAGER.play_se("pause_open")
+                        PAUSEWND.show()
+                    elif event.key == K_f:
+                        # 足元にあるのが宝箱かワープゾーンかを調べる
+                        if not MSGWND.is_visible and PLAYER.search(fieldmap):
+                            continue
+                    elif event.key == K_SPACE or event.key == K_RETURN or event.key == K_z:
+                        if MSGWND.is_visible:
+                            # メッセージウィンドウ表示中なら次ページへ
+                            MSGWND.next(fieldmap)
+                            continue
 
-                # region mouse click event
-                if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                        # ドアを開ける
+                        if PLAYER.unlock(fieldmap):
+                            continue
+
+                        # 表示中でないなら話す
+                        PLAYER.talk(fieldmap)
+                    elif event.key in [K_LEFT, K_RIGHT] and bool(MSGWND.choice_messages):
+                        MSGWND.change_choice_message(-1 if event.key == K_LEFT else 1)
+                    elif event.key in [K_DOWN, K_UP] and PCODEWND.rollback_index is not None:
+                        PCODEWND.select_rollback_line(-1 if event.key == K_UP else 1)
+                # マウス押下時のアクション
+                elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                     mouse_down = True
                     start_timer()
                     if PCODEWND.is_visible:
@@ -806,9 +881,7 @@ def main():
                             programCodeWindow_scroll_mouse_pos = event.pos
                     if ITEMWND.is_visible:
                         if (action_type := ITEMWND.is_cursor_in_window(event.pos)):
-                            if action_type == 'expand':
-                                itemWindow_expand_mouse_pos = event.pos
-                            elif action_type == 'scroll':
+                            if action_type == 'scroll':
                                 itemWindow_scroll_mouse_pos = event.pos
                             elif action_type == "check offset":
                                 CMNDWND.show()
@@ -818,29 +891,36 @@ def main():
                     if LOGWND.is_visible:
                         if LOGWND.is_cursor_in_window(event.pos):
                             logWindow_scroll_mouse_pos = event.pos
-
                     if PLAYER.is_scrollable_code_element_window(event.pos):
                         codeElementWindow_scroll_mouse_pos = event.pos
+                    if (cmd := BTNWND.is_clicked(pygame.mouse.get_pos())) is not None:
+                        if cmd not in ("action", "foot"):
+                            button_name = cmd
+                    
+                # マウスを離した時のアクション
                 elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
                     mouse_down = False
-                    if itemWindow_expand_mouse_pos:
-                        pygame.mouse.set_system_cursor(pygame.SYSTEM_CURSOR_ARROW)
-                    elif itemWindow_scroll_mouse_pos:
+                    # if itemWindow_expand_mouse_pos:
+                    #     pygame.mouse.set_system_cursor(pygame.SYSTEM_CURSOR_ARROW)
+                    if itemWindow_scroll_mouse_pos:
                         ITEMWND.is_in_action = True
 
                     end_timer()
 
-                    if cmd == "pause" == BTNWND.is_clicked(event.pos):
-                        # ここより下の部分を関数化するかどうかは後で考える
-                        SMANAGER.play_se("pause_open")
-                        PAUSEWND.show()
+                    if cmd == BTNWND.is_clicked(event.pos):
+                        if cmd == "pause":
+                            # ここより下の部分を関数化するかどうかは後で考える
+                            SMANAGER.play_se("pause_open")
+                            PAUSEWND.show()
+                        elif cmd == "command":
+                            CMNDWND.show()
                     
                     programCodeWindow_scroll_mouse_pos = None
-                    itemWindow_expand_mouse_pos = None
                     itemWindow_scroll_mouse_pos = None
                     controllerGuideWindow_scroll_mouse_pos = None
                     logWindow_scroll_mouse_pos = None
                     codeElementWindow_scroll_mouse_pos = None
+                    button_name = None
 
                 if mouse_down:
                     if event.type == pygame.MOUSEMOTION:
@@ -897,48 +977,32 @@ def main():
                                 crnt_codeElementWindow.offset_x += dx
 
                             codeElementWindow_scroll_mouse_pos = event.pos          
-                    elif programCodeWindow_scroll_mouse_pos is None and itemWindow_expand_mouse_pos is None and itemWindow_scroll_mouse_pos is None and controllerGuideWindow_scroll_mouse_pos is None and logWindow_scroll_mouse_pos is None:
-                        cmd = BTNWND.is_clicked(pygame.mouse.get_pos())
-                        if cmd == "command":
-                            CMNDWND.show()
-                # endregion
+                    
+                    if button_name is not None:
+                        if button_name != BTNWND.is_clicked(pygame.mouse.get_pos()):
+                            button_name = None
+                            cmd = None
+                        else:
+                            cmd = button_name
                 
-                # region keydown event
-                ## open map
-                if event.type == KEYDOWN and event.key == K_c and not MSGWND.is_visible:
-                    CMNDWND.show()
-
-                if event.type == KEYDOWN and event.key == K_p:
-                    SMANAGER.play_se("pause_open")
-                    PAUSEWND.show()
-                
-                if event.type == KEYDOWN and event.key in [K_LEFT, K_RIGHT]:
-                    if bool(MSGWND.choice_messages):
-                        MSGWND.change_choice_message(-1 if event.key == K_LEFT else 1)
-
-                if event.type == KEYDOWN and event.key in [K_DOWN, K_UP]:
-                    if PCODEWND.rollback_index is not None:
-                        PCODEWND.select_rollback_line(-1 if event.key == K_UP else 1)
-
-                if (event.type == KEYDOWN and event.key == K_f) or cmd == "foot":
+                if cmd == "foot":
                     cmd = ""
                     # 足元にあるのが宝箱かワープゾーンかを調べる
-                    if not MSGWND.is_visible and PLAYER.search(fieldmap):
-                        continue
-
-                if (event.type == KEYDOWN and (event.key == K_SPACE or event.key == K_RETURN or event.key == K_z)) or cmd == "action":
+                    if not MSGWND.is_visible:
+                        PLAYER.search(fieldmap)
+                elif cmd == "action":
                     cmd = ""
                     if MSGWND.is_visible:
                         # メッセージウィンドウ表示中なら次ページへ
                         MSGWND.next(fieldmap)
-                    else:
-                        # ドアを開ける
-                        if PLAYER.unlock(fieldmap):
-                            continue
+                        continue
 
-                        # 表示中でないなら話す
-                        PLAYER.talk(fieldmap)
-                # endregion
+                    # ドアを開ける
+                    if PLAYER.unlock(fieldmap):
+                        continue
+
+                    # 表示中でないなら話す
+                    PLAYER.talk(fieldmap)
 
             while PAUSEWND.is_visible:
                 PAUSEWND.draw(screen)
@@ -1969,20 +2033,6 @@ class Player(Character):
         self.itembag = ItemBag()
         self.common_itembag = ItemBag()
         self.sender : EventSender = sender
-        self.sender.programCodeWindow.history.append(
-            ProgramHistory(
-                message = "",
-                line = 0,
-                x = self.x,
-                y = self.y,
-                door = None,
-                ccchara = None,
-                checked_funcs = {},
-                func = "main",
-                log_lists = [],
-                move_history = []
-            )
-        )
         self.is_item_name_show: bool = True
         # スモールドアを扉を閉じるために記憶
         self.opened_door: OpenedDoor | None = None 
@@ -2010,6 +2060,22 @@ class Player(Character):
         self.is_foot_action_valid: bool = False
         self.is_foward_action_valid: bool = False
         self.log_lists: list[list[str]] = []
+
+        self.sender.programCodeWindow.history.append(
+            ProgramHistory(
+                message = "",
+                line = 0,
+                x = self.x,
+                y = self.y,
+                door = None,
+                ccchara = None,
+                checked_funcs = {},
+                func = "main",
+                log_lists = [],
+                move_history = []
+            )
+        )
+
         self.help_dict: dict[int, tuple[list[list[str]], list[str], tuple[int, int]]] = {
             3: ([["関数をスキップしなければ、その関数に応じた部屋に遷移します!!"]], ["再び計算式キャラクター", "と話せ!!"], (13,6)),
             4: ([["黒色のキャラクターに話しかけると「return」に対応して元の部屋に戻ることができます!!"]], ["黒色のキャラクターに話しかけて", "ワープ前の部屋に戻れ!!"], (13,3)),
@@ -2254,7 +2320,6 @@ class Player(Character):
                     
                 event.open(received_event["item"])
 
-                item_get_message = f"You got item \"{event.name}\"" if ISENGLISH else f"宝箱を開けた！\n「{event.name}」を手に入れた！"
                 self.add_log(f"Item \"{event.name}\" of {event.start} line was acquired" if ISENGLISH else f"{event.start}行目のアイテム「{event.name}」を取得")
 
                 self.set_completed_checked_func_location(
@@ -2265,7 +2330,7 @@ class Player(Character):
                 )
 
                 mymap.remove_event(event)
-                MSGWND.set(item_get_message)
+                MSGWND.set(f"You got item \"{event.name}\"" if ISENGLISH else f"宝箱を開けた！\n「{event.name}」を手に入れた！")
                 self.fp.write("itemget, " + mymap.name + "," + str(self.x)+", " + str(self.y) + "," + event.name + "\n")
             else:
                 MSGWND.set(received_event['message'])
@@ -2293,7 +2358,9 @@ class Player(Character):
                     # 関数のスキップ
                     if self.handle_func_skip_request(received_event, event):
                         return True
-                    
+
+                    self.add_log_of_action(event.execution_info)
+
                     # 繰り返し文のスキップ
                     if received_event.get("loop_skip", False):
                         MSGWND.set(
@@ -2304,7 +2371,6 @@ class Player(Character):
                             )
                         )
                     else:
-                        self.add_log_of_action(event.execution_info)
                         self.set_completed_checked_func_location(mymap.name, event.func, event.execution_info["line"])
 
                     dest_map = event.dest_map
@@ -2598,6 +2664,8 @@ class Player(Character):
                 if self.handle_func_skip_request(received_event, chara):
                     return True
 
+                self.add_log_of_action(chara.execution_info)
+
                 if received_event.get("loop_skip", False):
                     MSGWND.set(
                         received_event['message'], 
@@ -2608,8 +2676,6 @@ class Player(Character):
                     )
                 else:
                     self.ccchara = chara.set_checked()
-
-                    self.add_log_of_action(chara.execution_info)
 
                     MSGWND.set("Condition checked !! Please get in !!" if ISENGLISH else "条件を確認済みです!!　どうぞお通りください!!")
                     
@@ -2656,7 +2722,7 @@ class Player(Character):
                     move = self.move_history.pop(-1)
                     self.itembag.items.pop(-1)
                     self.remove_itemvalue()
-                    self.add_log(f"Came back to {move["func"]} from {chara.func}" if ISENGLISH else f"{chara.func}から{move["func"]}に戻りました")
+                    self.add_log(f"Came back to function \"{move["func"]}\" from function \"{chara.func}\"" if ISENGLISH else f"関数「{chara.func}」 から 関数「{move["func"]}」に帰還")
                     
                     for variable_info in received_event["items"]:
                         if (item := self.find_item_belong_to_player(variable_info["name"], variable_info["line"])) is not None:
@@ -3599,7 +3665,8 @@ class MessageWindow(Window):
                     )
                     skip_result = self.sender.receive_json()
 
-                    if PLAYER is None: # あり得ないが一応
+                    # あり得ないが一応
+                    if PLAYER is None:
                         sys.exit("player information is not found")
 
                     x, y = PLAYER.pos()
@@ -3648,6 +3715,8 @@ class MessageWindow(Window):
                         )
                     )
                     skip_result = self.sender.receive_json()
+
+                    PLAYER.add_log(f"Moved to function \"{skip_result["next_func"]["name"]}\"" if ISENGLISH else f"関数 「{skip_result["next_func"]["name"]}」 に遷移")
 
                     PLAYER.add_local_item_layer(
                         [
@@ -4051,10 +4120,10 @@ class ItemWindow(ScrollableWindow):
         self.itemChips = ItemChips()
         self.item_changed_lines: set[int] = set()
 
-        self.info_lines: set[int] = set()
+        self.info_lines: dict[int, ItemValue] = {}
         info_icon_left_x = self.width - 24 - self.itemChips.info_UI[False].get_width()
         self.info_icon_x_bounds = (info_icon_left_x - 3, info_icon_left_x + self.itemChips.info_UI[False].get_width() + 3)
-        self.clicked_info_line: tuple[int, ItemValue | None] = (-1, None)
+        self.clicked_info_line: tuple[int, ItemValue] | None = None
 
         self.check_comments_line: tuple[int, bool] = (-1, False)
         self.file_buttons: dict[str, pygame.Rect] = {}
@@ -4146,15 +4215,9 @@ class ItemWindow(ScrollableWindow):
 
         line = (y + self.offset_y) // 24
 
-        is_checking = False
-        if not MSGWND.is_visible and self.clicked_info_line[0] == line:
-            if self.clicked_info_line[1] is None:
-                self.clicked_info_line = (self.clicked_info_line[0], itemValue)
-                is_checking = True
-            else:
-                self.clicked_info_line = (-1, None)
+        is_checking = self.clicked_info_line is not None
 
-        self.info_lines.add(line)
+        self.info_lines[line] = itemValue
 
         info_icon = self.itemChips.info_UI[is_checking]
         info_icon_y = y + (24 - info_icon.get_height()) // 2
@@ -4321,13 +4384,15 @@ class ItemWindow(ScrollableWindow):
             children_toggle_button[0].is_open = not children_toggle_button[0].is_open
             self.is_in_action = True
             self.children_toggle_button_dict = {}
-            self.info_lines = set()
+            self.info_lines = {}
             self.item_changed_lines = set()
             return None
 
         # ポインタのオフセット参照操作
-        if y_line in self.info_lines and self.info_icon_x_bounds[0] <= local_pos[0] <= self.info_icon_x_bounds[1]:
-            self.clicked_info_line = (y_line, None)
+        if ((info_line := self.info_lines.get(y_line)) is not None and 
+            self.info_icon_x_bounds[0] <= local_pos[0] <= self.info_icon_x_bounds[1] and 
+            self.clicked_info_line is None):
+            self.clicked_info_line = (y_line, info_line)
             return "check offset"
 
         # 値変化の計算式の内容の確認操作
@@ -4336,6 +4401,7 @@ class ItemWindow(ScrollableWindow):
             return None
         
         if 10 <= local_pos[0] <= self.rect[2] and self.y <= local_pos[1] <= self.rect[3]:
+            self.info_lines = {}
             self.item_changed_lines = set()
             self.children_toggle_button_dict = {}
             return 'scroll'
@@ -6002,7 +6068,7 @@ class ArrowButtonWindow:
             button.draw(screen)
         self.blit(screen)
     
-    def is_clicked(self,pos):
+    def is_clicked(self, pos: tuple[int, int]):
         for button in self.button_list:
             if (button_name := button.get_clicked_button_name(pos)) is not None:
                 return button_name
@@ -6050,7 +6116,8 @@ class CommandWindow(Window):
     def __init__(self, rect: pygame.Rect):
         Window.__init__(self, rect, 28)
         self.color = self.WHITE
-
+        self.font = pygame.font.Font(None, 36)
+        self.font_size = 36
         self.key_char_map = {
             K_PERIOD: (".", ">"),
             K_COMMA: (",", "<"),
@@ -6068,17 +6135,19 @@ class CommandWindow(Window):
             K_0: ("0", ")"),
         }
 
+        self.label_info: tuple[str, str] | None = None
+
     '''
     label_infoは、name: John の name: のような、何を入力するかを説明するラベルの情報
     tuple[ラベル名, コマンド名] となる
     '''
-    def read(self, screen: pygame.Surface, font: pygame.font.Font, label_info: tuple[str, str] | None) -> str | None:
+    def read(self, screen: pygame.Surface) -> str | None:
         text = ""
         is_end = False
 
-        if label_info is not None:
-            label = f"{label_info[0]} : "
-            cmd = label_info[1]
+        if self.label_info is not None:
+            label = f"{self.label_info[0]} : "
+            cmd = self.label_info[1]
         else:
             label = None
             cmd = None
@@ -6094,6 +6163,7 @@ class CommandWindow(Window):
                     is_end = True
                 elif event.key == K_ESCAPE:
                     SMANAGER.play_se("command_close")
+                    self.hide()
                     return None
                 elif event.key in (K_LEFT, K_BACKSPACE):
                     text = text[:-1]
@@ -6118,21 +6188,22 @@ class CommandWindow(Window):
 
             label_width: int = 0
             if label is not None:
-                label_surface = font.render(label, True, self.GRAY)
+                label_surface = self.font.render(label, True, self.GRAY)
                 screen.blit(label_surface, [5, SCR_HEIGHT-TXTBOX_HEIGHT+label_surface.get_height()//2])
                 label_width = label_surface.get_width()
 
-            text_surface = font.render(text, True, self.WHITE)
+            text_surface = self.font.render(text, True, self.WHITE)
             screen.blit(text_surface, [label_width+5, SCR_HEIGHT-TXTBOX_HEIGHT+text_surface.get_height()//2])
             pygame.display.update()
 
+        self.hide()
         return f"{cmd} {text}" if cmd is not None else text
 
-    def draw(self, screen: pygame.Surface, font: pygame.font.Font, label_info: tuple[str, str] | None):
+    def draw(self, screen: pygame.Surface):
         Window.draw(self)
         Window.blit(self, screen)
         SMANAGER.play_se("command_open")
-        result = self.read(screen, font, label_info)
+        result = self.read(screen)
         return result
                                                                                                                                                                                                                                    
 #   ,ad8888ba,                                                        88 88                         ,ad8888ba,              88          88          I8,        8        ,8I 88                      88                                 
@@ -6200,17 +6271,20 @@ class ControllerGuideWindow(ScrollableWindow):
                 self.draw_string(x, y, "space: action to forward" if ISENGLISH else "space: 前方へのアクション")
                 y += self.font_size + 4
             self.draw_string(x, y, "move with shift: dash" if ISENGLISH else "shift押下中に移動: ダッシュ")
+            y += (self.font_size + 4) * 2
+            self.draw_string(x, y, "In Windows" if ISENGLISH else "ウィンドウ内", Color(100, 248, 248, 255))
             y += self.font_size + 4
-            self.draw_string(x, y, "cursor:" if ISENGLISH else "カーソル:")
+            self.draw_string(x, y, "cursor click:" if ISENGLISH else "カーソルクリック:")
             y += self.font_size
-            self.draw_string(x, y, "click on button" if ISENGLISH else "クリックでボタンを押す")
-            y += self.font_size
-            self.draw_string(x, y, "or" if ISENGLISH else "または")
+            self.draw_string(x, y, "push button" if ISENGLISH else "ボタンを押す")
+            y += self.font_size + 4
+            self.draw_string(x, y, "cursor scroll:" if ISENGLISH else "カーソル:")
             y += self.font_size
             self.draw_string(x, y, "scroll in a window" if ISENGLISH else "ウィンドウ内をスクロール")
             y += (self.font_size + 4) * 2
-            self.draw_string(x, y, "c: open the command window" if ISENGLISH else "c: コマンドウィンドウを開く")
+            self.draw_string(x, y, "Command Window" if ISENGLISH else "コマンドウィンドウ", Color(100, 248, 248, 255))
             y += self.font_size + 4
+            self.draw_string(x, y, "c: open the command window" if ISENGLISH else "c: コマンドウィンドウを開く")
         
         self.draw_base("INSTRUCTION" if ISENGLISH else "操作")
         ScrollableWindow.blit(self, screen)
