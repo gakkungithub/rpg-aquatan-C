@@ -5720,8 +5720,8 @@ class StageButtonWindow:
     #               "11_string_operations", "12_struct", "13_modifiers", "14_recursion", "15_pointer", "16_array_pointer", "17_function_pointer", "18_stdio_input_output", "19_file_io", "20_memory_management"]
     # code_explanations = ["スカラー変数の宣言", "スカラー変数の計算", "スカラー変数の計算(応用)", "if文とswitch文", "繰り返し文", "関数宣言と定義", "条件文の中に関数", "一次元配列", "二次元配列", "文字列と文字配列",
     #                      "文字列の操作", "構造体", "変数の型と修飾子", "再帰関数", "ポインタ", "配列とポインタの組合せ", "関数の引数にポインタ", "標準入出力", "ファイルの入出力", "メモリ管理"]
-    # code_explanations = ["Variable Decl", "Variable Exp", "Variable Adv", "If, Switch", "Loop", "Function", "Func in Cond", "1D array", "2D array", "String",
-    #                      "Use of String", "Struct", "Var type, modifier", "Recursive func", "Pointer", "Array, Pointer", "Pointer in Func", "Std output", "file IO", "Memory"]
+    # code_explanations_en = ["Variable Decl", "Variable Exp", "Variable Adv", "If, Switch", "Loop", "Function", "Func in Cond", "1D array", "2D array", "String",
+    #                         "Use of String", "Struct", "Var type, modifier", "Recursive func", "Pointer", "Array, Pointer", "Pointer in Func", "Std output", "file IO", "Memory"]
     code_names = ["101_variables_expression", "102_functions_condition", "103_loops", "104_array_struct", "105_pointer"]
     code_explanations = ["変数の宣言と計算", "条件文と関数", "繰り返し文", "配列と構造体", "ポインタ"]
     code_explanations_en = ["Variable", "Cond, Func", "Loops", "Array, Struct", "Pointer"]
