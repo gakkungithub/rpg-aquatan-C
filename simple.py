@@ -450,12 +450,12 @@ def main():
         ITEMWND = ItemWindow(ITEMWND_RECT, PLAYER)
         ITEMWND.show()
 
-        for gvar_info in first_result["items"]:
+        for gvar_info in first_result["gvars"]:
             PLAYER.common_itembag.add(
                 Item(
                     gvar_info["name"], 
                     gvar_info["line"], 
-                    gvar_info["variable_value"],
+                    gvar_info["declared_value"],
                 )
             )
 
@@ -3754,7 +3754,7 @@ class MessageWindow(Window):
                             Item(
                                 gvar_info["name"], 
                                 gvar_info["line"], 
-                                gvar_info["variable_value"],
+                                gvar_info["declared_value"],
                             )
                         )
 

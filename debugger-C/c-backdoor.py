@@ -1975,6 +1975,8 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             self.frames: list[str] = ['start']
             self.declared_variables_by_line: dict[str, list[VarInfo]] = {}
             self.dynamic_variable_info_by_line: dict[str, list[DynamicVarInfo]] = {}
+            # マップデータに登録されているグローバル変数の構造と型 ((変数名, 宣言行) → VarNode)
+            self.global_var_nodes: dict[tuple[str, int], VarNode] = {}
 
             self.track_gvar()
         
@@ -2016,7 +2018,15 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
             self.track_gvar()
 
-            self.track_var(frame.GetVariables(True, True, True, True), self.previous_values[-1])
+            # GetVariablesはファイルスコープの静的変数(グローバル変数)も返すが、それらはtrack_gvarで追跡済みなので除く (二重に追跡すると子要素の変化が重複して登録される)
+            self.track_var(
+                [
+                    var 
+                    for var in frame.GetVariables(True, True, True, True) 
+                    if (get_sb_value_name(var), int(var.GetDeclaration().GetLine())) not in self.global_previous_values
+                ], 
+                self.previous_values[-1]
+            )
 
             self.analyze_var_nodes(str(frame.GetLineEntry().GetLine()), frame)
 
@@ -2142,6 +2152,10 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 else:
                     print("any value is not stored")
 
+        # 現在の関数で宣言済みの変数かを確かめる (グローバル変数の初回の追跡時は、まだ関数に入っていないのでFalseとなる)
+        def is_declared_in_current_frame(self, var_name: tuple[str, int]) -> bool:
+            return len(self.vars_declared) != 0 and var_name in self.vars_declared[-1]
+
         def track_var(self, vars: list[lldb.SBValue] | lldb.SBValueList, var_previous_values: dict[tuple[str, int], VarPreviousValue], is_local: bool = True):
             crnt_vars: list[tuple[str, int]] = []
 
@@ -2165,7 +2179,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                     print(f"{full_name} = {value}")
                     self.vars_unchanged_count += 1
 
-                    if (name, line) in self.vars_declared[-1]:
+                    if self.is_declared_in_current_frame((name, line)):
                         item = ((name, line), tuple())
 
                         if len(self.vars_unchanged) < 3:
@@ -2308,7 +2322,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                     print(f"{indent}{full_name} = {value}")
                     self.vars_unchanged_count += 1
 
-                    if (vars_path[0], line) in self.vars_declared[-1]:
+                    if self.is_declared_in_current_frame((vars_path[0], line)):
                         item = ((vars_path[0], line), (*vars_path[1:], name))
 
                         if len(self.vars_unchanged) < 3:
@@ -2462,18 +2476,27 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 initialized = variableValue_w_comment["initialized"] or previous_value.value != variableValue_w_comment["value"]
             )
         
-        def get_global_var(self):
-            return [
-                VariableInfo(
-                    name = var_key[0],
-                    line = var_key[1],
-                    variable_value = VariableValue(
-                        value = global_previous_value.value, 
-                        children = self.get_value_by_part(global_previous_value.children)
+        # マップデータに登録されているグローバル変数について、型を含むアイテム情報を取得する
+        def get_global_var(self) -> list[DeclaredVariableInfo]:
+            global_var_info_list: list[DeclaredVariableInfo] = []
+
+            for var_key, var_node in self.global_var_nodes.items():
+                if (global_previous_value := self.global_previous_values.get(var_key)) is None:
+                    sys.exit(f"value of global variable {var_key[0]} declared in line {var_key[1]} is not found")
+
+                global_var_info_list.append(
+                    DeclaredVariableInfo(
+                        name = var_key[0],
+                        line = var_key[1],
+                        declared_value = self.get_arg_value_by_part(global_previous_value, var_node)
                     )
                 )
-                for var_key, global_previous_value in self.global_previous_values.items()
-            ]
+
+            return global_var_info_list
+
+        # ローカル変数(現在の関数のもの)、またはマップデータに登録されているグローバル変数であるかを確かめる
+        def is_tracked_var(self, var_name: tuple[str, int]) -> bool:
+            return (len(self.previous_values) != 0 and var_name in self.previous_values[-1]) or var_name in self.global_var_nodes
 
         def get_value_by_part(self, previous_values: dict[str, VarPreviousValue]):
             return {
@@ -2498,11 +2521,10 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             return temp_previous_value
 
         def get_value_partly(self, var_name: tuple[str, int], value_path: list[str]):
-            temp_previous_value = self.previous_values[-1][var_name]
-            while len(value_path):
-                children_name = value_path.pop(0)
-                temp_previous_value = temp_previous_value.children[children_name]
-            return temp_previous_value.value
+            # ローカル変数になければグローバル変数から探す
+            if (previous_value := self.get_previous_value_partly(var_name, value_path)) is None:
+                sys.exit(f"value of variable part {[var_name[0], *value_path]} declared in line {var_name[1]} is not found")
+            return previous_value.value
 
         def get_declared_var_value_w_comment(self, var: tuple[str, int], var_node: DynamicVarNode):
             var_previous_value = self.previous_values[-1].get(var)
@@ -2617,10 +2639,14 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             if (next_state := self.get_next_state()):
                 self.state, self.frame, self.file_name, self.next_line_number, self.func_crnt_name, self.next_frame_num = next_state
 
-                with open(f"{DATA_DIR}/{self.file_name[:-2]}/{self.file_name[:-2]}_variables.json", 'r') as f:
-                    variables_info: dict[str, dict] = json.load(f)
-                    self.vars_tracker.declared_variables_by_line = variables_info["declaration"]
-                    self.exprs_by_line = variables_info["expr"]
+                with open(f"{DATA_DIR}/{self.file_name[:-2]}/{self.file_name[:-2]}_expression.json", 'r') as f:
+                    expression_info: dict[str, dict | list] = json.load(f)
+                    self.vars_tracker.declared_variables_by_line = expression_info["local"]
+                    self.exprs_by_line = expression_info["expr"]
+                    self.vars_tracker.global_var_nodes = {
+                        (gvar_info["var_node"]["name"], gvar_info["start"]): gvar_info["var_node"]
+                        for gvar_info in expression_info["global"]
+                    }
 
                 with open(f"{DATA_DIR}/{self.file_name[:-2]}/{self.file_name[:-2]}_line.json", 'r') as f:
                     self.line_data: dict[str, LineInfoDataByFunc] = json.load(f)
@@ -2632,7 +2658,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                         Debugger2GameEvent(
                             message = "The first step" if self.is_english else "最初の処理",
                             line = self.line_data[self.func_name]["start"], 
-                            items = self.vars_tracker.get_global_var(), 
+                            gvars = self.vars_tracker.get_global_var(), 
                             first_func = self.func_name, 
                             status = "ok"
                         ), 
@@ -3078,6 +3104,10 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             value_changed_dict_list = []
 
             for value_changed in values_changed:
+                # マップデータに登録されていないグローバル変数(計算式で参照されないもの)はゲーム側にアイテムがないので送らない
+                if not self.vars_tracker.is_tracked_var(value_changed):
+                    continue
+
                 for value_changed_tuple in self.vars_tracker.vars_changed[value_changed]:
                     value_path = [*value_changed_tuple]
                     value_changed_dict_list.append(
@@ -3302,7 +3332,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                     [
                         varname
                         for varname in self.vars_tracker.vars_changed.keys()
-                        if varname in self.vars_tracker.vars_declared[-1] and varname not in declared_vars
+                        if (varname in self.vars_tracker.vars_declared[-1] or varname in self.vars_tracker.global_var_nodes) and varname not in declared_vars
                     ],
                     dynamic_variable_info["side_effect_values"]
                 )

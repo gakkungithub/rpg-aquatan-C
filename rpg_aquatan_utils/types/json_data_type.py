@@ -145,7 +145,7 @@ class Debugger2GameEvent(TypedDict):
     vars_w_value_changed: NotRequired[list[VariablePartWithValue]]
     vars_w_value_unchanged: NotRequired[list[VariablePartWithValue]]
     return_value: NotRequired[str]
-    gvars: NotRequired[list[VariableInfo]]
+    gvars: NotRequired[list[DeclaredVariableInfo]]
     vars: NotRequired[list[list[DeclaredVariableInfo]]]
     std: NotRequired[list[str]]
     files: NotRequired[list[FileInfo]]

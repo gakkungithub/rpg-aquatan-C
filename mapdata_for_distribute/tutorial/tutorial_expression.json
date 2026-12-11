@@ -1,5 +1,5 @@
 {
-    "declaration": {
+    "local": {
         "9": [
             {
                 "var_node": {
@@ -146,21 +146,18 @@
                             "comment": {
                                 "description": [
                                     {
-                                        "text": "true if"
-                                    },
-                                    {
                                         "name": "c",
                                         "category": "scalar",
                                         "value_type": "char"
                                     },
                                     {
-                                        "text": "and"
+                                        "text": "と"
                                     },
                                     {
                                         "text": "'f'"
                                     },
                                     {
-                                        "text": "are same, otherwise false"
+                                        "text": "が等しいかどうかを比較します"
                                     }
                                 ],
                                 "expr": [
@@ -230,22 +227,22 @@
                     "comment": {
                         "description": [
                             {
-                                "text": "add"
+                                "expr_id": 0
+                            },
+                            {
+                                "text": "に"
                             },
                             {
                                 "expr_id": 1
                             },
                             {
-                                "text": "to"
+                                "text": "の値を足した結果を"
                             },
                             {
                                 "expr_id": 0
                             },
                             {
-                                "text": "then assign the result to"
-                            },
-                            {
-                                "expr_id": 0
+                                "text": "に代入します"
                             }
                         ],
                         "expr": [
@@ -307,16 +304,16 @@
                     "comment": {
                         "description": [
                             {
-                                "text": "assign"
+                                "expr_id": 0
+                            },
+                            {
+                                "text": "に"
                             },
                             {
                                 "expr_id": 1
                             },
                             {
-                                "text": "to"
-                            },
-                            {
-                                "expr_id": 0
+                                "text": "を代入します"
                             }
                         ],
                         "expr": [
@@ -378,16 +375,16 @@
                     "comment": {
                         "description": [
                             {
-                                "text": "assign"
+                                "expr_id": 0
+                            },
+                            {
+                                "text": "に"
                             },
                             {
                                 "expr_id": 1
                             },
                             {
-                                "text": "to"
-                            },
-                            {
-                                "expr_id": 0
+                                "text": "を代入します"
                             }
                         ],
                         "expr": [
@@ -451,5 +448,6 @@
                 }
             ]
         }
-    }
+    },
+    "global": []
 }

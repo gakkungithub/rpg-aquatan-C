@@ -1055,7 +1055,8 @@ class AST2Flowchart:
         # それ以外の型 builtin, enum, typedef展開後の型etc. はそのまま返す
         return var_node
 
-    def parse_var_decl(self, cursor: ci.Cursor, nodeID: str | None, edgeName: str = ""):
+    # is_global: グローバル変数の宣言かどうか (グローバル変数は、参照された関数の解析中に解析される)
+    def parse_var_decl(self, cursor: ci.Cursor, nodeID: str | None, edgeName: str = "", is_global: bool = False):
         #変数名を取得
         var_nodeID = self.create_node(self.get_cursor_spelling(cursor), 'signature')
         # もしstatic変数であれば、self.line_infoやself.func_info_dictの最初の行番が0である場合でも変えない
@@ -1270,8 +1271,13 @@ class AST2Flowchart:
         今までは複数行にまたがる処理にて、特定の行で止まる場合はその行をcondition_move (現: self.execution_info)
         にそれぞれ含めていたが、これからは処理の最初の行〜最後の行の範囲で確かめる方針にすると良いかも?
         '''
-        self.line_info_dict[self.scanning_func].set_start(start_line, is_static)
-        self.func_info_dict[self.scanning_func].set_start(start_line)
+        # グローバル変数の宣言行は、それを参照した関数(解析中の関数)の開始行ではないので登録しない
+        if not is_global:
+            self.line_info_dict[self.scanning_func].set_start(start_line, is_static)
+            self.func_info_dict[self.scanning_func].set_start(start_line)
+        else:
+            # グローバル変数は初期化子がなくても0で初期化される
+            self.set_initialized_recursively(var_node)
 
         self.var_info[f'"{var_nodeID}"'] = VarInfo(
             var_node = var_node, 
@@ -1280,6 +1286,12 @@ class AST2Flowchart:
         )
 
         return var_nodeID
+
+    # 変数とその全ての子要素を初期化済みにする
+    def set_initialized_recursively(self, node: VarNode) -> None:
+        node["initialized"] = True
+        for child_node in node["children"]:
+            self.set_initialized_recursively(child_node)
 
     # 変数の初期化の入り口
     def apply_initializer(self, initializer_cursor: ci.Cursor, node: VarNode) -> None:
@@ -1535,7 +1547,7 @@ class AST2Flowchart:
                 )
                 # グローバル変数ならグローバル変数のリファレンスを登録する
                 if (gvar_cursor := self.gvar_candidate_crs.pop(expr_description["name"], None)):
-                    self.gvar_info.append(f'"{self.parse_var_decl(gvar_cursor, None)}"')
+                    self.gvar_info.append(f'"{self.parse_var_decl(gvar_cursor, None, is_global = True)}"')
             else:
                 expr_description = ScalarVariablePart(
                     name = self.get_cursor_spelling(cursor),

@@ -496,14 +496,14 @@ class MapInfo:
         self.chara_expressions[crnt_room_nodeID].detail_by_line[line] = detail
 
     # マップデータの生成
-    def mapdata_generator(self, gvar_str: str, floor_map: NDArray[np.float64], wall_chip_type: int):
+    def mapdata_generator(self, gvar_infos: list[VarInfo], floor_map: NDArray[np.float64], wall_chip_type: int):
         default_mapchips = [503, 343, 160, 32]
         floor_mapchip = random.choice([390, 43, 402, 31])
         floor_map = np.where(floor_map == 0, floor_mapchip, floor_map) 
         # 390 = gray thick brick, 43 = grass floor, 402 = gray thin iron brick, or 31 = sand
 
-        self.write_map_init_file(gvar_str)
-        self.write_map_data_file(floor_map, default_mapchips[wall_chip_type], floor_mapchip)
+        self.write_map_init_file()
+        self.write_map_data_file(floor_map, default_mapchips[wall_chip_type], floor_mapchip, gvar_infos)
         self.write_line_file()
 
         plt.imshow(floor_map, cmap='gray', interpolation='nearest')
@@ -577,7 +577,7 @@ class MapInfo:
 
         return treasure_event
 
-    def write_map_data_file(self, bit_map: NDArray[np.float64], default_mapchip: int, floor_mapchip: int):
+    def write_map_data_file(self, bit_map: NDArray[np.float64], default_mapchip: int, floor_mapchip: int, gvar_infos: list[VarInfo]):
         events: list[MoveEventData | TreasureData | SDoorData] = []
         characters: list[CharaReturnData | CharaCheckConditionData | CharaExpressionData] = []
 
@@ -709,11 +709,14 @@ class MapInfo:
             self.check_data_format_is_true(file_content)
             json.dump(file_content, f) 
 
-        with open(f'{DATA_DIR}/{self.program_name}/{self.program_name}_variables.json', 'w') as f:
+        # 変数(ローカル変数, グローバル変数)と、変数以外の処理の計算式の情報
+        with open(f'{DATA_DIR}/{self.program_name}/{self.program_name}_expression.json', 'w') as f:
             json.dump(
                 {
-                    "declaration": self.execution_comment_handler.variable_comments, 
-                    "expr": self.execution_comment_handler.create_non_varialble_execution_comments()
+                    "local": self.execution_comment_handler.variable_comments, 
+                    "expr": self.execution_comment_handler.create_non_varialble_execution_comments(),
+                    # グローバル変数の構造と型 (デバッガ側で、グローバル変数のアイテム情報を作成するのに用いる)
+                    "global": gvar_infos
                 }, f
             ) 
 
@@ -730,7 +733,7 @@ class MapInfo:
         elif isinstance(obj, set):
             set_sys_exit_error_msg(f"error in the set\nits detail is {obj}")
 
-    def write_map_init_file(self, gvar_str: str):
+    def write_map_init_file(self):
         config = configparser.ConfigParser()
 
         config['screen'] = {
@@ -742,8 +745,7 @@ class MapInfo:
             'player' : '15070',
             'player_x' : f'{self.player_init_local_pos[1]+self.offset["x"]}',
             'player_y' : f'{self.player_init_local_pos[0]+self.offset["y"]}',
-            'map' : self.program_name,
-            'items' : f"{gvar_str}"
+            'map' : self.program_name
         }
 
         config['api'] = {
@@ -998,7 +1000,7 @@ class BitMapGenerator:
             self.floor_map = bit_map_padded[1:height+1, 1:width+1]
 
         self.map_info.mapdata_generator(
-            self.set_gvar(), 
+            self.get_gvar_infos(), 
             self.floor_map,
             wall_chip_type
         )
@@ -1123,15 +1125,16 @@ class BitMapGenerator:
 
         self.set_mapchip()
 
-    def set_gvar(self):
-        gvar_string_list: list[str] = []
+    # 計算式で参照されるグローバル変数の情報を取得する
+    def get_gvar_infos(self) -> list[VarInfo]:
+        gvar_infos: list[VarInfo] = []
 
         for gvar_nodeID in self.gvar_info:
-            var_name = self.get_node_label(gvar_nodeID)
-            var_info = self.var_info[gvar_nodeID]
-            gvar_string_list.append(f"'{var_name}' : {var_info["var_node"]}")
+            if (var_info := self.var_info.get(gvar_nodeID)) is None:
+                set_sys_exit_error_msg(f"variable information of global variable {self.get_node_label(gvar_nodeID)} is not found")
+            gvar_infos.append(var_info)
 
-        return ''.join(["{", *gvar_string_list, "}"])
+        return gvar_infos
 
     def track_function_entry(self, func_info: FuncInfo):
         nodeID = func_info.start_nodeID
