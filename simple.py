@@ -2249,8 +2249,9 @@ class Player(Character):
                     self.fp.write("itemget, " + mymap.name + "," + str(self.x)+", " + str(self.y) + "," + event.name + "\n")
                     return True
 
-                # 初期化値なしの変数でコメントを初期化する
-                if "values" not in received_event:
+                # 値が変わった変数が送られてこない場合(同じ行の宣言がまだ残っている場合)はコメントを初期化する
+                # (送られてきた場合は、EventSender.receive_jsonで初期化した上で変数ごとのコメントを登録済み)
+                if "vars_w_value_changed" not in received_event:
                     self.remove_all_itemvalue_comment()
                     
                 event.open(received_event["item"])
@@ -2479,20 +2480,19 @@ class Player(Character):
                 vars_quiz_count = 0
                 var_quiz_list: list[tuple[tuple[str,...], bool]] = []
 
-                # 計算式の副作用演算子によって値が変わった変数には、その部分計算のコメント(例: 「a++: aの値を1増やす」)が付いているので、アイテムウィンドウに白ハイライトと共に登録する
+                # 計算式の副作用演算子によって値が変わった変数(部分計算のコメントが付いている変数)をクイズの対象にする
+                # (コメント自体はEventSender.receive_jsonで登録済み)
                 for item_w_value_changed in received_event["vars_w_value_changed"]:
-                    if (var_comment := item_w_value_changed["comment"]) is None:
+                    if item_w_value_changed["comment"] is None:
                         continue
 
                     varname = item_w_value_changed["item"]["name"]
                     line = item_w_value_changed["item"]["line"]
                     path = item_w_value_changed["path"]
 
-                    if (item := self.find_item_belong_to_player(varname, line)) is None:
+                    if self.find_item_belong_to_player(varname, line) is None:
                         continue
 
-                    # set_commentsは渡したpathを書き換えるので、コピーを渡す
-                    item.set_comments(path.copy(), var_comment)
                     vars_quiz_count += 1
 
                     var_path = (varname, *path)
@@ -2644,6 +2644,8 @@ class Player(Character):
                     move = self.move_history.pop(-1)
                     self.itembag.items.pop(-1)
                     self.remove_all_itemvalue_comment()
+                    # 戻り値の計算式の副作用で値が変わった、呼び出し元の変数のコメントを登録し直す
+                    self.set_itemvalue_comments(received_event.get("vars_w_value_changed", []))
                     self.add_log(f"Came back to function \"{move["func"]}\" from function \"{chara.func}\"" if ISENGLISH else f"関数「{chara.func}」 から 関数「{move["func"]}」に帰還")
                     
                     for variable_info in received_event["items"]:
@@ -2827,6 +2829,18 @@ class Player(Character):
     def remove_all_itemvalue_comment(self):
         self.common_itembag.remove_item_comments()
         self.itembag.remove_item_comments()
+
+    # 副作用演算子によって値が変わった変数に、その部分計算のコメントを登録する
+    def set_itemvalue_comments(self, vars_w_value_changed: list[VariablePartWithValue]):
+        for item_w_value_changed in vars_w_value_changed:
+            if (var_comment := item_w_value_changed["comment"]) is None:
+                continue
+
+            if (item := self.find_item_belong_to_player(item_w_value_changed["item"]["name"], item_w_value_changed["item"]["line"])) is None:
+                continue
+
+            # set_commentsは渡したpathを書き換えるので、コピーを渡す
+            item.set_comments(item_w_value_changed["path"].copy(), var_comment)
 
     def append_code_element_window(self, code_element_window: CodeElementWindow | None):
         if code_element_window is None:
@@ -6665,6 +6679,7 @@ class EventSender:
                     for itemvalues in msg["vars_w_value_changed"]:
                         if (item := PLAYER.find_item_belong_to_player(itemvalues["item"]["name"], itemvalues["item"]["line"])) is not None:
                             item.set_value(itemvalues)
+                    PLAYER.set_itemvalue_comments(msg["vars_w_value_changed"])
 
                 for str_info in msg.get("str", []):
                     if str_info['value'] is None:

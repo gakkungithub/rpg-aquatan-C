@@ -973,6 +973,8 @@ class DynamicVarInfo(TypedDict):
     end: int
     skipped_function_list: list[list[str]]
     current_comment_w_index: tuple[DynamicCommentHandler, int] | None
+    # 同じ行で宣言される変数の計算式で共通の副作用値
+    side_effect_values: dict[str, SideEffectValue]
 
 class DynamicVarNode(TypedDict):
     name: str
@@ -1004,7 +1006,7 @@ class DynamicNonVarStatusHandler:
     def get_analyzed_comments(self) -> AnalyzedComments | None:
         return None
 
-    # 値が変わった変数ごとのコメントの取得に用いる副作用値 (現在は計算式のみ対応)
+    # 値が変わった変数ごとのコメントの取得に用いる副作用値 (計算式を持たない処理では空)
     def get_side_effect_values(self) -> dict[str, SideEffectValue]:
         return {}
 
@@ -1013,12 +1015,14 @@ class IfStatusHandler(DynamicNonVarStatusHandler):
     def __init__(self, line: int, conditions: list[IfConditionComment], is_english: bool):
         super().__init__(line, is_english)
         self.conditions = conditions
-        # 副作用辞書は共通のものを設定することで、計算量や代入の手間を減らせる
-        side_effect_values: dict[str, SideEffectValue] = {}
+        '''
+        副作用値は条件ごとに持たせる
+        偽となった条件の副作用は、次の条件の行に進んだ時点でLLDB上で実行済みとなるため、次の条件の解析では参照しない
+        また、値が変わった変数として送信されるのは最後に評価した条件の行の実行による変化のみなので、その条件の副作用値だけを照合に用いる
+        '''
         self.dynamic_conditions = [
             DynamicCommentHandler(
-                comments = if_condition_comment["comments"],
-                side_effect_values = side_effect_values
+                comments = if_condition_comment["comments"]
             ) 
             for if_condition_comment in conditions
         ]
@@ -1047,7 +1051,6 @@ class IfStatusHandler(DynamicNonVarStatusHandler):
             self.true_condition = (self.scanning_condition_index, self.conditions[self.scanning_condition_index]["line"])
             return
 
-        dynamic_comment_handler.side_effect_values.clear()
         self.scanning_condition_index += 1
 
         if len(self.conditions) == self.scanning_condition_index and self.true_condition is None:
@@ -1064,6 +1067,12 @@ class IfStatusHandler(DynamicNonVarStatusHandler):
             dynamic_comment_handler.skipped_function_list 
             for dynamic_comment_handler in self.dynamic_conditions
         ]
+
+    def get_side_effect_values(self):
+        if self.true_condition is None:
+            return {}
+        # 全ての条件が偽(true_condition[0] == -1)の場合は、最後の条件が最後に評価された条件となる
+        return self.dynamic_conditions[self.true_condition[0]].side_effect_values
     
     def check_conditions(self, send_event: Debugger2GameEvent, true_condition_index: int):
         if true_condition_index < -1 or len(self.conditions) <= true_condition_index:
@@ -1160,6 +1169,9 @@ class WhileStatusHandler(DynamicNonVarStatusHandler):
     def get_next_function(self) -> tuple[DynamicCommentHandler, int]:
         return self.dynamic_condition, 0
 
+    def get_side_effect_values(self):
+        return self.dynamic_condition.side_effect_values
+
     def get_skipped_functions(self):
         return [self.dynamic_condition.skipped_function_list]
     
@@ -1250,6 +1262,9 @@ class DoWhileStatusHandler(DynamicNonVarStatusHandler):
     def get_next_function(self) -> tuple[DynamicCommentHandler, int]:
         return self.dynamic_condition, 0
 
+    def get_side_effect_values(self):
+        return self.dynamic_condition.side_effect_values
+
     def get_skipped_functions(self):
         return [self.dynamic_condition.skipped_function_list]
     
@@ -1305,12 +1320,13 @@ class ForStatusHandler(DynamicNonVarStatusHandler):
     def __init__(self, line: int, expr: ForComment, is_english: bool):
         super().__init__(line, is_english)
 
-        side_effect_values: dict[str, SideEffectValue] = {}
+        # 初期化式・条件式・更新式で共通の副作用値 (繰り返しで戻ってくる毎に、その再解析の前に初期化される)
+        self.side_effect_values: dict[str, SideEffectValue] = {}
         self.initializer = ForInitializerStatus(
             expr = initializer,
             dynamic_expr = DynamicCommentHandler(
                 comments = initializer,
-                side_effect_values = side_effect_values
+                side_effect_values = self.side_effect_values
             ),
         ) if (initializer := expr.get("initializer", None)) is not None else None
         
@@ -1324,7 +1340,7 @@ class ForStatusHandler(DynamicNonVarStatusHandler):
             expr = expr["condition"],
             dynamic_expr = DynamicCommentHandler(
                 comments = condition,
-                side_effect_values = side_effect_values
+                side_effect_values = self.side_effect_values
             ) if len(condition := expr["condition"]) else None, 
             result = None,
             is_check_completed = False
@@ -1375,15 +1391,9 @@ class ForStatusHandler(DynamicNonVarStatusHandler):
             if self.change is not None:
                 # 戻ってきた直後には更新式がないので生成する
                 if self.change["dynamic_expr"] is None:
-                    if (dynamic_comment_handler := self.condition["dynamic_expr"]):
-                        side_effect_values = dynamic_comment_handler.side_effect_values
-                        side_effect_values.clear()
-                    else:
-                        side_effect_values = {}
-
                     self.change["dynamic_expr"] = DynamicCommentHandler(
                         comments = self.change["expr"],
-                        side_effect_values = side_effect_values
+                        side_effect_values = self.side_effect_values
                     )
 
                 dynamic_comment_handler = self.change["dynamic_expr"]
@@ -1413,6 +1423,9 @@ class ForStatusHandler(DynamicNonVarStatusHandler):
             return None
 
         return dynamic_comment_handler, 0
+
+    def get_side_effect_values(self):
+        return self.side_effect_values
 
     def get_skipped_functions(self):
         if self.initializer is not None:
@@ -1631,6 +1644,9 @@ class SwitchStatusHandler(DynamicNonVarStatusHandler):
     def get_next_function(self) -> tuple[DynamicCommentHandler, int]:
         return self.dynamic_condition, 0
 
+    def get_side_effect_values(self):
+        return self.dynamic_condition.side_effect_values
+
     def get_skipped_functions(self):
         return [self.dynamic_condition.skipped_function_list]
 
@@ -1839,6 +1855,9 @@ class ReturnStatusHandler(DynamicNonVarStatusHandler):
     def get_next_function(self) -> tuple[DynamicCommentHandler, int]:
         return self.dynamic_expr, 0
 
+    def get_side_effect_values(self):
+        return self.dynamic_expr.side_effect_values
+
     def get_skipped_functions(self):
         return [self.dynamic_expr.skipped_function_list]
 
@@ -2017,7 +2036,8 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                             start = var_info["start"],
                             end = var_info["end"],
                             skipped_function_list = [],
-                            current_comment = None
+                            current_comment = None,
+                            side_effect_values = side_effect_values
                         )
                         for var_info in self.declared_variables_by_line[line_number]
                     ]
@@ -3283,9 +3303,13 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                         varname
                         for varname in self.vars_tracker.vars_changed.keys()
                         if varname in self.vars_tracker.vars_declared[-1] and varname not in declared_vars
-                    ]
+                    ],
+                    dynamic_variable_info["side_effect_values"]
                 )
                 send_event["vars_w_value_unchanged"] = self.get_vars_w_value_unchanged()
+
+                # 本行の宣言は全て完了したので解析結果を破棄する (繰り返し文などで再び到達した際に、新しい副作用値で解析し直すため)
+                self.vars_tracker.dynamic_variable_info_by_line.pop(str(line_number), None)
 
                 # 変数宣言が全て完了した時の処理
                 if not is_skipped_var_check:
@@ -3314,10 +3338,13 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 return None
 
             # 繰り返し文は戻ってくる毎に再利用されるので、前回の解析結果がまだ残っている場合は初期化する
+            # 前回の繰り返しの副作用はLLDB上で実行済みなので、副作用値もここで初期化する (チェック時の送信が終わった後なので、コメントの送信には影響しない)
             if isinstance(expr_status_handler, (WhileStatusHandler, DoWhileStatusHandler)) and expr_status_handler.result is not None:
                 expr_status_handler.dynamic_condition.initialize_analysis(expr_status_handler.condition)
+                expr_status_handler.dynamic_condition.side_effect_values.clear()
                 expr_status_handler.result = None
             elif isinstance(expr_status_handler, ForStatusHandler) and expr_status_handler.condition["result"] is not None:
+                expr_status_handler.side_effect_values.clear()
                 if (dynamic_comment_handler := expr_status_handler.condition["dynamic_expr"]):
                     dynamic_comment_handler.initialize_analysis(expr_status_handler.condition["expr"])
                 expr_status_handler.condition["is_check_completed"] = False
