@@ -9,7 +9,9 @@ void swap(int *a, int *b) {
 // 配列の要素の最大値をポインタを使って取得
 int maxValue(int *arr, int size) {
   int max = *arr;
-  for (int i = 1; i < size; i++) {
+  // for文の初期化式で変数を宣言できないため、ループ変数は先に宣言しておく
+  int i;
+  for (i = 1; i < size; i++) {
     if (*(arr + i) > max) {
       max = *(arr + i);
     }

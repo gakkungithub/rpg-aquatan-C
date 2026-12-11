@@ -14,7 +14,9 @@ int main(void) {
   }
 
   // for文で最大値を探す
-  for (int i = 1; i < 6; i++) {
+  // for文の初期化式で変数を宣言できないため、ループ変数は先に宣言しておく
+  int i;
+  for (i = 1; i < 6; i++) {
     if (*(p + i) > max) {
       max = *(p + i);
     }

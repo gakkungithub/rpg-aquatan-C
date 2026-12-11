@@ -17,7 +17,9 @@ int main() {
   }
 
   // 大文字に変換
-  for (int i = 0; name2[i] != '\0'; i++) {
+  // for文の初期化式で変数を宣言できないため、ループ変数は先に宣言しておく
+  int i;
+  for (i = 0; name2[i] != '\0'; i++) {
     if (name2[i] >= 'a' && name2[i] <= 'z') {
       name2[i] = name2[i] - ('a' - 'A');
     }
@@ -27,7 +29,7 @@ int main() {
   char names[3][10] = {"Tom", "Jerry", "Spike"};
 
   // 全ての文字列の1文字目を確認
-  for (int i = 0; i < 3; i++) {
+  for (i = 0; i < 3; i++) {
     char initial = names[i][0];
   }
 

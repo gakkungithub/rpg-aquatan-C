@@ -2343,7 +2343,7 @@ class AST2Flowchart:
                     nodeID = cond_nodeID
                     # self.line_info_dict[self.scanning_func].set_execution_line(self.get_cursor_line(else_cursor))
                     # 現在の階層のif条件がFalse, else条件がTrueなのでそれら二つを追加する (parse_if_branch_startには入らないのでここで追加する必要がある)
-                    self.register_execution_info(false_nodeID, create_if_execution_info(first_line, self.get_cursor_line(else_cursor), -1))
+                    self.register_execution_info(false_end_nodeID, create_if_execution_info(first_line, self.get_cursor_line(else_cursor), -1))
                     self.create_edge(nodeID, false_end_nodeID, "False")
                 nodeIDs = [true_end_nodeID, false_end_nodeID]
         # elseがない場合

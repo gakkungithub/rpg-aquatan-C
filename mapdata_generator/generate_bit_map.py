@@ -242,9 +242,9 @@ class ExecutionCommentHandler:
             ]
         )
 
-    def register_default_index(self, line: int, index: int):
-        if line <= 0 or index <= -1:
-            set_sys_exit_error_msg("line has to be 1 or bigger integer, and default index have to be 0 or bigger integer")
+    def register_default_index(self, line: int, index: int, default_line: int):
+        if line <= 0 or index <= -1 or default_line <= 0:
+            set_sys_exit_error_msg("line and default line have to be 1 or bigger integer, and default index have to be 0 or bigger integer")
 
         if not line in self.switch_condition_comments or self.switch_condition_comments[line]["type"] != "switch":
             set_sys_exit_error_msg("switch condition comment has to be already registered")
@@ -253,6 +253,7 @@ class ExecutionCommentHandler:
             set_sys_exit_error_msg("default index of switch statement cannot be overlapped")
 
         self.switch_condition_comments[line]["default_index"] = index
+        self.switch_condition_comments[line]["default_line"] = default_line
 
     def register_control_flow_comment(self, execution_info: ControlFlowInfo):
         line = execution_info["line"]
@@ -1543,7 +1544,8 @@ class BitMapGenerator:
                             
                         self.map_info.execution_comment_handler.register_default_index(
                             switch_expr_node_info["line"],
-                            case_index
+                            case_index,
+                            default_line
                         )
 
                     self.map_info.execution_comment_handler.register_case_comment(
@@ -1600,9 +1602,12 @@ class BitMapGenerator:
                             func_reference_group=func_reference_group,
                         ), 
                         self.func_name, 
+                        # どのcaseにも合致しない場合の実行情報はswitchの条件ノードに登録されている
+                        warp_nodeID = nodeID
                     )
 
-                    in_case_nodeID_info = self.pop_next_node_info(end_nodeID)
+                    # 終端ノードはbreakからも到達するのでポップしない
+                    in_case_nodeID_info = self.nextNodeInfo.get(end_nodeID, [])
                     if len(in_case_nodeID_info) != 1:
                         set_sys_exit_error_msg("number of child nodes connected from case node has to be 1")
 
@@ -2191,14 +2196,18 @@ class BitMapGenerator:
 
             if to_nodeID != crnt_room_nodeID:
                 self.create_room(to_nodeID, crnt_room_nodeID)
+                # breakなしで次のcase群に入る(fall-through)場合、その移動にswitchの判定を付けないように実行情報を参照させない
                 self.map_info.set_move_event(
                     crnt_room_nodeID,
                     to_nodeID, 
                     None, 
-                    self.func_name
+                    self.func_name,
+                    warp_nodeID = ""
                 )
 
-            next_nodeID_info = self.pop_next_node_info(to_nodeID)
+            # switchの終端ノードは各グループのbreakから、caseノードはfall-throughとswitchの両方から到達するので、
+            # ポップせずに毎回次の処理へ繋ぐ (次の処理側で2回目以降は行番の接続だけ行われる)
+            next_nodeID_info = self.nextNodeInfo.get(to_nodeID, [])
             if len(next_nodeID_info) == 0:
                 return
 

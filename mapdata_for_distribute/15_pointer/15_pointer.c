@@ -22,7 +22,9 @@ int main() {
   int arr[5] = {1, 2, 3, 4, 5};
   int *aptr = arr; // arr[0]のアドレス
 
-  for (int i = 0; i < 5; i++) {
+  // for文の初期化式で変数を宣言できないため、ループ変数は先に宣言しておく
+  int i;
+  for (i = 0; i < 5; i++) {
     *(aptr + i) = *(aptr + i) * 2; // 要素を2倍
   }
 

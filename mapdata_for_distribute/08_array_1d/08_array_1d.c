@@ -1,9 +1,11 @@
 // 08_array_1d.c
 int main() {
   int arr[10];
+  // for文の初期化式で変数を宣言できないため、ループ変数は先に宣言しておく
+  int i;
 
   // 各要素に値を代入（インデックスの2乗）
-  for (int i = 0; i < 10; i++) {
+  for (i = 0; i < 10; i++) {
     arr[i] = i * i;
   }
 
@@ -11,7 +13,7 @@ int main() {
   int sum = 0;
   int max = arr[0];
   int min = arr[0];
-  for (int i = 0; i < 10; i++) {
+  for (i = 0; i < 10; i++) {
     sum += arr[i];
     if (arr[i] > max)
       max = arr[i];
@@ -25,14 +27,14 @@ int main() {
 
   // 特定の条件に合う要素の数を数える
   int evenCount = 0;
-  for (int i = 0; i < 10; i++) {
+  for (i = 0; i < 10; i++) {
     if (arr[i] % 2 == 0)
       evenCount++;
   }
 
   // 要素を逆順にコピー
   int reversed[10];
-  for (int i = 0; i < 10; i++) {
+  for (i = 0; i < 10; i++) {
     reversed[i] = arr[9 - i];
   }
 

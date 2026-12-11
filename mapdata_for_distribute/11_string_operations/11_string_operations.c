@@ -19,7 +19,10 @@ int main() {
 
   // 文字列の比較（完全一致か）
   int same = 1;
-  for (int j = 0; src[j] != ' ' || dest[j] != ' '; j++) {
+  // for文の初期化式で変数を宣言できないため、ループ変数は先に宣言しておく
+  int j;
+  int m;
+  for (j = 0; src[j] != ' ' || dest[j] != ' '; j++) {
     if (src[j] != dest[j]) {
       same = 0;
       break;
@@ -38,7 +41,7 @@ int main() {
 
   // 特定文字の出現回数を数える（例: 'e'）
   int eCount = 0;
-  for (int m = 0; src[m] != ' '; m++) {
+  for (m = 0; src[m] != ' '; m++) {
     if (src[m] == 'e') {
       eCount++;
     }

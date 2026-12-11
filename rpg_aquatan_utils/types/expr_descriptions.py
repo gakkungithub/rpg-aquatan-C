@@ -174,6 +174,7 @@ class SwitchConditionComment(TypedDict):
     condition: list[Comment]
     case_exprs: list[list[SwitchCaseComment]]
     default_index: NotRequired[int]
+    default_line: NotRequired[int]
 
 class SwitchCaseComment(TypedDict):
     comments: list[Comment]

@@ -2139,6 +2139,7 @@ class SwitchStatusHandler(DynamicNonVarStatusHandler):
         ]
         self.matched_case: tuple[int, int, str] | None = None
         self.default_index = expr.get("default_index", None)
+        self.default_line = expr.get("default_line", None)
 
     def analyze_comment(self, frame: lldb.SBFrame):
         # matched_caseがNoneではない = 何らかのcaseが条件式の値と合致したことが確認済み = ラベル式の値の計算は終了済み
@@ -2235,17 +2236,25 @@ class SwitchStatusHandler(DynamicNonVarStatusHandler):
 
         sys.exit("all case exprs of switch statement have to be calculated at once")
 
-    def get_matched_group_line(self):
-        if self.dynamic_condition.current_function_comment is not None:
+    def is_waiting_for_function(self):
+        return self.dynamic_condition.current_function_comment is not None
+
+    # 合致したグループの先頭ラベルの行を返す (defaultがなく、どのcaseにも合致しない場合はNone)
+    def get_matched_group_line(self) -> int | None:
+        if self.matched_case is not None:
+            group_index = self.matched_case[0]
+        elif self.default_index is not None:
+            group_index = self.default_index
+        else:
             return None
 
-        if self.matched_case is not None:
-            return self.matched_case[1]
+        label_lines = [case_expr["line"] for case_expr in self.case_expr_list_by_index[group_index]]
+        if group_index == self.default_index:
+            if self.default_line is None:
+                sys.exit("line of default label is not found")
+            label_lines.append(self.default_line)
 
-        if self.default_index is not None:
-            return self.case_expr_list_by_index[self.default_index][0]["line"]
-
-        sys.exit("any cases are not found matched")
+        return min(label_lines)
 
     def get_analyzed_comments(self):
         if self.dynamic_condition.current_function_comment is not None:
@@ -3277,22 +3286,22 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 self.get_std_outputs()
                 return
 
-            # ここでswitch文の下処理(defaultの場合)を行う
-            if self.switch_expr_status_handler is not None and self.frame_num == self.next_frame_num:
+            # switch文でdefaultに合致すると、LLDBはジャンプ先をその直前の行(前のグループのbreakなど)として止まることがある
+            # その行の処理を解析しないように、合致したグループの先頭ラベルの行まで進める
+            if (
+                self.switch_expr_status_handler is not None 
+                and self.frame_num == self.next_frame_num 
+                and not self.switch_expr_status_handler.is_waiting_for_function()
+            ):
                 if (matched_line := self.switch_expr_status_handler.get_matched_group_line()) is not None:
-                    if self.next_line_number < matched_line:
-                        while self.next_line_number > matched_line:
-                            if (next_state := self.get_next_state()):
-                                self.line_number = self.next_line_number
-                                self.func_name = self.func_crnt_name
-                                self.frame_num = self.next_frame_num
-                                self.state, self.frame, self.file_name, self.next_line_number, self.func_crnt_name, self.next_frame_num = next_state
-                            else:
-                                self.is_end = True
-                                self.line_number = self.next_line_number
-                                self.frame_num = self.next_frame_num
-                                self.func_name = self.func_crnt_name
-                        self.switch_expr_status_handler = None
+                    while self.next_line_number < matched_line:
+                        self.step_into_line()
+                        if (next_state := self.get_next_state()) is None:
+                            sys.exit(f"program ended before reaching matched case group of line {matched_line}")
+                        self.state, self.frame, self.file_name, self.next_line_number, self.func_crnt_name, self.next_frame_num = next_state
+                        if self.frame_num != self.next_frame_num:
+                            sys.exit(f"frame changed before reaching matched case group of line {matched_line}")
+                self.switch_expr_status_handler = None
                                 
             self.thread = get_thread(self.frame)
             self.process = get_process_from_thread(self.thread)
