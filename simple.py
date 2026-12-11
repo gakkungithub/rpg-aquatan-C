@@ -2476,57 +2476,32 @@ class Player(Character):
                 if self.handle_func_skip_request(received_event, chara):
                     return True
                 
-                item_info_dict: dict[tuple[str, int], list[list[str]]] = {}
-
                 vars_quiz_count = 0
                 var_quiz_list: list[tuple[tuple[str,...], bool]] = []
 
-                # 変数の値の更新に対するコメント(例: 「a++: aの値を1増やす」)があれば、アイテムウィンドウに白ハイライトと共に登録する
+                # 計算式の副作用演算子によって値が変わった変数には、その部分計算のコメント(例: 「a++: aの値を1増やす」)が付いているので、アイテムウィンドウに白ハイライトと共に登録する
                 for item_w_value_changed in received_event["vars_w_value_changed"]:
+                    if (var_comment := item_w_value_changed["comment"]) is None:
+                        continue
+
                     varname = item_w_value_changed["item"]["name"]
                     line = item_w_value_changed["item"]["line"]
-                    if (varname, line) in item_info_dict:
-                        item_info_dict[(varname, line)].append(item_w_value_changed["path"])
-                    else:
-                        item_info_dict[(varname, line)] = [item_w_value_changed["path"]]
-
-                # キャラの計算式で参照されている変数のみハイライトをつける
-                for var_info in comment["vars"]:
-                    varname = var_info["name"]
-                    line = var_info["line"]
-                    if (path_list := item_info_dict.get((varname, line))) is None:
-                        continue
+                    path = item_w_value_changed["path"]
 
                     if (item := self.find_item_belong_to_player(varname, line)) is None:
                         continue
 
-                    analyzed_comments = received_event.get("analyzed_comments")
+                    # set_commentsは渡したpathを書き換えるので、コピーを渡す
+                    item.set_comments(path.copy(), var_comment)
+                    vars_quiz_count += 1
 
-                    # あり得ないが一応確認
-                    if analyzed_comments is None or len(analyzed_comments["comments"]) == 0:
-                        sys.exit("analyzed comment of expression execution is not found")
+                    var_path = (varname, *path)
+                    if len(var_quiz_list) < 3:
+                        var_quiz_list.append((var_path, True))
+                        continue
 
-                    analyzed_comment = analyzed_comments["comments"][0]["execution"]
-                    for path in path_list:
-                        # ここは今後修正する (今は解析したコメント全てを載せている)
-                        # item.set_comments(
-                        #     path,
-                        #     ("new value set !!" if ISENGLISH else "新しい値が設定されました!!")
-                        # )
-                        
-                        item.set_comments(
-                            path,
-                            analyzed_comment
-                        )
-                        vars_quiz_count += 1
-
-                        var_path = (varname, *path)
-                        if len(var_quiz_list) < 3:
-                            var_quiz_list.append((var_path, True))
-                            continue
-
-                        if (r := random.randint(0, vars_quiz_count - 1)) < 3:
-                            var_quiz_list[r] = (var_path, True)
+                    if (r := random.randint(0, vars_quiz_count - 1)) < 3:
+                        var_quiz_list[r] = (var_path, True)
 
                 self.set_completed_checked_func_location(mymap.name, chara.func, chara.linenum)
 

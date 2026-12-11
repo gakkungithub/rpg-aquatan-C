@@ -45,7 +45,6 @@ class TempCommentWindowInfo(TypedDict):
 
 class TempExpressionDetail(TypedDict):
     expr: TempCommentWindowInfo
-    vars: set[tuple[str, int]]
     execution_info: ExecutionInfo
 
 class TempIfConditionsComment(TypedDict):
@@ -676,14 +675,7 @@ class MapInfo:
                 comments = {
                     firstLine: ExpressionDetail(
                         expr = self.convert_to_comment_window_info(detail["expr"]), 
-                        execution_info = detail["execution_info"],
-                        vars = [
-                            VarReference(
-                                name = var_reference[0], 
-                                line = var_reference[1]
-                            )
-                            for var_reference in detail["vars"]
-                        ]
+                        execution_info = detail["execution_info"]
                     )
                     for firstLine, detail in chara_expression.detail_by_line.items()
                 }
@@ -2261,7 +2253,6 @@ class BitMapGenerator:
                             func = expr_node_info["funcs"]
                         ) if len(expr_node_info["funcs"]) else None
                     ),
-                    vars = expr_node_info["vars"], 
                     execution_info = execution_info
                 ), 
                 expr_line, 

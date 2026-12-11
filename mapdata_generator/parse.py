@@ -175,11 +175,10 @@ compound_assignment_operator_descriptions_en = {
     '^=': lambda left, right: [{"text": "compare each bit of"}, left, {"text": "and"}, right, {"text": ", and produce a number where each bit is 1 if both bits are different, otherwise 0, then assign the result to"}, left],
 }
 
-# 計算式の情報(var_references, func_references, expr_descriptions)を格納する
+# 計算式の情報(func_references, expr_descriptions)を格納する
 class ExprInfo:
     def __init__(self, is_english: bool):
         self.is_english = is_english
-        self.var_references: set[tuple[str, int]] = set()
         self.func_references: list[FuncReference] = []
         # 今は標準関数を入れ子にすることも同時に利用することも許可しないのをフラグ変数で管理する
         self.has_standard_func_reference = False
@@ -188,9 +187,6 @@ class ExprInfo:
         # 自作関数の依存関係を適切に描画するためにカウントする必要がある
         self.custom_func_count = 0
     
-    def add_var_reference(self, var_path: str, line: int):
-        self.var_references.add((var_path, line))
-
     # 自作関数
     def append_custom_func_reference(self, func_name: str, custom_func_count_in_args: int, comment: FunctionComment, execution_condition: dict[int, bool], return_type: str):
         if self.has_standard_func_reference:
@@ -1016,7 +1012,6 @@ class AST2Flowchart:
             type = type_info["type"],
             children = [],
             comments = [],
-            vars = [],
             funcs = [],
             initialized = False,
         )
@@ -1365,13 +1360,6 @@ class AST2Flowchart:
 
             node["comments"] = expr_info.expr_descriptions
             node["initialized"] = True
-            node["vars"] = [
-                VarReference(
-                    name=var_reference[0],
-                    line=var_reference[1]
-                )
-                for var_reference in expr_info.var_references
-            ]
             node["funcs"] = expr_info.func_references
             return True
         elif cursor.kind == ci.CursorKind.STRING_LITERAL:
@@ -1451,13 +1439,21 @@ class AST2Flowchart:
             set_sys_exit_error_msg("expression includes standarad functions has to be in a line")
 
         self.expr_node_info[f'"{expr_nodeID}"'] = ExprNodeInfo(
-            vars = expr_info.var_references,
             funcs = expr_info.func_references,
             comments = expr_info.expr_descriptions,
             line = self.get_cursor_line(cursor)
         )
 
         return expr_nodeID
+
+    # 計算式のコメントの中に変数(スカラー, 構造体のメンバ, 配列の要素)の参照が含まれているかを確かめる
+    def has_var_reference(self, comments: list[Comment]) -> bool:
+        return any(
+            "category" in expr_part
+            for comment in comments
+            if "func_name" not in comment["comment"]
+            for expr_part in comment["comment"]["expr"]
+        )
 
     def parse_expr_to_id(self, cursor: ci.Cursor, expr_info: ExprInfo, execution_condition: dict[int, bool], var_info_for_func: dict[str, any] | None = None):
         expr_description = self.parse_expr(cursor, expr_info, execution_condition, var_info_for_func)
@@ -1546,7 +1542,6 @@ class AST2Flowchart:
                     category = "scalar",
                     value_type = expr_type
                 )
-            expr_info.add_var_reference(expr_description["name"], self.get_cursor_line(cursor.referenced))
         # 配列
         elif cursor.kind == ci.CursorKind.ARRAY_SUBSCRIPT_EXPR:
             index_list: list[ExprIdPart | TextPart] = []
@@ -1966,7 +1961,6 @@ class AST2Flowchart:
             
             arg_expr_description_list.append(arg_expr_description)
             
-            expr_info.var_references.update(arg_expr_info.var_references)
             # ここでfunc_referencesの差分を取るべき?
             expr_info.func_references.extend(arg_expr_info.func_references)
             expr_info.expr_descriptions.extend(arg_expr_info.expr_descriptions)
@@ -2242,7 +2236,8 @@ class AST2Flowchart:
 
         # ifの条件がtext単体でないことを確かめる (単体だとif()の()の行をスキップしてしまう)
         # if文に定数条件を使うことは無い(あまり意味がない)のでこの場合はset_sys_exit_error_msg()で除外する
-        if len(self.expr_node_info[f'"{cond_nodeID}"']["vars"]) == 0 and len(self.expr_node_info[f'"{cond_nodeID}"']["func"]) == 0:
+        cond_expr_node_info = self.expr_node_info[f'"{cond_nodeID}"']
+        if not self.has_var_reference(cond_expr_node_info["comments"]) and len(cond_expr_node_info["funcs"]) == 0:
             set_sys_exit_error_msg("static condition cannot be set to if condition")
 
         self.create_edge(nodeID, cond_nodeID, edgeName)
@@ -2523,7 +2518,6 @@ class AST2Flowchart:
 
             # ここでexpr_node_infoを設定しないとgenerate_bit_map.pyにてfor文計算式情報を作れなくなる可能性があるので作る
             self.expr_node_info[f'"{cond_nodeID}"'] = ExprNodeInfo(
-                vars = set(),
                 funcs = [],
                 comments = [],
                 line = self.get_cursor_line(cursor)

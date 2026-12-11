@@ -14,6 +14,7 @@ from collections import Counter
 import re
 import random
 from typing import TypedDict, NotRequired
+from collections.abc import Sequence
 
 sys.path.append(os.path.dirname(os.path.dirname(__file__)))
 from rpg_aquatan_utils.types.expr_descriptions import *
@@ -241,6 +242,9 @@ class DynamicCommentHandler:
     def initialize_analysis(self, comments: list[Comment]):
         self.index_scanned_currently = 0
 
+        # 解析前のコメント (副作用演算子の部分計算のコメントを取得する際に、途中式の親子関係をたどるのに用いる)
+        self.original_comments = comments
+
         # a + b (=9) のような、途中式(comment)の結果を記録する 
         self.result_by_id: list[str | None] = [None] * len(comments) 
         # 「aとbをかけます」のような、説明文をidごとに記録する
@@ -358,6 +362,9 @@ class DynamicCommentHandler:
                 continue
 
             expr_description = comment["comment"]
+
+            # 本途中式で副作用演算子によって値が変わったオブジェクトのside_effect_valuesのキー
+            side_effect_key_in_expr: str | None = None
 
             str_to_show_list: list[str] = []
             if "func_name" in expr_description:
@@ -485,8 +492,10 @@ class DynamicCommentHandler:
                                 else:
                                     self.side_effect_values[unary_operand] = SideEffectValue(
                                         current_value_str = current_value_str,
-                                        result_value_str = result_value_str
+                                        result_value_str = result_value_str,
+                                        comment = None
                                     )
+                                side_effect_key_in_expr = unary_operand
                             else:
                                 current_value_str = f"{operator}{operand_result}" if expr_part["is_front_operator"] else f"{operand_result}{operator}"
                         else:
@@ -515,8 +524,10 @@ class DynamicCommentHandler:
                             else:
                                 self.side_effect_values[left_operand] = SideEffectValue(
                                     current_value_str = current_value_str,
-                                    result_value_str = current_value_str
+                                    result_value_str = current_value_str,
+                                    comment = None
                                 )
+                            side_effect_key_in_expr = left_operand
                         operand_parts_list.append(current_value_str)
                         str_to_show_list.append(f"{str_to_show_base}(={current_value_str})")
                     elif "addr_operator" in expr_part:
@@ -610,6 +621,10 @@ class DynamicCommentHandler:
 
             # print(operand)
             self.operand_by_id[self.index_scanned_currently] = operand
+
+            # 副作用演算子の途中式の子孫は全て解析済みなので、ここでその部分計算のコメントを登録する
+            if side_effect_key_in_expr is not None:
+                self.side_effect_values[side_effect_key_in_expr]["comment"] = self.get_str_of_analyzed_sub_comments(self.index_scanned_currently)
 
             self.index_scanned_currently += 1
 
@@ -902,15 +917,53 @@ class DynamicCommentHandler:
         else:
             comment_by_id = self.comment_by_id[:self.index_scanned_currently]
 
-        # 最後のstrだけは確定で表示させる (そうしないと、最終的な値をプレイヤーが参照できないため。""である時以外)
-        final_str_index = len(comment_by_id) - 1
+        return self.join_analyzed_comments(range(len(comment_by_id)), comment_by_id)
+
+    # 指定した途中式を根とする部分計算(その途中式と子孫の途中式)の解析済みのコメントを取得する
+    def get_str_of_analyzed_sub_comments(self, expr_id: int) -> str:
+        sub_expr_ids = sorted(self.get_sub_expr_ids(expr_id))
+        if any(not isinstance(self.comment_by_id[i], str) for i in sub_expr_ids):
+            sys.exit(f"sub expressions of expression no.{expr_id} are not completely analyzed yet")
+        return self.join_analyzed_comments(sub_expr_ids, self.comment_by_id)
+
+    # 解析済みのコメントを、表示しないもの(""や、変数単体・macro単体の途中式)を除いてつなげる
+    # 最後のstrだけは確定で表示させる (そうしないと、最終的な値をプレイヤーが参照できないため。""である時以外)
+    def join_analyzed_comments(self, expr_ids: Sequence[int], comment_by_id: list[str | Comment]) -> str:
+        final_str_index = expr_ids[-1] if len(expr_ids) else -1
 
         return '\f'.join(
             expr
-            for i, expr 
-            in enumerate(comment_by_id) 
-            if expr != "" and (i not in self.expr_id_w_one_category_or_macro or i == final_str_index)
+            for i in expr_ids
+            if isinstance(expr := comment_by_id[i], str) and expr != "" and (i not in self.expr_id_w_one_category_or_macro or i == final_str_index)
         )
+
+    # 途中式とその子孫の途中式のidを取得する
+    def get_sub_expr_ids(self, expr_id: int) -> set[int]:
+        sub_expr_ids = {expr_id}
+        expr_description = self.original_comments[expr_id]["comment"]
+
+        for expr_part in expr_description["expr"]:
+            for child_expr_id in self.get_child_expr_ids_of_part(expr_part):
+                sub_expr_ids |= self.get_sub_expr_ids(child_expr_id)
+
+        return sub_expr_ids
+
+    # 計算式のパーツが参照している途中式のidを取得する
+    def get_child_expr_ids_of_part(self, expr_part: ExprDescriptionPart | ScalarVariablePart | StructVariablePart | ArrayVariablePart) -> list[int]:
+        if "category" in expr_part:
+            if expr_part["category"] == "scalar":
+                return []
+            child_expr_ids = self.get_child_expr_ids_of_part(expr_part["parent"])
+            if expr_part["category"] == "array":
+                child_expr_ids.extend(index_part["expr_id"] for index_part in expr_part["indexes"] if "expr_id" in index_part)
+            return child_expr_ids
+        if "operand_id" in expr_part:
+            return [expr_part["operand_id"]]
+        if "left_operand_id" in expr_part:
+            return [expr_part["left_operand_id"], expr_part["right_operand_id"]]
+        if "expr_id" in expr_part:
+            return [expr_part["expr_id"]]
+        return []
 
 
 # 変数の実行処理ハンドラ
@@ -950,6 +1003,10 @@ class DynamicNonVarStatusHandler:
 
     def get_analyzed_comments(self) -> AnalyzedComments | None:
         return None
+
+    # 値が変わった変数ごとのコメントの取得に用いる副作用値 (現在は計算式のみ対応)
+    def get_side_effect_values(self) -> dict[str, SideEffectValue]:
+        return {}
 
 
 class IfStatusHandler(DynamicNonVarStatusHandler):
@@ -1721,6 +1778,9 @@ class ExpressionStatusHandler(DynamicNonVarStatusHandler):
     def get_skipped_functions(self):
         return [self.dynamic_expr.skipped_function_list]
 
+    def get_side_effect_values(self):
+        return self.dynamic_expr.side_effect_values
+
     def check_expr(self, send_event: Debugger2GameEvent):
         # 計算式を解析し終わっている → 次のアクションに進める → 計算式の結果を取得する
         if self.dynamic_expr.current_function_comment is not None:
@@ -1846,6 +1906,8 @@ class ReturnStatusHandler(DynamicNonVarStatusHandler):
 class SideEffectValue(TypedDict):
     current_value_str: str
     result_value_str: str | None
+    # 副作用演算子の部分計算のコメント (例: a = b + 1 の解析済みコメント)
+    comment: str | None
 # endregion
 
 def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
@@ -2402,6 +2464,19 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 for var_part, previous_value in previous_values.items()
             }
         
+        # 変数の部分(配列の要素や構造体のメンバなど)の記録を取得する (見つからない場合はNone)
+        def get_previous_value_partly(self, var_name: tuple[str, int], value_path: list[str]) -> VarPreviousValue | None:
+            temp_previous_value = self.previous_values[-1].get(var_name) if len(self.previous_values) else None
+            if temp_previous_value is None:
+                temp_previous_value = self.global_previous_values.get(var_name)
+
+            for children_name in value_path:
+                if temp_previous_value is None:
+                    return None
+                temp_previous_value = temp_previous_value.children.get(children_name)
+
+            return temp_previous_value
+
         def get_value_partly(self, var_name: tuple[str, int], value_path: list[str]):
             temp_previous_value = self.previous_values[-1][var_name]
             while len(value_path):
@@ -2979,7 +3054,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 err_chunk = "/".join(err_chunk.rstrip("\n").split("\n"))
                 self.std_messages.append(f". [stderr]: {err_chunk}")
 
-        def get_vars_w_value_changed(self, values_changed: list[tuple[str, int]]) -> list[VariablePartWithValue]:
+        def get_vars_w_value_changed(self, values_changed: list[tuple[str, int]], side_effect_values: dict[str, SideEffectValue] | None = None) -> list[VariablePartWithValue]:
             value_changed_dict_list = []
 
             for value_changed in values_changed:
@@ -2992,11 +3067,29 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                                 line = value_changed[1]
                             ),
                             path = value_path,
-                            value = self.vars_tracker.get_value_partly(value_changed, value_path.copy())
+                            value = self.vars_tracker.get_value_partly(value_changed, value_path.copy()),
+                            comment = self.get_side_effect_comment(value_changed, value_path, side_effect_values)
                         )
                     )
 
             return value_changed_dict_list
+
+        '''
+        値が変わった変数の部分のアドレスとside_effect_valuesのキー(アドレス)を照合し、一致する場合はその部分計算のコメントを取得する
+        構造体・配列全体は先頭の要素とアドレスが同じになるので、値を持つ部分(スカラー, ポインタ, 要素, メンバ)のみ照合する
+        '''
+        def get_side_effect_comment(self, var_name: tuple[str, int], value_path: list[str], side_effect_values: dict[str, SideEffectValue] | None) -> str | None:
+            if not side_effect_values:
+                return None
+
+            previous_value = self.vars_tracker.get_previous_value_partly(var_name, value_path)
+            if previous_value is None or previous_value.address is None or previous_value.value is None:
+                return None
+
+            if (side_effect_value := side_effect_values.get(previous_value.address)) is None:
+                return None
+
+            return side_effect_value["comment"]
         
         def get_vars_w_value_unchanged(self) -> list[VariablePartWithValue]:
             value_unchanged_dict_list = []
@@ -3010,7 +3103,8 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                             line = value_unchanged[0][1]
                         ),
                         path = value_path,
-                        value = self.vars_tracker.get_value_partly(value_unchanged[0], value_path.copy())
+                        value = self.vars_tracker.get_value_partly(value_unchanged[0], value_path.copy()),
+                        comment = None
                     )
                 )
             return value_unchanged_dict_list
@@ -3349,7 +3443,10 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                     self.analyze_next_function(current_expr_status_handler)
                     return "correct"
 
-                send_event["vars_w_value_changed"] = self.get_vars_w_value_changed(list(self.vars_tracker.vars_changed.keys()))
+                send_event["vars_w_value_changed"] = self.get_vars_w_value_changed(
+                    list(self.vars_tracker.vars_changed.keys()),
+                    current_expr_status_handler.get_side_effect_values()
+                )
                 send_event["vars_w_value_unchanged"] = self.get_vars_w_value_unchanged()
 
             send_event["skipped_function_list"] = current_expr_status_handler.get_skipped_functions()

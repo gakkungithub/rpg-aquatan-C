@@ -94,7 +94,6 @@ class CharaCheckConditionData(TypedDict):
 class ExpressionDetail(TypedDict):
     expr: CommentWindowInfo
     execution_info: ExecutionInfo
-    vars: list[VarReference]
 
 class CharaExpressionData(TypedDict):
     type: Literal["CHARAEXPRESSION"]
@@ -180,6 +179,8 @@ class VariablePartWithValue(TypedDict):
     item: VariableDeclarationInfo
     path: list[str]
     value: str | None
+    # 副作用演算子(=, +=, ++ など)によって値が変わった場合の、その部分計算のコメント (該当しない場合はNone)
+    comment: str | None
 
 class VariableDeclarationInfo(TypedDict):
     name: str

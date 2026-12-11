@@ -88,18 +88,12 @@ class ExprDescription(TypedDict):
     description: list[ExprDescriptionPart]
     expr: list[ExprDescriptionPart]
 
-class VarReference(TypedDict):
-    name: str
-    line: int
-
 # 変数の初期化情報のためのクラス
 class VarNode(TypedDict):
     name: str
     type: str
     children: list[VarNode]
     comments: list[Comment]
-    # varsはset(tuple)からjsonデータとして使えるように変換する
-    vars: list[VarReference]
     funcs: list[FuncReference]
     initialized: bool
 
@@ -109,7 +103,6 @@ class VarInfo(TypedDict):
     end: int
 
 class ExprNodeInfo(TypedDict):
-    vars: set[tuple[str, int]]
     funcs: list[FuncReference]
     comments: list[Comment]
     line: int
