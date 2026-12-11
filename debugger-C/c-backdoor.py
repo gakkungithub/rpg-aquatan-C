@@ -187,7 +187,43 @@ def dereference_sb_value(value: lldb.SBValue):
     if not isinstance(dereferenced_value, lldb.SBValue):
         sys.exit("invalid dereferenced SBValue is found")
     return dereferenced_value
+
+# 値を持つ有効なSBValueであるかを確かめる (無効なポインタの参照先などはエラーを持つSBValueになる)
+def is_available_sb_value(value: lldb.SBValue | None) -> bool:
+    return isinstance(value, lldb.SBValue) and value.IsValid() and value.GetError().Success()
 # endregion
+
+# 構造体のメンバにアクセスする演算子のリストを取得する
+# member_operatorsを持たない生成済みのマップデータでは、従来どおり全て "." として扱う
+def get_member_operators(expr_part: StructVariablePart) -> list[str]:
+    member_operators: list[str] = expr_part.get("member_operators", ["."] * len(expr_part["members"]))
+    if len(member_operators) != len(expr_part["members"]):
+        sys.exit("number of member operators has to be the same as number of members")
+    return member_operators
+
+# 構造体の親の文字列とメンバを演算子でつなげる (例: person.name, p->name)
+def join_struct_members(struct_base: str, expr_part: StructVariablePart) -> str:
+    return struct_base + ''.join(
+        f"{member_operator}{member}"
+        for member_operator, member in zip(get_member_operators(expr_part), expr_part["members"])
+    )
+
+# 被演算子が表す値を格納しているオブジェクトの情報
+# addressはオブジェクトのアドレス(16進数文字列)、nameは計算済みの添字を使った変数名(例: a[1], person.name, count)
+class ObjectReference(TypedDict):
+    address: str | None
+    name: str
+
+# side_effect_valuesのキーを取得する (アドレスを取得できる場合はアドレス、取得できない場合は変数名)
+def get_side_effect_key(object_reference: ObjectReference) -> str:
+    return object_reference["address"] if object_reference["address"] is not None else object_reference["name"]
+
+# アドレスの文字列を "0x" + 小文字16進数(ゼロ埋めなし)の形にそろえる (取得元によって表記が異なってもキーが一致するようにする)
+def normalize_address(address_str: str) -> str:
+    try:
+        return hex(int(address_str, 16))
+    except ValueError:
+        sys.exit(f"invalid address string: {address_str}")
 
 # region 計算式解析に関するクラス
 # 計算式解析ハンドラクラス
@@ -211,7 +247,8 @@ class DynamicCommentHandler:
         self.comment_by_id: list[str | Comment] = comments.copy()
         # a[i] = a[1] のような、計算用の文字列を取得する (side_effect_valuesへの登録に用いる)
         self.operand_by_id: list[str | None] = [None] * len(comments)
-
+        # 変数, *p, (変数) のような、オブジェクトを表す途中式について、そのオブジェクトの情報をidごとに記録する (side_effect_valuesのキーの取得に用いる)
+        self.object_reference_by_id: list[ObjectReference | None] = [None] * len(comments)
 
         # 計算されずに飛ばされた自作関数を登録するリスト
         self.skipped_function_list: list[str] = []
@@ -220,10 +257,7 @@ class DynamicCommentHandler:
 
     # 計算式そのものの文字列を取得する。その結果は解析中に動的に取得し、str_base (= 結果) のようにして表示メッセージを生成する
     def get_raw_operand(self, comments: list[Comment]):
-        # ここで副作用expr_partのidと被演算子の関係を取得しておく
         raw_operand_list: list[str] = []
-
-        self.side_effect_operand_map: dict[int, int] = {}
 
         # get_str_of_analyzed_commentsにて、変数単体コメントやmacro単体コメントを""にして表示させないようにするために、その該当expr_idを取得する
         self.expr_id_w_one_category_or_macro: set[int] = set()
@@ -257,10 +291,8 @@ class DynamicCommentHandler:
                                 if expr_part["is_front_operator"] else 
                                 f"{raw_operand_list[expr_part["operand_id"]]}{expr_part["operator"]}" # 後置
                             )
-                            self.side_effect_operand_map[expr_part["operand_id"]] = comment["id"]
                         else:
                             expr_str_base = f"{raw_operand_list[expr_part["left_operand_id"]]} {expr_part["operator"]} {raw_operand_list[expr_part["right_operand_id"]]}"
-                            self.side_effect_operand_map[expr_part["left_operand_id"]] = comment["id"]
                         raw_operand_parts_list.append(expr_str_base)
                     elif "addr_operator" in expr_part:
                         raw_operand_parts_list.append(f"{expr_part["addr_operator"]}{raw_operand_list[expr_part["operand_id"]]}")
@@ -284,7 +316,7 @@ class DynamicCommentHandler:
         elif expr_part["category"] == "struct":
             # struct variableの結果自体は取得する必要がない。
             struct_base = self.get_raw_reference_operand(expr_part["parent"], raw_operand_by_id)
-            reference = '.'.join([struct_base, *expr_part["members"]])
+            reference = join_struct_members(struct_base, expr_part)
         else: # array
             # 計算結果を含めていない、計算式の文字列
             reference_index_base_list: list[str] = [
@@ -366,7 +398,11 @@ class DynamicCommentHandler:
                 for expr_part in expr_description["description"]:
                     if "category" in expr_part:
                         reference_description_base, reference_description = self.get_reference_expr_comments(expr_part, frame)
-                        value = evaluate_expression(frame, reference_description_base)
+                        # exprの解析と同様に、副作用演算子によって値が変わっている場合は登録されている値を表示する
+                        if (side_effect_value := self.side_effect_values.get(get_side_effect_key(self.get_variable_object_reference(frame, expr_part)))) is not None:
+                            value = side_effect_value["current_value_str"]
+                        else:
+                            value = evaluate_expression(frame, reference_description_base)
                         description_parts_list.append(
                             f"{reference_description}(={value})"
                             if value is not None else
@@ -389,15 +425,26 @@ class DynamicCommentHandler:
                 # exprの解析
                 operand_parts_list: list[str | None] = []
                 special_operator: Literal["||", "&&", "?"] | None = None
+                # 変数, *p の解析時に取得したオブジェクトの情報 (本途中式がオブジェクトを表すかどうかは解析後に判断する)
+                object_reference_in_expr: ObjectReference | None = None
 
                 for expr_part in expr_description["expr"]:
                     if "category" in expr_part:
                         reference_str_base, reference_str_to_show = self.get_reference_expr_comments(expr_part, frame)
-                        result_str_to_show, is_pointer = self.get_variable_value(frame, reference_str_base, expr_part["value_type"])
-                        if is_pointer:
-                            operand_parts_list.append(result_str_to_show)
+                        object_reference = self.get_variable_object_reference(frame, expr_part)
+                        object_reference_in_expr = object_reference
+
+                        # 本計算式内(または同じside_effect_valuesを共有する計算式内)で既に副作用演算子によって値が変わっている場合、
+                        # LLDB上ではまだその処理が実行されていないため、LLDBから取得した値ではなく、登録されている値を参照する
+                        if (side_effect_value := self.side_effect_values.get(get_side_effect_key(object_reference))) is not None:
+                            result_str_to_show = side_effect_value["current_value_str"]
+                            operand_parts_list.append(f"({result_str_to_show})")
                         else:
-                            operand_parts_list.append(reference_str_base)
+                            result_str_to_show, is_pointer = self.get_variable_value(frame, reference_str_base, expr_part["value_type"])
+                            if is_pointer:
+                                operand_parts_list.append(result_str_to_show)
+                            else:
+                                operand_parts_list.append(reference_str_base)
                         str_to_show_list.append(f"{reference_str_to_show}(={result_str_to_show})")
                     elif "text" in expr_part:
                         if expr_part["text"] in ("||", "&&", "?"):
@@ -414,12 +461,12 @@ class DynamicCommentHandler:
                         if "is_front_operator" in expr_part:
                             str_to_show_base = self.get_raw_operand_by_id(expr_part["operand_id"] + 1)
 
-                            unary_operand = self.get_operand_by_id(expr_part["operand_id"])
-
                             if (operand_result := self.get_result_by_id(expr_part["operand_id"])) is None:
                                 sys.exit("result of operand of unary expression is not found")
 
                             if (operator := expr_part["operator"]) in ("++", "--"):
+                                unary_operand = self.get_side_effect_key_by_id(expr_part["operand_id"])
+
                                 # 未定義動作を弾く
                                 if ((variable_value_w_side_effect := self.side_effect_values.get(unary_operand)) is not None and
                                     variable_value_w_side_effect["result_value_str"] is not None):
@@ -444,7 +491,7 @@ class DynamicCommentHandler:
                                 current_value_str = f"{operator}{operand_result}" if expr_part["is_front_operator"] else f"{operand_result}{operator}"
                         else:
                             str_to_show_base = self.get_raw_operand_by_id(expr_part["right_operand_id"] + 1)
-                            left_operand = self.get_operand_by_id(expr_part["left_operand_id"])
+                            left_operand = self.get_side_effect_key_by_id(expr_part["left_operand_id"])
 
                             # 未定義動作を弾く
                             if ((variable_value_w_side_effect := self.side_effect_values.get(left_operand)) is not None and
@@ -476,7 +523,24 @@ class DynamicCommentHandler:
                         str_to_show_base = self.get_raw_operand_by_id(expr_part["operand_id"] + 1)
 
                         if expr_part["addr_operator"] == "*":
-                            value = self.get_value_at_address(frame, expr_part)
+                            # *p が表すオブジェクトのアドレスは、p の値(ポインタ値)である
+                            if (pointer_value := self.get_result_by_id(expr_part["operand_id"])) is None:
+                                sys.exit("result of operand of unary expression is not found")
+                            object_reference = ObjectReference(
+                                address = normalize_address(pointer_value),
+                                name = f"*{self.get_object_name_by_id(expr_part["operand_id"])}"
+                            )
+                            object_reference_in_expr = object_reference
+
+                            # 参照先のオブジェクトの値が副作用演算子によって変わっている場合は、登録されている値を参照する
+                            if (side_effect_value := self.side_effect_values.get(get_side_effect_key(object_reference))) is not None:
+                                value = f"({side_effect_value["current_value_str"]})"
+                            else:
+                                value = self.get_value_at_address(frame, expr_part)
+                        elif (operand_reference := self.object_reference_by_id[expr_part["operand_id"]]) is not None and operand_reference["address"] is not None:
+                            # &a はオブジェクトaのアドレスそのものなので、取得済みのアドレスを用いる
+                            # (aの値が副作用値に置き換えられている場合でも、式 "&(値)" を評価せずに済む)
+                            value = operand_reference["address"]
                         else:
                             value = evaluate_expression(frame, f"{expr_part["addr_operator"]}{self.get_operand_by_id(expr_part["operand_id"])}")
 
@@ -508,23 +572,16 @@ class DynamicCommentHandler:
                     else:
                         sys.exit("error in ? condition")
                 else:
+                    # 副作用値への置き換えは、変数・*p の解析時に既に行っている
                     operand_parts_list_wo_None: list[str] = []
-                    if comment["id"] not in self.side_effect_operand_map and len(self.side_effect_values):
-                        for operand_part in operand_parts_list:
-                            if operand_part is None:
-                                sys.exit("all expression parts have to be calculated")
-                            
-                            if (operand_part_w_side_effect := self.side_effect_values.get(operand_part)):
-                                operand_parts_list_wo_None.append(operand_part_w_side_effect["current_value_str"])
-                            else:
-                                operand_parts_list_wo_None.append(operand_part)
-                    else:
-                        for operand_part in operand_parts_list:
-                            if operand_part is None:
-                                sys.exit("all expression parts have to be calculated")
-                            
-                            operand_parts_list_wo_None.append(operand_part)
+                    for operand_part in operand_parts_list:
+                        if operand_part is None:
+                            sys.exit("all expression parts have to be calculated")
+
+                        operand_parts_list_wo_None.append(operand_part)
                     operand = " ".join(operand_parts_list_wo_None)
+
+                self.object_reference_by_id[self.index_scanned_currently] = self.get_object_reference_of_expr(expr_description["expr"], object_reference_in_expr)
 
             if operand:
                 if comment["expr_type"].count('*') + comment["expr_type"].count('['):
@@ -594,8 +651,8 @@ class DynamicCommentHandler:
         elif expr_part["category"] == "struct":
             # struct variableの結果自体は取得する必要がない。
             struct_base, struct_base_w_result = self.get_reference_expr_comments(expr_part["parent"], frame)
-            reference = '.'.join([struct_base, *expr_part["members"]])
-            reference_w_result = '.'.join([struct_base_w_result, *expr_part["members"]])
+            reference = join_struct_members(struct_base, expr_part)
+            reference_w_result = join_struct_members(struct_base_w_result, expr_part)
         else: # array
             reference_index_to_show_list: list[str] = []
             # 計算結果を含めていない、計算式の文字列
@@ -665,8 +722,119 @@ class DynamicCommentHandler:
     def get_raw_operand_by_id(self, index: int):
         if index >= len(self.raw_operand_by_id):
             sys.exit("error in id number for getting expression result")
-        
+
         return self.raw_operand_by_id[index]
+
+    # region 被演算子が表すオブジェクトの情報を取得するメソッド
+    # 副作用演算子の被演算子のside_effect_valuesのキーを取得する
+    def get_side_effect_key_by_id(self, index: int) -> str:
+        if index >= len(self.object_reference_by_id):
+            sys.exit("error in id number for getting object reference")
+
+        if (object_reference := self.object_reference_by_id[index]) is None:
+            sys.exit(f"operand no.{index} of side effect operator does not refer to an object")
+
+        return get_side_effect_key(object_reference)
+
+    # 途中式が表すオブジェクトの変数名を取得する (取得できない場合は計算式の生文字列を用いる)
+    def get_object_name_by_id(self, index: int) -> str:
+        if index < len(self.object_reference_by_id) and (object_reference := self.object_reference_by_id[index]) is not None:
+            return object_reference["name"]
+        return f"({self.get_raw_operand_by_id(index)})"
+
+    # 解析済みの途中式のexprから、その途中式が表すオブジェクトの情報を取得する
+    # 変数単体, *p 単体, ( 変数 ), ( 途中式 ) のいずれかの形の場合のみオブジェクトを表すとみなす
+    def get_object_reference_of_expr(self, expr_parts: list[ExprDescriptionPart], object_reference_in_expr: ObjectReference | None) -> ObjectReference | None:
+        if len(expr_parts) == 1:
+            target_part = expr_parts[0]
+        elif len(expr_parts) == 3 and expr_parts[0].get("text") == "(" and expr_parts[2].get("text") == ")":
+            target_part = expr_parts[1]
+        else:
+            return None
+
+        if "category" in target_part or target_part.get("addr_operator") == "*":
+            return object_reference_in_expr
+        if "expr_id" in target_part:
+            return self.object_reference_by_id[target_part["expr_id"]]
+        return None
+
+    # 変数(スカラー, 構造体のメンバ, 配列の要素)が表すオブジェクトの情報を取得する
+    def get_variable_object_reference(self, frame: lldb.SBFrame, expr_part: ScalarVariablePart | StructVariablePart | ArrayVariablePart) -> ObjectReference:
+        sb_value, name = self.resolve_variable_sb_value(frame, expr_part)
+
+        address: str | None = None
+        if sb_value is not None and (load_address := sb_value.GetLoadAddress()) != lldb.LLDB_INVALID_ADDRESS:
+            address = hex(load_address)
+
+        return ObjectReference(address = address, name = name)
+
+    '''
+    変数のSBValueと、計算済みの添字を使った変数名を取得する
+    計算式をEvaluateExpressionで評価するとプログラム側で副作用が起きる可能性があるため、SBValueの子要素をたどってオブジェクトを特定する
+    SBValueを特定できない場合はNoneを返す (変数名は常に取得する)
+    '''
+    def resolve_variable_sb_value(self, frame: lldb.SBFrame, expr_part: ScalarVariablePart | StructVariablePart | ArrayVariablePart) -> tuple[lldb.SBValue | None, str]:
+        if expr_part["category"] == "scalar":
+            name = expr_part["name"]
+            sb_value = frame.FindVariable(name)
+            if not is_available_sb_value(sb_value):
+                sb_value = frame.FindValue(name, lldb.eValueTypeVariableGlobal)
+            if not is_available_sb_value(sb_value):
+                sb_value = frame.FindValue(name, lldb.eValueTypeVariableStatic)
+            return (sb_value if is_available_sb_value(sb_value) else None), name
+
+        if expr_part["category"] == "struct":
+            sb_value, name = self.resolve_variable_sb_value(frame, expr_part["parent"])
+            for member_operator, member in zip(get_member_operators(expr_part), expr_part["members"]):
+                name += f"{member_operator}{member}"
+                if sb_value is None:
+                    continue
+                # "->" によるアクセスの場合は、ポインタの参照先の構造体からメンバを取得する
+                if sb_value.GetType().IsPointerType():
+                    sb_value = sb_value.Dereference()
+                sb_value = sb_value.GetChildMemberWithName(member) if is_available_sb_value(sb_value) else None
+                if not is_available_sb_value(sb_value):
+                    sb_value = None
+            return sb_value, name
+
+        # array
+        sb_value, name = self.resolve_variable_sb_value(frame, expr_part["parent"])
+        for index_part in expr_part["indexes"]:
+            if "expr_id" in index_part:
+                if (index_str := self.get_result_by_id(index_part["expr_id"])) is None:
+                    sys.exit("result of index of array is not found")
+            else:
+                index_str = index_part["text"]
+
+            # 添字は計算済みの値(数値や文字リテラル)なので、評価しても副作用は起きない
+            index = evaluate_expression_wrapper(frame, f"(long long)({index_str})").GetValueAsSigned()
+            name += f"[{index}]"
+            if sb_value is not None:
+                sb_value = self.get_element_sb_value(sb_value, index)
+        return sb_value, name
+
+    # 配列またはポインタのSBValueから、添字indexの要素のSBValueを取得する (取得できない場合はNone)
+    def get_element_sb_value(self, sb_value: lldb.SBValue, index: int) -> lldb.SBValue | None:
+        sb_type = sb_value.GetType()
+        if sb_type.IsArrayType():
+            element_type = sb_type.GetArrayElementType()
+            base_address = sb_value.GetLoadAddress()
+        elif sb_type.IsPointerType():
+            element_type = sb_type.GetPointeeType()
+            base_address = sb_value.GetValueAsUnsigned()
+        else:
+            return None
+
+        if not element_type.IsValid() or base_address == lldb.LLDB_INVALID_ADDRESS:
+            return None
+
+        element_value = sb_value.CreateValueFromAddress(
+            f"[{index}]",
+            base_address + index * element_type.GetByteSize(),
+            element_type
+        )
+        return element_value if is_available_sb_value(element_value) else None
+    # endregion
 
     def get_value_at_address(self, frame: lldb.SBFrame, addr_operand_part: AddressOperandPart) -> str | None:
         target = get_target(get_process_from_thread(get_thread(frame)))

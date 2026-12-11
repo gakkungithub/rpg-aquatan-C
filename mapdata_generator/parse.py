@@ -423,6 +423,19 @@ class AST2Flowchart:
         if not isinstance(token.spelling, str):
             set_sys_exit_error_msg("error in type of token spell")
         return token.spelling
+
+    # メンバ参照 (a.b, p->b) のカーソルから、メンバにアクセスする演算子を取得する
+    # トークン列は [親の式のトークン..., 演算子, メンバ名] の並びになるので、末尾から2番目が演算子となる
+    def get_member_access_operator(self, member_cursor: ci.Cursor) -> Literal[".", "->"]:
+        tokens = list(member_cursor.get_tokens())
+        if len(tokens) < 3:
+            set_sys_exit_error_msg("number of tokens of member reference has to be 3 or more")
+        operator_spell = self.get_token_spelling(tokens[-2])
+        if operator_spell == ".":
+            return "."
+        if operator_spell == "->":
+            return "->"
+        set_sys_exit_error_msg(f"invalid member access operator: {operator_spell}")
     
     def get_cursor_type(self, cursor: ci.Cursor) -> ci.Type:
         if not isinstance(cursor.type, ci.Type):
@@ -1574,9 +1587,12 @@ class AST2Flowchart:
         # 構造体のメンバ
         elif cursor.kind == ci.CursorKind.MEMBER_REF_EXPR:
             member_chain: list[str] = []
+            # 各メンバにアクセスする演算子 ("." または "->") を member_chain と同じ順で取得する
+            member_operator_chain: list[Literal[".", "->"]] = []
             member_cursor = cursor
             while member_cursor.kind == ci.CursorKind.MEMBER_REF_EXPR:
                 member_chain.append(self.get_cursor_spelling(member_cursor))
+                member_operator_chain.append(self.get_member_access_operator(member_cursor))
                 if (children := self.get_child_cursor_list(member_cursor, (0, 1))):
                     member_cursor = children[0]
                 else:
@@ -1593,7 +1609,8 @@ class AST2Flowchart:
 
             expr_description = StructVariablePart(
                 parent = parent_expr, 
-                members = list(reversed(member_chain)), 
+                members = list(reversed(member_chain)),
+                member_operators = list(reversed(member_operator_chain)),
                 category = "struct",
                 value_type = expr_type
             )

@@ -33,6 +33,9 @@ class StructVariablePart(TypedDict):
     parent: ScalarVariablePart | ArrayVariablePart
     category: Literal["struct"]
     members: list[str]
+    # membersの各要素にアクセスする演算子 ("." または "->")。membersと同じ長さ
+    # この情報を持たない生成済みのマップデータもあるため NotRequired にしている
+    member_operators: NotRequired[list[Literal[".", "->"]]]
     value_type: str
 
 class ArrayVariablePart(TypedDict):
