@@ -2553,6 +2553,11 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             self.dynamic_variable_info_by_line: dict[str, list[DynamicVarInfo]] = {}
             # マップデータに登録されているグローバル変数の構造と型 ((変数名, 宣言行) → VarNode)
             self.global_var_nodes: dict[tuple[str, int], VarNode] = {}
+            # 関数から戻った時に検知した呼び出し元の変数の変化 (((変数名, 宣言行), パス) → 変化させた関数名のリスト)
+            # 戻った時点の応答は呼び出し先の行に対するものなので、呼び出し行の完遂の応答で送るまで保持する
+            self.vars_changed_by_call: dict[tuple[tuple[str, int], tuple[str, ...]], list[str]] = {}
+            # vars_changed_by_callを記録した呼び出し元のフレーム数
+            self.vars_changed_by_call_frame_num: int | None = None
 
             self.track_gvar()
         
@@ -2577,6 +2582,9 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 for i in range(thread.GetNumFrames())
             ]
 
+            # 関数から戻ってきた場合の、直接呼び出していた関数名
+            returned_func_name: str | None = None
+
             # 何かしらの関数に遷移したとき
             if len(current_frames) > len(self.frames):
                 self.previous_values.append({})
@@ -2584,6 +2592,8 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 self.frames = current_frames
             # 何かしらの関数から戻ってきたとき
             elif len(current_frames) < len(self.frames):
+                # framesは最も内側の関数が先頭なので、戻った先(呼び出し元)の直前にあるのが直接呼び出した関数
+                returned_func_name = self.frames[len(self.frames) - len(current_frames) - 1]
                 self.previous_values.pop(-1)
                 self.vars_declared.pop(-1)
                 self.frames = current_frames
@@ -2604,7 +2614,27 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 self.previous_values[-1]
             )
 
+            if returned_func_name is not None:
+                self.record_vars_changed_by_call(returned_func_name, len(current_frames))
+
             self.analyze_var_nodes(str(frame.GetLineEntry().GetLine()), frame)
+
+        # 関数から戻った直後に検知した呼び出し元のローカル変数の変化を、その関数による変化として記録する
+        # (ポインタ引数経由の変更などは、呼び出し元の変数を追跡する時点でまとめて検知される)
+        def record_vars_changed_by_call(self, func_name: str, frame_num: int):
+            # 別の呼び出し元で記録したもの(スキップした関数内の呼び出しなど、完遂の応答を送らなかったもの)は破棄する
+            if self.vars_changed_by_call_frame_num != frame_num:
+                self.vars_changed_by_call = {}
+                self.vars_changed_by_call_frame_num = frame_num
+
+            for var_name, paths in self.vars_changed.items():
+                # グローバル変数の変化は呼び出し先の各行の応答で送り済み
+                if var_name in self.global_previous_values:
+                    continue
+                for path in paths:
+                    func_names = self.vars_changed_by_call.setdefault((var_name, path), [])
+                    if func_name not in func_names:
+                        func_names.append(func_name)
 
         # 変数宣言リストの中から次に宣言される変数を取得して、その計算式の内容を解析する
         def analyze_var_nodes(self, line_number: str, frame: lldb.SBFrame):
@@ -3470,7 +3500,38 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 err_chunk = "/".join(err_chunk.rstrip("\n").split("\n"))
                 self.std_messages.append(f". [stderr]: {err_chunk}")
 
-        def get_vars_w_value_changed(self, values_changed: list[tuple[str, int]], side_effect_values: dict[str, SideEffectValue] | None = None) -> list[VariablePartWithValue]:
+        # 呼び出し行の完遂時に、関数呼び出しによって値が変わった呼び出し元の変数を、値が変化した変数に加える
+        # 戻り値は、加えた変数の部分ごとのコメント
+        def merge_vars_changed_by_call(self) -> dict[tuple[tuple[str, int], tuple[str, ...]], str]:
+            tracker = self.vars_tracker
+            # 呼び出し先の行(returnなど)に対する応答では送らない
+            if len(tracker.vars_changed_by_call) == 0 or tracker.vars_changed_by_call_frame_num != self.frame_num:
+                return {}
+
+            comment_by_var_part: dict[tuple[tuple[str, int], tuple[str, ...]], str] = {}
+            for (var_name, path), func_names in tracker.vars_changed_by_call.items():
+                paths = tracker.vars_changed.setdefault(var_name, [])
+                if path not in paths:
+                    paths.append(path)
+                comment_by_var_part[(var_name, path)] = (
+                    f"changed by calling function {', '.join(func_names)}"
+                    if self.is_english else
+                    f"関数 {'、'.join(func_names)} の呼び出しによって値が変わりました"
+                )
+
+            # 関数から戻った後の追跡では値が変わらないので、値が変わっていない変数から除く
+            tracker.vars_unchanged = [item for item in tracker.vars_unchanged if item not in comment_by_var_part]
+
+            tracker.vars_changed_by_call = {}
+            tracker.vars_changed_by_call_frame_num = None
+            return comment_by_var_part
+
+        def get_vars_w_value_changed(
+            self, 
+            values_changed: list[tuple[str, int]], 
+            side_effect_values: dict[str, SideEffectValue] | None = None,
+            comment_by_call: dict[tuple[tuple[str, int], tuple[str, ...]], str] | None = None
+        ) -> list[VariablePartWithValue]:
             value_changed_dict_list = []
 
             for value_changed in values_changed:
@@ -3488,7 +3549,10 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                             ),
                             path = value_path,
                             value = self.vars_tracker.get_value_partly(value_changed, value_path.copy()),
-                            comment = self.get_side_effect_comment(value_changed, value_path, side_effect_values)
+                            comment = (
+                                self.get_side_effect_comment(value_changed, value_path, side_effect_values)
+                                or (comment_by_call or {}).get((value_changed, value_changed_tuple))
+                            )
                         )
                     )
 
@@ -3698,13 +3762,15 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 # 全ての宣言が完了している場合
                 # vars_changedとvarsTrackerの共通項とdeclared_varsの差項を、値が変化した変数として検知する
                 # vars_changedにもkeysを使って宣言済みかつ値が変わった変数を取得できる
+                comment_by_call = self.merge_vars_changed_by_call()
                 send_event["vars_w_value_changed"] = self.get_vars_w_value_changed(
                     [
                         varname
                         for varname in self.vars_tracker.vars_changed.keys()
                         if (varname in self.vars_tracker.vars_declared[-1] or varname in self.vars_tracker.global_var_nodes) and varname not in declared_vars
                     ],
-                    dynamic_variable_info["side_effect_values"]
+                    dynamic_variable_info["side_effect_values"],
+                    comment_by_call
                 )
                 send_event["vars_w_value_unchanged"] = self.get_vars_w_value_unchanged()
 
@@ -3872,9 +3938,11 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                     self.analyze_next_function(current_expr_status_handler)
                     return "after_function"
 
+                comment_by_call = self.merge_vars_changed_by_call()
                 send_event["vars_w_value_changed"] = self.get_vars_w_value_changed(
                     list(self.vars_tracker.vars_changed.keys()),
-                    current_expr_status_handler.get_side_effect_values()
+                    current_expr_status_handler.get_side_effect_values(),
+                    comment_by_call
                 )
                 send_event["vars_w_value_unchanged"] = self.get_vars_w_value_unchanged()
 
