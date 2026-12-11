@@ -784,10 +784,12 @@ class DynamicCommentHandler:
             if "text" in arg_expr_part:
                 arg_str_list.append(arg_expr_part["text"])
             else:
-                arg_str = self.comment_by_id[arg_expr_part["expr_id"]]
-                if not isinstance(arg_str, str):
+                # 引数の解説文(comment_by_id)は引数の途中式として別途表示されるので、ここでは引数の式とその値だけを表示する
+                if not isinstance(self.comment_by_id[arg_expr_part["expr_id"]], str):
                     sys.exit(f"analyzed comment of argument no.{i+1} of {func_name} is not found")
-                arg_str_list.append(arg_str)
+                arg_raw = self.get_raw_operand_by_id(arg_expr_part["expr_id"])
+                arg_result = self.get_result_by_id(arg_expr_part["expr_id"])
+                arg_str_list.append(f"{arg_raw}(={arg_result})" if arg_result is not None else arg_raw)
 
         self.comment_by_id[self.index_scanned_currently] = f'{func_name}({", ".join(arg_str_list)}): {return_value}'
 
