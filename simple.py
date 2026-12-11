@@ -719,7 +719,7 @@ def main():
                                 stdin_result = sender.receive_json()
                                 if stdin_result["status"] == "ok":
                                     # 今回更新した変数以外の計算コメントは全て消去する
-                                    PLAYER.remove_itemvalue()
+                                    PLAYER.remove_all_itemvalue_comment()
                                     for stdin_variable_info in stdin_result["items"]:
                                         if (item := PLAYER.find_item_belong_to_player(stdin_variable_info["name"], stdin_variable_info["line"])) is not None:
                                             item.update_value(stdin_variable_info["variable_value"])
@@ -2251,7 +2251,7 @@ class Player(Character):
 
                 # 初期化値なしの変数でコメントを初期化する
                 if "values" not in received_event:
-                    self.remove_itemvalue()
+                    self.remove_all_itemvalue_comment()
                     
                 event.open(received_event["item"])
 
@@ -2499,12 +2499,24 @@ class Player(Character):
 
                     if (item := self.find_item_belong_to_player(varname, line)) is None:
                         continue
-                    
+
+                    analyzed_comments = received_event.get("analyzed_comments")
+
+                    # あり得ないが一応確認
+                    if analyzed_comments is None or len(analyzed_comments["comments"]) == 0:
+                        sys.exit("analyzed comment of expression execution is not found")
+
+                    analyzed_comment = analyzed_comments["comments"][0]["execution"]
                     for path in path_list:
-                        # ここは今後修正する (今はデフォルトのコメントしか設定できない)
+                        # ここは今後修正する (今は解析したコメント全てを載せている)
+                        # item.set_comments(
+                        #     path,
+                        #     ("new value set !!" if ISENGLISH else "新しい値が設定されました!!")
+                        # )
+                        
                         item.set_comments(
-                            path, 
-                            "new value set !!" if ISENGLISH else "新しい値が設定されました!!"
+                            path,
+                            analyzed_comment
                         )
                         vars_quiz_count += 1
 
@@ -2656,7 +2668,7 @@ class Player(Character):
 
                     move = self.move_history.pop(-1)
                     self.itembag.items.pop(-1)
-                    self.remove_itemvalue()
+                    self.remove_all_itemvalue_comment()
                     self.add_log(f"Came back to function \"{move["func"]}\" from function \"{chara.func}\"" if ISENGLISH else f"関数「{chara.func}」 から 関数「{move["func"]}」に帰還")
                     
                     for variable_info in received_event["items"]:
@@ -2837,7 +2849,7 @@ class Player(Character):
     def add_local_item_layer(self, item_layer: list[Item]):
         self.itembag.items.append(item_layer)
 
-    def remove_itemvalue(self):
+    def remove_all_itemvalue_comment(self):
         self.common_itembag.remove_item_comments()
         self.itembag.remove_item_comments()
 
@@ -3588,7 +3600,7 @@ class MessageWindow(Window):
                                 break
 
                     self.set(skip_result['message'])
-                    PLAYER.remove_itemvalue()
+                    PLAYER.remove_all_itemvalue_comment()
                     for variable_info in skip_result["items"]:
                         if (item := PLAYER.find_item_belong_to_player(variable_info["name"], variable_info["line"])) is not None:
                             item.update_value(variable_info["variable_value"])
@@ -3630,7 +3642,7 @@ class MessageWindow(Window):
                     DIMWND.show(200, "skip")
                     skip_result = self.sender.receive_json()
                     self.set(skip_result['message'])
-                    PLAYER.remove_itemvalue()
+                    PLAYER.remove_all_itemvalue_comment()
 
                     for variable_info in skip_result["items"]:
                         if (item := PLAYER.find_item_belong_to_player(variable_info["name"], variable_info["line"])) is not None:
@@ -4719,7 +4731,7 @@ class CodeElementWindow(Window):
                 cond_surf, _ = self.font.render(
                     (
                         ("EXP ▷" if ISENGLISH else "計算式 ▷") 
-                        if comment_type in ("expression", "for_initializer", "for_change") else 
+                        if comment_type in ("expression", "for_initializer", "for_change", "return") else 
                         ("Cond ▷" if ISENGLISH else "条件 ▷")
                     ), 
                     self.HOVER_TEXT_COLOR
@@ -6674,7 +6686,7 @@ class EventSender:
                     PLAYER.itembag.remove(item["name"], item["line"])
 
                 if "vars_w_value_changed" in msg:
-                    PLAYER.remove_itemvalue()
+                    PLAYER.remove_all_itemvalue_comment()
                     for itemvalues in msg["vars_w_value_changed"]:
                         if (item := PLAYER.find_item_belong_to_player(itemvalues["item"]["name"], itemvalues["item"]["line"])) is not None:
                             item.set_value(itemvalues)

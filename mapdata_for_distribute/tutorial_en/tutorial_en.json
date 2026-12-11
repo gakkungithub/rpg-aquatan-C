@@ -27,7 +27,7 @@
             },
             "detail": {
                 "detail": [
-                    ["get a return value executing", "of line 27"]
+                    ["get a return value of", "line 27"]
                 ],
                 "hover": [
                     [
@@ -68,7 +68,7 @@
             },
             "detail": {
                 "detail": [
-                    ["get a return value executing", "of line 4"]
+                    ["get a return value of", "line 4"]
                 ],
                 "hover": [
                     [

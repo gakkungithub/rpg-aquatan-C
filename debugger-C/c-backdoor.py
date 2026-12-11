@@ -195,7 +195,7 @@ class DynamicCommentHandler:
     def __init__(self, comments: list[Comment], side_effect_values: dict[str, SideEffectValue] | None = None):
         # a (=5) + b (=4) のような、変数(計算式)とその値を表示する文字列を、途中式のidごとに記録する
         # 計算式の評価がどうなろうと、このリストの内容は一定(計算式の生文字列)なので初期化時に全て取得しておく
-        self.expr_str_to_show_by_id = self.get_str_base(comments)
+        self.raw_operand_by_id = self.get_raw_operand(comments)
         # 分析初期化メソッドでリセットする
         self.initialize_analysis(comments)
         # 演算子による副作用後の値を登録する (計算中に使われる値と、計算後の値)
@@ -204,12 +204,14 @@ class DynamicCommentHandler:
     # while, do_while, for文がもう一度来たときのために分析部分の所だけリセットできるメソッドを設けておく
     def initialize_analysis(self, comments: list[Comment]):
         self.index_scanned_currently = 0
+
         # a + b (=9) のような、途中式(comment)の結果を記録する 
-        self.expr_result_by_id: list[str | None] = [None] * len(comments) 
+        self.result_by_id: list[str | None] = [None] * len(comments) 
         # 「aとbをかけます」のような、説明文をidごとに記録する
-        self.expr_description_to_show_by_id: list[str | Comment] = comments.copy()
+        self.comment_by_id: list[str | Comment] = comments.copy()
         # a[i] = a[1] のような、計算用の文字列を取得する (side_effect_valuesへの登録に用いる)
-        self.str_for_evaluation_by_id: list[str | None] = [None] * len(comments)
+        self.operand_by_id: list[str | None] = [None] * len(comments)
+
 
         # 計算されずに飛ばされた自作関数を登録するリスト
         self.skipped_function_list: list[str] = []
@@ -217,9 +219,9 @@ class DynamicCommentHandler:
         self.current_function_comment: FunctionComment | None = None
 
     # 計算式そのものの文字列を取得する。その結果は解析中に動的に取得し、str_base (= 結果) のようにして表示メッセージを生成する
-    def get_str_base(self, comments: list[Comment]):
+    def get_raw_operand(self, comments: list[Comment]):
         # ここで副作用expr_partのidと被演算子の関係を取得しておく
-        expr_str_base_list: list[str] = []
+        raw_operand_list: list[str] = []
 
         self.side_effect_operand_map: dict[int, int] = {}
 
@@ -233,73 +235,73 @@ class DynamicCommentHandler:
                 arg_list = [
                     arg_expr_part["text"] 
                     if "text" in arg_expr_part else 
-                    expr_str_base_list[arg_expr_part["expr_id"]] 
+                    raw_operand_list[arg_expr_part["expr_id"]] 
                     for arg_expr_part in expr_description["expr"]
                 ]
                 
-                expr_str_base_list.append(f"{expr_description["func_name"]}({','.join(arg_list)})")
+                raw_operand_list.append(f"{expr_description["func_name"]}({','.join(arg_list)})")
             else:
-                expr_str_base_list_by_part: list[str] = []
+                raw_operand_parts_list: list[str] = []
 
                 for expr_part in expr_description["expr"]:
                     if "category" in expr_part:
-                        expr_str_base_list_by_part.append(self.get_reference_str_base(expr_part, expr_str_base_list))
+                        raw_operand_parts_list.append(self.get_raw_reference_operand(expr_part, raw_operand_list))
                     elif "text" in expr_part:
-                        expr_str_base_list_by_part.append(expr_part["text"])
+                        raw_operand_parts_list.append(expr_part["text"])
                     elif "macro" in expr_part: # 今はスカラー値のみを考えるが、後々、関数やifdefも考えられると良いかも
-                        expr_str_base_list_by_part.append(expr_part["macro"])
+                        raw_operand_parts_list.append(expr_part["macro"])
                     elif "operator" in expr_part:
                         if "is_front_operator" in expr_part:
                             expr_str_base = (
-                                f"{expr_part["operator"]}{expr_str_base_list[expr_part["operand_id"]]}" # 前置
+                                f"{expr_part["operator"]}{raw_operand_list[expr_part["operand_id"]]}" # 前置
                                 if expr_part["is_front_operator"] else 
-                                f"{expr_str_base_list[expr_part["operand_id"]]}{expr_part["operator"]}" # 後置
+                                f"{raw_operand_list[expr_part["operand_id"]]}{expr_part["operator"]}" # 後置
                             )
                             self.side_effect_operand_map[expr_part["operand_id"]] = comment["id"]
                         else:
-                            expr_str_base = f"{expr_str_base_list[expr_part["left_operand_id"]]} {expr_part["operator"]} {expr_str_base_list[expr_part["right_operand_id"]]}"
+                            expr_str_base = f"{raw_operand_list[expr_part["left_operand_id"]]} {expr_part["operator"]} {raw_operand_list[expr_part["right_operand_id"]]}"
                             self.side_effect_operand_map[expr_part["left_operand_id"]] = comment["id"]
-                        expr_str_base_list_by_part.append(expr_str_base)
+                        raw_operand_parts_list.append(expr_str_base)
                     elif "addr_operator" in expr_part:
-                        expr_str_base_list_by_part.append(f"{expr_part["addr_operator"]}{expr_str_base_list[expr_part["operand_id"]]}")
+                        raw_operand_parts_list.append(f"{expr_part["addr_operator"]}{raw_operand_list[expr_part["operand_id"]]}")
                     else: # expr_id
-                        expr_str_base_list_by_part.append(expr_str_base_list[expr_part["expr_id"]])
+                        raw_operand_parts_list.append(raw_operand_list[expr_part["expr_id"]])
 
                 if len(expr_description["expr"]) == 1:
                     expr_part = expr_description["expr"][0]
                     if "category" in expr_part or "macro" in expr_part:
                         self.expr_id_w_one_category_or_macro.add(comment["id"])
 
-                expr_str_base_list.append(" ".join(expr_str_base_list_by_part))
+                raw_operand_list.append(" ".join(raw_operand_parts_list))
         
-        return expr_str_base_list
+        return raw_operand_list
 
-    # 変数そのものの文字列を取得する (self.get_str_base内にて)
-    def get_reference_str_base(self, expr_part: ScalarVariablePart | StructVariablePart | ArrayVariablePart, expr_str_to_show_by_id: list[str]):
+    # 変数そのものの文字列を取得する (self.get_raw_operand内にて)
+    def get_raw_reference_operand(self, expr_part: ScalarVariablePart | StructVariablePart | ArrayVariablePart, raw_operand_by_id: list[str]):
         if expr_part["category"] == "scalar":
             # scalar variableの結果自体は取得する必要がない
             reference = expr_part["name"]
         elif expr_part["category"] == "struct":
             # struct variableの結果自体は取得する必要がない。
-            struct_base = self.get_reference_str_base(expr_part["parent"], expr_str_to_show_by_id)
+            struct_base = self.get_raw_reference_operand(expr_part["parent"], raw_operand_by_id)
             reference = '.'.join([struct_base, *expr_part["members"]])
         else: # array
             # 計算結果を含めていない、計算式の文字列
             reference_index_base_list: list[str] = [
-                f"[{expr_str_to_show_by_id[index_part["expr_id"]]}]" 
+                f"[{raw_operand_by_id[index_part["expr_id"]]}]" 
                 if "expr_id" in index_part else 
                 f"[{index_part["text"]}]" 
                 for index_part in expr_part["indexes"]
             ]
-            array_base = self.get_reference_str_base(expr_part["parent"], expr_str_to_show_by_id)
+            array_base = self.get_raw_reference_operand(expr_part["parent"], raw_operand_by_id)
             reference = ''.join([array_base, *reference_index_base_list])
         return reference
 
     def set_expr_comments(self, frame: lldb.SBFrame):
         self.current_function_comment = None
         
-        while self.index_scanned_currently < len(self.expr_description_to_show_by_id):
-            comment = self.expr_description_to_show_by_id[self.index_scanned_currently]
+        while self.index_scanned_currently < len(self.comment_by_id):
+            comment = self.comment_by_id[self.index_scanned_currently]
 
             if isinstance(comment, str):
                 sys.exit("error in type of unscanned comment(should not \"str\")")
@@ -310,7 +312,7 @@ class DynamicCommentHandler:
             '''
             is_not_to_evaluate = False
             for line, condition in comment["execution_condition"].items():
-                if self.check_value_bool(self.get_expr_result(int(line)), frame) is not condition:
+                if self.check_value_bool(self.get_result_by_id(int(line)), frame) is not condition:
                     is_not_to_evaluate = True
                     break
 
@@ -319,7 +321,7 @@ class DynamicCommentHandler:
                 if "func_name" in expr_description and expr_description["is_custom"]:
                     self.skipped_function_list.append(expr_description["func_name"])
 
-                self.expr_description_to_show_by_id[self.index_scanned_currently] = ""
+                self.comment_by_id[self.index_scanned_currently] = ""
                 self.index_scanned_currently += 1
                 continue
 
@@ -333,26 +335,59 @@ class DynamicCommentHandler:
                     self.current_function_comment = expr_description
                     return self
 
-                ### 今は自作関数のみを考えている
-                arg_list = [
-                    arg_expr_part["text"] 
-                    if "text" in arg_expr_part else 
-                    self.get_expr_to_show(arg_expr_part["expr_id"])
-                    for arg_expr_part in expr_description["expr"]
-                ]
-
-                str_for_evaluation = ''.join([expr_description["func_name"], "(", *arg_list, ")"])
-
+                ### 現在はライブラリ関数の戻り値は取得できない (この部分はClaud Codeで拡張する?)
                 description_part_list = [
                     arg_expr_part["text"] 
                     if "text" in arg_expr_part else 
-                    self.get_expr_to_show(arg_expr_part["expr_id"])
+                    self.get_raw_operand_by_id(arg_expr_part["expr_id"])
                     for arg_expr_part in expr_description["description"]
                 ]
 
-                description_to_show = ''.join(description_part_list)
+                description = ''.join(description_part_list)
+
+                # arg_list = [
+                #     arg_expr_part["text"] 
+                #     if "text" in arg_expr_part else 
+                #     self.get_raw_operand_by_id(arg_expr_part["expr_id"])
+                #     for arg_expr_part in expr_description["expr"]
+                # ]
+
+                # operand = ''.join([expr_description["func_name"], "(", ', '.join(arg_list), ")"])
+                operand = None
             else:
-                str_for_evaluation_list: list[str | None] = []
+                '''
+                ここで"||", "&&", "?"の演算子の処理を行う
+                a || b の時はbが未処理なら"1"(aが真であるため), bが未処理でないならbool(b)で真偽(1, 0)を確かめ、その値をoperandリストに登録する
+                a && b の時はbが未処理なら"0"(aが偽であるため), bが未処理でないならbool(b)で真偽(1, 0)を確かめ、その値をoperandリストに登録する
+                c ? a : b の時はaが未処理ならbの値, bが未処理ならaの値をoperandリストに登録する
+                未処理の計算式については、Noneをoperandに登録する
+                '''
+                description_parts_list: list[str] = []
+                for expr_part in expr_description["description"]:
+                    if "category" in expr_part:
+                        reference_description_base, reference_description = self.get_reference_expr_comments(expr_part, frame)
+                        value = evaluate_expression(frame, reference_description_base)
+                        description_parts_list.append(
+                            f"{reference_description}(={value})"
+                            if value is not None else
+                            reference_description
+                        )
+                    elif "text" in expr_part:
+                        description_parts_list.append(expr_part["text"])
+                    elif "macro" in expr_part: # 今はスカラー値のみを考えるが、後々、関数やifdefも考えられると良いかも
+                        description_parts_list.append(f"{expr_part["macro"]}(={evaluate_expression(frame, expr_part["macro"])})")
+                    # 型定義でdescriptionの方だけ取り除くのは面倒なので、ここでエラーを出させる
+                    elif "operator" in expr_part:
+                        sys.exit("description parts cannot include unary or binary part")
+                    elif "addr_operator" in expr_part:
+                        sys.exit("description parts cannot include address part")
+                    else: # expr_id
+                        description_parts_list.append(self.get_raw_operand_by_id(expr_part["expr_id"]))
+
+                description = " ".join(description_parts_list)
+
+                # exprの解析
+                operand_parts_list: list[str | None] = []
                 special_operator: Literal["||", "&&", "?"] | None = None
 
                 for expr_part in expr_description["expr"]:
@@ -360,9 +395,9 @@ class DynamicCommentHandler:
                         reference_str_base, reference_str_to_show = self.get_reference_expr_comments(expr_part, frame)
                         result_str_to_show, is_pointer = self.get_variable_value(frame, reference_str_base, expr_part["value_type"])
                         if is_pointer:
-                            str_for_evaluation_list.append(result_str_to_show)
+                            operand_parts_list.append(result_str_to_show)
                         else:
-                            str_for_evaluation_list.append(reference_str_base)
+                            operand_parts_list.append(reference_str_base)
                         str_to_show_list.append(f"{reference_str_to_show}(={result_str_to_show})")
                     elif "text" in expr_part:
                         if expr_part["text"] in ("||", "&&", "?"):
@@ -370,176 +405,154 @@ class DynamicCommentHandler:
                                 sys.exit("condition operator cannot be overlapped")
                             special_operator = expr_part["text"]
 
-                        str_for_evaluation_list.append(expr_part["text"])
+                        operand_parts_list.append(expr_part["text"])
                         str_to_show_list.append(expr_part["text"])
                     elif "macro" in expr_part: # 今はスカラー値のみを考えるが、後々、関数やifdefも考えられると良いかも
-                        str_for_evaluation_list.append(expr_part["macro"])
+                        operand_parts_list.append(expr_part["macro"])
                         str_to_show_list.append(f"{expr_part["macro"]}(={evaluate_expression(frame, expr_part["macro"])})")
                     elif "operator" in expr_part:
                         if "is_front_operator" in expr_part:
-                            str_to_show_base = self.get_expr_to_show(expr_part["operand_id"] + 1)
+                            str_to_show_base = self.get_raw_operand_by_id(expr_part["operand_id"] + 1)
 
-                            operand_str = self.get_str_for_evaluation(expr_part["operand_id"])
+                            unary_operand = self.get_operand_by_id(expr_part["operand_id"])
 
-                            if (operand_result := self.get_expr_result(expr_part["operand_id"])) is None:
+                            if (operand_result := self.get_result_by_id(expr_part["operand_id"])) is None:
                                 sys.exit("result of operand of unary expression is not found")
 
                             if (operator := expr_part["operator"]) in ("++", "--"):
                                 # 未定義動作を弾く
-                                if (variable_value_str_after_side_effect := self.side_effect_values.get(operand_str)) is not None:
-                                    if variable_value_str_after_side_effect["result_value_str"] is not None:
-                                        sys.exit("undefined expression is found")
+                                if ((variable_value_w_side_effect := self.side_effect_values.get(unary_operand)) is not None and
+                                    variable_value_w_side_effect["result_value_str"] is not None):
+                                    sys.exit("undefined expression is found")
 
                                 if expr_part["is_front_operator"]:
-                                    current_value_str = f"{variable_value_str_after_side_effect["current_value_str"] if variable_value_str_after_side_effect is not None else operand_result} {'+' if operator == "++" else '-'} 1"
+                                    current_value_str = f"{variable_value_w_side_effect["current_value_str"] if variable_value_w_side_effect is not None else operand_result} {'+' if operator == "++" else '-'} 1"
                                     result_value_str = current_value_str
                                 else:
-                                    current_value_str = variable_value_str_after_side_effect["current_value_str"] if variable_value_str_after_side_effect is not None else operand_result
+                                    current_value_str = variable_value_w_side_effect["current_value_str"] if variable_value_w_side_effect is not None else operand_result
                                     result_value_str = f"{current_value_str} {'+' if operator == "++" else '-'} 1"
 
-                                if variable_value_str_after_side_effect:
-                                    variable_value_str_after_side_effect["current_value_str"] = current_value_str
-                                    variable_value_str_after_side_effect["result_value_str"] = result_value_str
+                                if variable_value_w_side_effect:
+                                    variable_value_w_side_effect["current_value_str"] = current_value_str
+                                    variable_value_w_side_effect["result_value_str"] = result_value_str
                                 else:
-                                    self.side_effect_values[operand_str] = SideEffectValue(
+                                    self.side_effect_values[unary_operand] = SideEffectValue(
                                         current_value_str = current_value_str,
                                         result_value_str = result_value_str
                                     )
                             else:
                                 current_value_str = f"{operator}{operand_result}" if expr_part["is_front_operator"] else f"{operand_result}{operator}"
                         else:
-                            str_to_show_base = self.get_expr_to_show(expr_part["right_operand_id"] + 1)
-                            left_operand_str = self.get_str_for_evaluation(expr_part["left_operand_id"])
-                            # right_operand_str = self.get_str_for_evaluation(expr_part["right_operand_id"])
+                            str_to_show_base = self.get_raw_operand_by_id(expr_part["right_operand_id"] + 1)
+                            left_operand = self.get_operand_by_id(expr_part["left_operand_id"])
 
                             # 未定義動作を弾く
-                            if (variable_value_str_after_side_effect := self.side_effect_values.get(left_operand_str)) is not None:
-                                if variable_value_str_after_side_effect["result_value_str"] is not None:
-                                    sys.exit("undefined expression is found")
+                            if ((variable_value_w_side_effect := self.side_effect_values.get(left_operand)) is not None and
+                                variable_value_w_side_effect["result_value_str"] is not None):
+                                sys.exit("undefined expression is found")
 
                             if expr_part["operator"] == "=":
-                                if (right_operand_result := self.get_expr_result(expr_part["right_operand_id"])) is None:
+                                if (right_operand_result := self.get_result_by_id(expr_part["right_operand_id"])) is None:
                                     sys.exit("result of right operand of \"=\" operator is not found")
                                 current_value_str = right_operand_result
                             else:
-                                if (left_operand_result := self.get_expr_result(expr_part["left_operand_id"])) is None:
+                                if (left_operand_result := self.get_result_by_id(expr_part["left_operand_id"])) is None:
                                     sys.exit(f"result of right operand of \"{expr_part["operator"]}\" operator is not found")
-                                if (right_operand_result := self.get_expr_result(expr_part["right_operand_id"])) is None:
+                                if (right_operand_result := self.get_result_by_id(expr_part["right_operand_id"])) is None:
                                     sys.exit(f"result of right operand of \"{expr_part["operator"]}\" operator is not found")
                                 current_value_str = f"{left_operand_result} {expr_part["operator"][:-1]} {right_operand_result}"
 
-                            if variable_value_str_after_side_effect:
-                                variable_value_str_after_side_effect["current_value_str"] = current_value_str
-                                variable_value_str_after_side_effect["result_value_str"] = current_value_str
+                            if variable_value_w_side_effect:
+                                variable_value_w_side_effect["current_value_str"] = current_value_str
+                                variable_value_w_side_effect["result_value_str"] = current_value_str
                             else:
-                                self.side_effect_values[left_operand_str] = SideEffectValue(
+                                self.side_effect_values[left_operand] = SideEffectValue(
                                     current_value_str = current_value_str,
                                     result_value_str = current_value_str
                                 )
-                        str_for_evaluation_list.append(current_value_str)
+                        operand_parts_list.append(current_value_str)
                         str_to_show_list.append(f"{str_to_show_base}(={current_value_str})")
                     elif "addr_operator" in expr_part:
-                        str_to_show_base = self.get_expr_to_show(expr_part["operand_id"] + 1)
-                        value = (
-                            self.get_value_at_address(frame, expr_part)
-                            if expr_part["addr_operator"] == "*" else
-                            evaluate_expression(frame, f"{expr_part["addr_operator"]}{self.get_str_for_evaluation(expr_part["operand_id"])}")
-                        )
+                        str_to_show_base = self.get_raw_operand_by_id(expr_part["operand_id"] + 1)
 
-                        str_for_evaluation_list.append(value)
+                        if expr_part["addr_operator"] == "*":
+                            value = self.get_value_at_address(frame, expr_part)
+                        else:
+                            value = evaluate_expression(frame, f"{expr_part["addr_operator"]}{self.get_operand_by_id(expr_part["operand_id"])}")
+
+                        operand_parts_list.append(value)
                         str_to_show_list.append(f"{str_to_show_base}(={value})")
                     else: # expr_id
-                        str_to_show_base = self.get_expr_to_show(expr_part["expr_id"])
+                        str_to_show_base = self.get_raw_operand_by_id(expr_part["expr_id"])
 
-                        result = self.get_expr_result(expr_part["expr_id"])
+                        result = self.get_result_by_id(expr_part["expr_id"])
 
-                        str_for_evaluation_list.append(result)
+                        operand_parts_list.append(result)
                         str_to_show_list.append(f"{str_to_show_base}(={result})")
 
-                '''
-                ここで"||", "&&", "?"の演算子の処理を行う
-                a || b の時はbが未処理なら"1"(aが真であるため), bが未処理でないならbool(b)で真偽(1, 0)を確かめ、その値をstr_for_evaluationリストに登録する
-                a && b の時はbが未処理なら"0"(aが偽であるため), bが未処理でないならbool(b)で真偽(1, 0)を確かめ、その値をstr_for_evaluationリストに登録する
-                c ? a : b の時はaが未処理ならbの値, bが未処理ならaの値をstr_for_evaluationリストに登録する
-                未処理の計算式については、Noneをstr_for_evaluationに登録する
-                '''
-                description_to_show_list: list[str] = []
-                for expr_part in expr_description["description"]:
-                    if "category" in expr_part:
-                        reference_description_base, reference_description_to_show = self.get_reference_expr_comments(expr_part, frame)
-                        value = evaluate_expression(frame, reference_description_base)
-                        description_to_show_list.append(
-                            f"{reference_description_to_show}(={value})"
-                            if value is not None else
-                            reference_description_to_show
-                        )
-                    elif "text" in expr_part:
-                        description_to_show_list.append(expr_part["text"])
-                    elif "macro" in expr_part: # 今はスカラー値のみを考えるが、後々、関数やifdefも考えられると良いかも
-                        description_to_show_list.append(f"{expr_part["macro"]}(={evaluate_expression(frame, expr_part["macro"])})")
-                    # 型定義でdescriptionの方だけ取り除くのは面倒なので、ここでエラーを出させる
-                    elif "operator" in expr_part:
-                        sys.exit("description parts cannot include unary or binary part")
-                    elif "addr_operator" in expr_part:
-                        sys.exit("description parts cannot include address part")
-                    else: # expr_id
-                        description_to_show_list.append(self.get_expr_to_show(expr_part["expr_id"]))
-
-                description_to_show = " ".join(description_to_show_list)
                 if special_operator == "||":
-                    if str_for_evaluation_list[-1] is None:
-                        str_for_evaluation = "1"
+                    if operand_parts_list[-1] is None:
+                        operand = "1"
                     else:
-                        str_for_evaluation = "1" if self.check_value_bool(str_for_evaluation_list[-1], frame) else "0"
+                        operand = "1" if self.check_value_bool(operand_parts_list[-1], frame) else "0"
                 elif special_operator == "&&":
-                    if str_for_evaluation_list[-1] is None:
-                        str_for_evaluation = "0"
+                    if operand_parts_list[-1] is None:
+                        operand = "0"
                     else:
-                        str_for_evaluation = "1" if self.check_value_bool(str_for_evaluation_list[-1], frame) else "0"
+                        operand = "1" if self.check_value_bool(operand_parts_list[-1], frame) else "0"
                 elif special_operator == "?":
-                    if str_for_evaluation_list[-1] is None:
-                        str_for_evaluation = str_for_evaluation_list[-3]
-                    elif str_for_evaluation_list[-3] is None:
-                        str_for_evaluation = str_for_evaluation_list[-1]
+                    if operand_parts_list[-1] is None:
+                        operand = operand_parts_list[-3]
+                    elif operand_parts_list[-3] is None:
+                        operand = operand_parts_list[-1]
                     else:
                         sys.exit("error in ? condition")
                 else:
-                    str_for_evaluation_list_wo_None: list[str] = []
+                    operand_parts_list_wo_None: list[str] = []
                     if comment["id"] not in self.side_effect_operand_map and len(self.side_effect_values):
-                        for str_for_evaluation in str_for_evaluation_list:
-                            if str_for_evaluation is None:
+                        for operand_part in operand_parts_list:
+                            if operand_part is None:
                                 sys.exit("all expression parts have to be calculated")
                             
-                            if (str_for_evaluation_w_side_effect := self.side_effect_values.get(str_for_evaluation)):
-                                str_for_evaluation_list_wo_None.append(str_for_evaluation_w_side_effect["current_value_str"])
+                            if (operand_part_w_side_effect := self.side_effect_values.get(operand_part)):
+                                operand_parts_list_wo_None.append(operand_part_w_side_effect["current_value_str"])
                             else:
-                                str_for_evaluation_list_wo_None.append(str_for_evaluation)
+                                operand_parts_list_wo_None.append(operand_part)
                     else:
-                        for str_for_evaluation in str_for_evaluation_list:
-                            if str_for_evaluation is None:
+                        for operand_part in operand_parts_list:
+                            if operand_part is None:
                                 sys.exit("all expression parts have to be calculated")
                             
-                            str_for_evaluation_list_wo_None.append(str_for_evaluation)
-                    str_for_evaluation = " ".join(str_for_evaluation_list_wo_None)
+                            operand_parts_list_wo_None.append(operand_part)
+                    operand = " ".join(operand_parts_list_wo_None)
 
-            if str_for_evaluation:
+            if operand:
                 if comment["expr_type"].count('*') + comment["expr_type"].count('['):
-                    self.expr_result_by_id[self.index_scanned_currently] = evaluate_expression_address(frame, str_for_evaluation)
+                    self.result_by_id[self.index_scanned_currently] = evaluate_expression_address(frame, operand)
                 else:
-                    self.expr_result_by_id[self.index_scanned_currently] = evaluate_expression(frame, str_for_evaluation)
+                    self.result_by_id[self.index_scanned_currently] = evaluate_expression(frame, operand)
             else:
-                self.expr_result_by_id[self.index_scanned_currently] = str_for_evaluation
+                self.result_by_id[self.index_scanned_currently] = operand
 
-            if description_to_show == "":
-                self.expr_description_to_show_by_id[self.index_scanned_currently] = ' '.join(str_to_show_list)
+            if len(expr_description["expr"]) == 1 and "category" in expr_description["expr"][0]:
+                address_in_hex = evaluate_expression_address(frame, f"(unsigned long long)&({operand})")
+                print(f"address pointed to {operand} is {address_in_hex}, {self.result_by_id[self.index_scanned_currently]}")
+
+            if description == "":
+                self.comment_by_id[self.index_scanned_currently] = ' '.join(str_to_show_list)
             else:
-                expr_to_show = self.get_expr_to_show(self.index_scanned_currently)
+                if len(expr_description["expr"]) == 1 and ("category" in expr_description["expr"][0] or "text" in expr_description["expr"][0]) :
+                    expr_to_show = ""
+                else:
+                    expr_to_show = self.get_raw_operand_by_id(self.index_scanned_currently)
+
                 if expr_to_show == "":
-                    self.expr_description_to_show_by_id[self.index_scanned_currently] = description_to_show
+                    self.comment_by_id[self.index_scanned_currently] = description
                 else:
-                    self.expr_description_to_show_by_id[self.index_scanned_currently] = f'{expr_to_show}: {description_to_show}'
+                    self.comment_by_id[self.index_scanned_currently] = f'{expr_to_show}: {description}'
 
-            self.str_for_evaluation_by_id[self.index_scanned_currently] = str_for_evaluation
+            # print(operand)
+            self.operand_by_id[self.index_scanned_currently] = operand
 
             self.index_scanned_currently += 1
 
@@ -550,19 +563,19 @@ class DynamicCommentHandler:
             sys.exit("current function comment is not found")
 
         func_name = self.current_function_comment["func_name"]
-        self.expr_result_by_id[self.index_scanned_currently] = return_value
+        self.result_by_id[self.index_scanned_currently] = return_value
 
         arg_str_list: list[str] = []
         for i, arg_expr_part in enumerate(self.current_function_comment["expr"]):
             if "text" in arg_expr_part:
                 arg_str_list.append(arg_expr_part["text"])
             else:
-                arg_str = self.expr_description_to_show_by_id[arg_expr_part["expr_id"]]
+                arg_str = self.comment_by_id[arg_expr_part["expr_id"]]
                 if not isinstance(arg_str, str):
                     sys.exit(f"analyzed comment of argument no.{i+1} of {func_name} is not found")
                 arg_str_list.append(arg_str)
 
-        self.expr_description_to_show_by_id[self.index_scanned_currently] = f'{func_name}({", ".join(arg_str_list)}): {return_value}'
+        self.comment_by_id[self.index_scanned_currently] = f'{func_name}({", ".join(arg_str_list)}): {return_value}'
 
         self.skipped_function_list = []
 
@@ -591,8 +604,8 @@ class DynamicCommentHandler:
             for index_part in expr_part["indexes"]:
                 if "expr_id" in index_part:
                     # expr_id
-                    reference_index_to_show_list.append(f"[<{self.get_expr_to_show(index_part["expr_id"])}>(={self.get_expr_result(index_part["expr_id"])})]")
-                    reference_index_base_list.append(f"[{self.get_expr_to_show(index_part["expr_id"])}]")
+                    reference_index_to_show_list.append(f"[<{self.get_raw_operand_by_id(index_part["expr_id"])}>(={self.get_result_by_id(index_part["expr_id"])})]")
+                    reference_index_base_list.append(f"[{self.get_raw_operand_by_id(index_part["expr_id"])}]")
                 else:
                     # text
                     reference_index_to_show_list.append(f"[{index_part["text"]}]")
@@ -634,26 +647,26 @@ class DynamicCommentHandler:
 
         return str(hex(pointee.GetValueAsUnsigned())), True
     
-    def get_expr_result(self, index: int = -1):
-        if index >= len(self.expr_result_by_id):
+    def get_result_by_id(self, index: int = -1):
+        if index >= len(self.result_by_id):
             sys.exit("error in id number for getting expression result")
 
-        return self.expr_result_by_id[index]
+        return self.result_by_id[index]
 
-    def get_str_for_evaluation(self, index: int):
-        if index >= len(self.str_for_evaluation_by_id):
+    def get_operand_by_id(self, index: int):
+        if index >= len(self.operand_by_id):
             sys.exit("error in id number for getting string for evaluation")
 
-        if (str_for_evaluation := self.str_for_evaluation_by_id[index]) is None:
+        if (operand := self.operand_by_id[index]) is None:
             sys.exit(f"string for evaluation no.{index} is not found")
 
-        return str_for_evaluation
+        return operand
 
-    def get_expr_to_show(self, index: int):
-        if index >= len(self.expr_str_to_show_by_id):
+    def get_raw_operand_by_id(self, index: int):
+        if index >= len(self.raw_operand_by_id):
             sys.exit("error in id number for getting expression result")
         
-        return self.expr_str_to_show_by_id[index]
+        return self.raw_operand_by_id[index]
 
     def get_value_at_address(self, frame: lldb.SBFrame, addr_operand_part: AddressOperandPart) -> str | None:
         target = get_target(get_process_from_thread(get_thread(frame)))
@@ -671,8 +684,9 @@ class DynamicCommentHandler:
             if not (isinstance(sb_type, lldb.SBType) and sb_type.IsValid()):
                 sys.exit(f"invalid type: {base_type_name}{"*" * (i+1)}")
 
-        if (operand_address_str := self.get_expr_result(addr_operand_part["operand_id"])) is None:
+        if (operand_address_str := self.get_result_by_id(addr_operand_part["operand_id"])) is None:
             sys.exit("result of operand of unary expression is not found")
+
         operand_address = lldb.SBAddress(int(operand_address_str, 16), target)
 
         sb_value = target.CreateValueFromAddress(
@@ -684,7 +698,10 @@ class DynamicCommentHandler:
         if not (isinstance(sb_value, lldb.SBValue) and sb_value.IsValid()):
             sys.exit(f"value is not found at address {operand_address_str}")
 
-        return get_value_wrapper(sb_value)
+        value = get_value_wrapper(sb_value)
+
+        print(f"address pointed to {value} is {operand_address_str}")
+        return value
 
     # 関数の仮引数の計算式コメントを取得する
     # この関数で得たコメントを実引数に設定する
@@ -693,38 +710,37 @@ class DynamicCommentHandler:
             sys.exit("current function comment is not found")
 
         return [
-            self.get_expr_result(expr_part["expr_id"]) if "expr_id" in expr_part else None
+            self.get_result_by_id(expr_part["expr_id"]) if "expr_id" in expr_part else None
             for expr_part in self.current_function_comment["description"]
         ]
 
-    def get_result_bool(self, frame: lldb.SBFrame):
-        if len(self.expr_result_by_id) != self.index_scanned_currently:
+    def get_result_in_bool(self, frame: lldb.SBFrame):
+        if len(self.result_by_id) != self.index_scanned_currently:
             sys.exit("expression is not completely analyzed yet")
 
-        result_bool = self.check_value_bool(self.expr_result_by_id[-1], frame)
-        if result_bool is None:
+        if (result_in_bool := self.check_value_bool(self.result_by_id[-1], frame)) is None:
             sys.exit("error in result")
 
-        return result_bool
+        return result_in_bool
 
     # ゲーム上で表示するための解析済みのコメントを取得する
     # self.expr_id_w_one_category_or_macro
     def get_str_of_analyzed_comments(self, is_completed: bool = True) -> str:
         # 全て解析済みなら、全ての解析済みコメントがstrであることを確認する
         if is_completed:
-            if any(not isinstance(expr_description, str) for expr_description in self.expr_description_to_show_by_id):
+            if any(not isinstance(expr_description, str) for expr_description in self.comment_by_id):
                 sys.exit("this expression is not completely analyzed yet")
-            expr_description_to_show_by_id = self.expr_description_to_show_by_id
+            comment_by_id = self.comment_by_id
         else:
-            expr_description_to_show_by_id = self.expr_description_to_show_by_id[:self.index_scanned_currently]
+            comment_by_id = self.comment_by_id[:self.index_scanned_currently]
 
         # 最後のstrだけは確定で表示させる (そうしないと、最終的な値をプレイヤーが参照できないため。""である時以外)
-        final_str_index = len(expr_description_to_show_by_id) - 1
+        final_str_index = len(comment_by_id) - 1
 
         return '\f'.join(
             expr
             for i, expr 
-            in enumerate(expr_description_to_show_by_id) 
+            in enumerate(comment_by_id) 
             if expr != "" and (i not in self.expr_id_w_one_category_or_macro or i == final_str_index)
         )
 
@@ -801,17 +817,11 @@ class IfStatusHandler(DynamicNonVarStatusHandler):
             return
         
         # 解析終了 → 本条件の値の真偽値を取得し、その結果をresultsに格納する
-        result = dynamic_comment_handler.get_result_bool(frame)
-
-        # 条件がTrueならそれ以降の条件は確認しないので
-        if result is True:
+        # 条件がTrueならそれ以降の条件は確認しない
+        if dynamic_comment_handler.get_result_in_bool(frame) is True:
             self.true_condition = (self.scanning_condition_index, self.conditions[self.scanning_condition_index]["line"])
             return
 
-        # side_effect_values = dynamic_comment_handler.side_effect_values
-        # for value in side_effect_values.values():
-        #     value["current_value_str"] = value["result_value_str"]
-        #     value["result_value_str"] = None
         dynamic_comment_handler.side_effect_values.clear()
         self.scanning_condition_index += 1
 
@@ -920,7 +930,7 @@ class WhileStatusHandler(DynamicNonVarStatusHandler):
         if dynamic_comment_handler.set_expr_comments(frame):
             return
 
-        self.result = dynamic_comment_handler.get_result_bool(frame)
+        self.result = dynamic_comment_handler.get_result_in_bool(frame)
 
     def get_next_function(self) -> tuple[DynamicCommentHandler, int]:
         return self.dynamic_condition, 0
@@ -1010,7 +1020,7 @@ class DoWhileStatusHandler(DynamicNonVarStatusHandler):
         if dynamic_comment_handler.set_expr_comments(frame):
             return
 
-        self.result = dynamic_comment_handler.get_result_bool(frame)
+        self.result = dynamic_comment_handler.get_result_in_bool(frame)
 
     def get_next_function(self) -> tuple[DynamicCommentHandler, int]:
         return self.dynamic_condition, 0
@@ -1127,7 +1137,7 @@ class ForStatusHandler(DynamicNonVarStatusHandler):
                 if dynamic_comment_handler.set_expr_comments(frame):
                     return
 
-                self.condition["result"] = dynamic_comment_handler.get_result_bool(frame)
+                self.condition["result"] = dynamic_comment_handler.get_result_in_bool(frame)
             # (else) 条件がない = 常に条件がTrue → 解析しない
             else:
                 self.condition["result"] = True
@@ -1141,7 +1151,7 @@ class ForStatusHandler(DynamicNonVarStatusHandler):
                 # 戻ってきた直後には更新式がないので生成する
                 if self.change["dynamic_expr"] is None:
                     if (dynamic_comment_handler := self.condition["dynamic_expr"]):
-                        side_effect_values: dict[str, SideEffectValue] = dynamic_comment_handler.side_effect_values
+                        side_effect_values = dynamic_comment_handler.side_effect_values
                         side_effect_values.clear()
                     else:
                         side_effect_values = {}
@@ -1163,7 +1173,7 @@ class ForStatusHandler(DynamicNonVarStatusHandler):
                 if dynamic_comment_handler.set_expr_comments(frame):
                     return
                 
-                self.condition["result"] = dynamic_comment_handler.get_result_bool(frame)
+                self.condition["result"] = dynamic_comment_handler.get_result_in_bool(frame)
             else:
                 self.condition["result"] = True
 
@@ -1371,7 +1381,7 @@ class SwitchStatusHandler(DynamicNonVarStatusHandler):
             if dynamic_comment_handler.set_expr_comments(frame):
                 return
             
-            if (result := dynamic_comment_handler.expr_result_by_id[-1]) is None:
+            if (result := dynamic_comment_handler.result_by_id[-1]) is None:
                 sys.exit("error in result of switch condition")
             
             self.condition_result = result
@@ -1384,7 +1394,7 @@ class SwitchStatusHandler(DynamicNonVarStatusHandler):
                 if case_expr["dynamic_case_expr"].set_expr_comments(frame):
                     sys.exit("expression of case value cannot have any functions")
                 
-                if (result := case_expr["dynamic_case_expr"].expr_result_by_id[-1]) is None:
+                if (result := case_expr["dynamic_case_expr"].result_by_id[-1]) is None:
                     sys.exit("error in result of case expression")
 
                 case_expr["result"] = result
@@ -1532,7 +1542,7 @@ class ExpressionStatusHandler(DynamicNonVarStatusHandler):
         self.dynamic_expr = DynamicCommentHandler(comments = expr)
 
     def analyze_comment(self, frame: lldb.SBFrame):
-        if self.dynamic_expr.expr_result_by_id[-1] is not None:
+        if self.dynamic_expr.result_by_id[-1] is not None:
             return
         
         self.dynamic_expr.set_expr_comments(frame)
@@ -1682,15 +1692,15 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
         print("Disconnected from the client" if args.english else "クライアントとの接続が切れました")
 
     class VarPreviousValue:
-        def __init__(self, value: int | float | str | None, address: str | None):
+        def __init__(self, value: int | float | str | None, address: int | None):
             self.value = value
-            self.address = address
+            self.address = hex(address) if address is not None else None
             self.children: dict[str, VarPreviousValue] = {}  # 配列の添字や構造体のメンバ
 
-        def update_value(self, value: int | float | str | None, address: str | None):
+        def update_value(self, value: int | float | str | None, address: int | None):
             """LLDBのSBValueから最新値を更新"""
             self.value = value
-            self.address = address
+            self.address = hex(address) if address is not None else None
                                                                                                                    
     # 8b           d8                          888888888888                             88                              
     # `8b         d8'                               88                                  88                              
@@ -1768,7 +1778,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 return
 
             if len(dynamic_variable_info_list := self.dynamic_variable_info_by_line.pop(line_number, [])) == 0:
-                side_effect_values: dict[str, SideEffectValue] = {}
+                side_effect_values = {}
                 
                 dynamic_variable_info_list.extend(
                     [
@@ -1832,7 +1842,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             
             for child_var_node in var_node["children"]:
                 if child_var_node["name"] == "*" and child_var_node["comments"] is None:
-                    address_str = var_node["comments"].get_expr_result()
+                    address_str = var_node["comments"].get_result_by_id()
                     # child_var_node["comments"] = DynamicCommentHandler(
                     #     comments = [
                     #         Comment(
@@ -1854,45 +1864,6 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                     return dynamic_comment_handler_w_index
             
             return None
-          
-        def get_reference_expr_comments(self, expr_part: ScalarVariablePart | StructVariablePart | ArrayVariablePart, expr_result_by_id: dict[int, any], expr_str_to_show_by_id: dict[int, str], frame: lldb.SBFrame):
-            if expr_part["category"] == "scalar":
-                # scalar variableの結果自体は取得する必要がない
-                reference = expr_part["name"]
-                reference_w_result = reference
-            elif expr_part["category"] == "struct":
-                # struct variableの結果自体は取得する必要がない。
-                struct_base, struct_base_w_result = self.get_reference_expr_comments(
-                    expr_part["parent"], 
-                    expr_result_by_id, 
-                    expr_str_to_show_by_id, 
-                    frame
-                )
-                reference = '.'.join([struct_base, *expr_part["members"]])
-                reference_w_result = '.'.join([struct_base_w_result, *expr_part["members"]])
-            else: # array
-                reference_index_to_show_list: list[str] = []
-                # 計算結果を含めていない、計算式の文字列
-                reference_index_base_list: list[str] = []
-                # indexごとにresultを取得する(arrayの結果自体はここで取得する必要がない)
-                for index_part in expr_part["indexes"]:
-                    if "expr_id" in index_part:
-                        # expr_id
-                        reference_index_to_show_list.append(f"[<{expr_str_to_show_by_id[index_part["expr_id"]]}>(={expr_result_by_id[index_part["expr_id"]]})]")
-                        reference_index_base_list.append(f"[{expr_str_to_show_by_id[index_part["expr_id"]]}]")
-                    else:
-                        # text
-                        reference_index_to_show_list.append(f"[{index_part["text"]}]")
-                        reference_index_base_list.append(f"[{index_part["text"]}]")
-                reference_top, reference_top_w_result = self.get_reference_expr_comments(
-                    expr_part["parent"], 
-                    expr_result_by_id, 
-                    expr_str_to_show_by_id, 
-                    frame
-                )
-                reference = ''.join([reference_top, *reference_index_base_list])
-                reference_w_result = ''.join([reference_top_w_result, *reference_index_to_show_list])
-            return reference, reference_w_result
 
         # 解析した結果がTrueなら、その部分の計算式の解析は全て終了したことになる
         def set_expr_comments(self, dynamic_comment_handler: DynamicCommentHandler, frame: lldb.SBFrame):
@@ -2278,7 +2249,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             dynamic_comment_handler = var_node["comments"] if var_node else None
 
             if dynamic_comment_handler:
-                value = dynamic_comment_handler.get_expr_result() or previous_value.value
+                value = dynamic_comment_handler.get_result_by_id() or previous_value.value
             else:
                 value = previous_value.value if previous_value else None
 

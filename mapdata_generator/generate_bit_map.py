@@ -1836,9 +1836,9 @@ class BitMapGenerator:
                 nodeID,
                 self.create_comment_window_info(
                     detail = [
-                        ["get a return value executing", f"of line {expr_node_info["line"]}"]
+                        ["get a return value of", f"line {expr_node_info["line"]}"]
                         if self.is_english else 
-                        [f"{expr_node_info["line"]}行目の", "を実行した値を戻り値として取得します"]
+                        [f"{expr_node_info["line"]}行目の", "の値を戻り値として取得します"]
                     ], 
                     hover = [
                         expr_node_info["comments"]
