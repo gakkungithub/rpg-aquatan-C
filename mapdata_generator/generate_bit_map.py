@@ -282,7 +282,7 @@ class ExecutionCommentHandler:
             expr=expression
         )
 
-    def register_return_comment(self, line: int, expression: list[Comment]):
+    def register_return_comment(self, line: int, expression: list[Comment], is_void: bool):
         if line <= 0:
             set_sys_exit_error_msg("line has to be 1 or bigger integer")
 
@@ -291,7 +291,8 @@ class ExecutionCommentHandler:
 
         self.return_comments[line] = ReturnComment(
             type="return",
-            expr=expression
+            expr=expression,
+            is_void=is_void
         )
 
     def register_non_variable_comments(self, line: int, comment: NonVarComment, execution_comments: dict[int, NonVarComment]):
@@ -1825,15 +1826,22 @@ class BitMapGenerator:
         # 話しかけると関数の遷移元に戻るようにする
         elif self.get_node_shape(nodeID) == 'lpromoter':
             if (expr_node_info := self.get_expr_node_info(nodeID)) is None:
-                set_sys_exit_error_msg(f"flowchart node of change expression statement in return statement is not found")
+                # 戻り値がある関数で、return文を通らずに関数の最後まで到達する経路がある場合 (void関数の終了には空の計算式が登録されている)
+                set_sys_exit_error_msg(f"function {self.func_name} has to end with return statement")
 
-            # # まだvoidができていない? 後でvoidのやり方を考える (もう今はexpr_node_info["line"]になることはない。void関数も最終行が存在するため)
-            # if expr_node_info["line"] is None:
-            #     set_sys_exit_error_msg("our game does not accept void function yet")
+            # void関数の終了 (閉じ波括弧またはreturn;) は戻り値の計算式を持たない
+            is_void = len(expr_node_info["comments"]) == 0
 
             self.map_info.set_chara_return(
                 crnt_room_nodeID,
                 nodeID,
+                self.create_comment_window_info(
+                    detail = [
+                        [f"end function {self.func_name} at line {expr_node_info["line"]} and go back to the caller"]
+                        if self.is_english else 
+                        [f"{expr_node_info["line"]}行目で関数{self.func_name}を終了し、呼び出し元に戻ります"]
+                    ]
+                ) if is_void else 
                 self.create_comment_window_info(
                     detail = [
                         ["get a return value of", f"line {expr_node_info["line"]}"]
@@ -1853,7 +1861,8 @@ class BitMapGenerator:
 
             self.map_info.execution_comment_handler.register_return_comment(
                 expr_node_info["line"],
-                expr_node_info["comments"]
+                expr_node_info["comments"],
+                is_void
             )
 
             ### ここで、previous_lineとexpr_node_info["line"]をくっつける

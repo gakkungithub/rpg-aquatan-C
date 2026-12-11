@@ -2038,6 +2038,8 @@ class ForStatusHandler(DynamicNonVarStatusHandler):
             if self.initializer["dynamic_expr"].current_function_comment is not None:
                 return "next_function"
 
+            # 手動の確認(check_status)と同様に初期化式の確認を完了させる (残したままだと次も初期化式と判定され、条件式の確認に進めない)
+            self.initializer = None
             return "progress"
 
         if self.change and (dynamic_comment_handler := self.change["dynamic_expr"]) is not None:
@@ -2376,14 +2378,28 @@ class ExpressionStatusHandler(DynamicNonVarStatusHandler):
 
 
 class ReturnStatusHandler(DynamicNonVarStatusHandler):
-    def __init__(self, line: int, expr: list[Comment], thread: lldb.SBThread, is_english: bool):
+    # void関数は戻り値を取得できないので、関数の終了後はこの値を戻り値として扱う (呼び出し元の計算式の解析結果にも使われる)
+    VOID_RESULT = "void"
+
+    def __init__(self, line: int, expr: list[Comment], thread: lldb.SBThread, is_english: bool, is_void: bool = False):
         super().__init__(line, is_english)
         self.expr = expr
         self.dynamic_expr = DynamicCommentHandler(comments = expr)
         self.result: str | None = None
         self.thread = thread
+        self.is_void = is_void
+
+    def get_void_execution_and_result(self):
+        return ExecutionAndResult(
+            execution = "return (no return value)" if self.is_english else "return (戻り値なし)",
+            result = "so, end the function and go back to the caller" if self.is_english else "ゆえに、関数を終了して呼び出し元に戻ります"
+        )
 
     def analyze_comment(self, frame: lldb.SBFrame):
+        # void関数の終了は解析する計算式がない (mainはvoidにできないので、ここに来ることはない)
+        if self.is_void:
+            return
+
         if self.dynamic_expr.set_expr_comments(frame) is not None:
             return
         
@@ -2411,6 +2427,8 @@ class ReturnStatusHandler(DynamicNonVarStatusHandler):
             type = "return",
             line = self.line,
             comments = [
+                self.get_void_execution_and_result()
+                if self.is_void else
                 ExecutionAndResult(
                     execution = self.dynamic_expr.get_str_of_analyzed_comments(),
                     result = f"so, got return value {result}" if self.is_english else f"ゆえに、戻り値 {result} を取得しました"
@@ -2428,13 +2446,19 @@ class ReturnStatusHandler(DynamicNonVarStatusHandler):
 
     # return文の解析が終了する見込みがあるならStepOutして戻り値を取得する
     def analyze_comment_before_end_of_program(self, frame: lldb.SBFrame, thread: lldb.SBThread):
+        # void関数は解析する計算式も戻り値もないので、関数を抜けるだけにする
+        # (return;の後にLLDBは閉じ波括弧の行でも止まるが、StepOutするのでその行は解析されない)
+        if self.is_void:
+            thread.StepOut()
+            self.result = self.VOID_RESULT
+            return True
+
         if self.dynamic_expr.set_expr_comments(frame) is not None:
             thread.StepInto()
             return False
 
         thread.StepOut()
 
-        # 今はvoid関数は解析できない
         if (result := get_value_wrapper(self.thread.GetStopReturnValue())) is None:
             return True
 
@@ -2443,6 +2467,13 @@ class ReturnStatusHandler(DynamicNonVarStatusHandler):
 
     def get_analyzed_comments(self):
         result = self.result
+
+        if self.is_void:
+            return AnalyzedComments(
+                type = "return",
+                line = self.line,
+                comments = [self.get_void_execution_and_result()]
+            )
 
         if result is not None:
             execution_str = self.dynamic_expr.get_str_of_analyzed_comments()
@@ -3394,7 +3425,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             elif expr["type"] == "expression":
                 expr_status_handler = ExpressionStatusHandler(line, expr["expr"], self.is_english)
             else: # return
-                expr_status_handler = ReturnStatusHandler(line, expr["expr"], thread, self.is_english)
+                expr_status_handler = ReturnStatusHandler(line, expr["expr"], thread, self.is_english, expr.get("is_void", False))
             
             return expr_status_handler
 
@@ -3896,6 +3927,8 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                     self.dynamic_comment_handler_being_checked.append(current_comment_handler)
 
                     return_value = None
+                    # 関数を抜けた時に、呼び出し元の呼び出し行ではなく次の行に戻ったか (値を使わない関数呼び出し文の場合)
+                    is_back_to_next_line = False
                     while True:
                         self.step_conditionally()
 
@@ -3911,6 +3944,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                                 self.pop_top_expr_status_handler_dict()
                                 return_value = current_expr_status_handler.result
                                 self.remove_line_loop_of_frame_by_return()
+                                is_back_to_next_line = self.next_frame_num == back_frame_num and self.next_line_number != back_line_number
                                 break
 
                             if isinstance(current_expr_status_handler,(WhileStatusHandler, DoWhileStatusHandler, ForStatusHandler)):
@@ -3932,7 +3966,9 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                     )
 
                     # 関数を抜けた直後は遷移元の行番に戻ってきていない(self.line_number != back_line_number)ので、step_conditionallyする必要がある
-                    self.step_conditionally()
+                    # ただし、次の行に戻った場合に進めるとその行の処理まで実行してしまうので、呼び出し元の処理が終わるまで進めない
+                    if not is_back_to_next_line:
+                        self.step_conditionally()
                 else:
                     if (func_warp := event.get("func_warp")) is None:
                         sys.exit("func_warp is not found")
@@ -4001,12 +4037,18 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             else:
                 sys.exit("error in function move")
 
+        # スキップ中に呼び出された関数を、そのreturnまで実行して戻り値を取得する
+        # (呼ばれた時点では、現在の行は呼び出し元にあり、次の行が呼び出し先の最初の行になっている)
         def analyze_next_function_in_skip(self) -> str | None:
-            crnt_frame_num = self.frame_num
+            caller_frame_num = self.frame_num
 
-            while crnt_frame_num == self.frame_num:
+            while True:
                 self.step_conditionally()
-                
+
+                # 呼び出し先のreturnを経ずに呼び出し元まで戻った場合
+                if self.frame_num <= caller_frame_num:
+                    return None
+
                 if (current_expr_status_handler := self.get_expr_status_handler(False)) is not None:
                     if (result := current_expr_status_handler.check_expr_automatically()) == "end":
                         if isinstance(current_expr_status_handler, ReturnStatusHandler):
@@ -4022,8 +4064,6 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                     elif result == "next_function":
                         current_comment_handler, index = current_expr_status_handler.get_next_function()
                         current_comment_handler.set_function_comment(self.analyze_next_function_in_skip())
-                    
-            return None
 
         def analyze_frame(self, line_number_to_back: int | None = None) -> int: # Literal[PROGRESS, CONTINUE]
             if (current_expr_status_handler := self.get_expr_status_handler(False)) is not None:
@@ -4060,6 +4100,17 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                         )
                     )
                     return CONTINUE
+
+                # 値を使わない関数呼び出し文 (void関数の呼び出しなど) は呼び出しがその行の最後の命令なので、関数を抜けると呼び出し元の次の行に戻る
+                # ここで進めるとその行の処理まで実行してしまうので、呼び出し元の処理が終わるまで進めない
+                # (戻り値を使う場合は呼び出し行の途中に戻るので、その行の残りを実行するために進める)
+                if (
+                    isinstance(current_expr_status_handler, ReturnStatusHandler)
+                    and line_number_to_back is not None
+                    and self.next_frame_num < self.frame_num
+                    and self.next_line_number != line_number_to_back
+                ):
+                    return PROGRESS
 
             self.step_conditionally()
 
@@ -4198,14 +4249,16 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             send_data = json.dumps(send_event)
             conn.sendall(send_data.encode('utf-8'))
 
+        # 次に実行する行の処理ハンドラを登録する時に呼ばれるので、次の行の関数とフレームを使う
+        # (関数の最初に実行される行がループ文の場合、現在の行はまだ呼び出し元の関数にある)
         def append_line_loop(self, type: Literal["while", "do_while", "for"], line: int):
-            if (opposite_edge := self.line_data[self.func_name]["loops"].get(str(line), None)) is None:
+            if (opposite_edge := self.line_data[self.func_crnt_name]["loops"].get(str(line), None)) is None:
                 sys.exit("opposite edge of a loop statement is not found")
 
-            if len(self.line_loop_dict_by_frame) <= self.frame_num - 2:
+            while len(self.line_loop_dict_by_frame) <= self.next_frame_num - 2:
                 self.line_loop_dict_by_frame.append({})
 
-            crnt_line_loop_dict = self.line_loop_dict_by_frame[self.frame_num - 2]
+            crnt_line_loop_dict = self.line_loop_dict_by_frame[self.next_frame_num - 2]
 
             if line in crnt_line_loop_dict:
                 return
@@ -4239,9 +4292,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             return self.line_loop_dict_by_frame[self.frame_num - 2].pop(line)
 
         def remove_line_loop_of_frame_by_return(self):
-            if len(self.line_loop_dict_by_frame) <= self.frame_num - 3:
-                sys.exit(f"line loop info is not found in function in frame layer no.{self.frame_num-2}")
-
+            # ループ情報はループ文を含む関数のフレームまでしか作られないので、ループ文のない関数から呼ばれた関数では存在しないこともある
             del self.line_loop_dict_by_frame[self.frame_num-2:]
 
         def check_loop_statement_skip(self, send_event: Debugger2GameEvent, current_expr_status_handler: DynamicNonVarStatusHandler):

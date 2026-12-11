@@ -196,3 +196,5 @@ class ExpressionComment(TypedDict):
 class ReturnComment(TypedDict):
     type: Literal["return"]
     expr: list[Comment]
+    # void関数の終了 (閉じ波括弧またはreturn;) ならTrue (生成済みのtutorialには存在しない)
+    is_void: NotRequired[bool]

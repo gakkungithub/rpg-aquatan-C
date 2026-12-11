@@ -39,6 +39,8 @@ from rpg_aquatan_utils.types.json_data_type import *
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = BASE_DIR + "/mapdata"
+# 文と閉じ波括弧が同じ行にあるとLLDBはその行で1回しか止まらず、void関数の終了を区別できないため、空の関数以外は1行にまとめない
+CLANG_FORMAT_STYLE = "--style={BasedOnStyle: LLVM, AllowShortFunctionsOnASingleLine: Empty}"
 
 #FONT_NAME = "Boku2-Regular.otf"
 #FONT_NAME = "logotypejp_mp_b_1.ttf"
@@ -239,7 +241,7 @@ def main():
                                     # 現在は一つのcファイルにしか対応してないので、下記のようにリストに要素を一つだけ入れる
                                     cfiles = [f"{programpath}.c"]
                                     # cプログラムを整形する
-                                    subprocess.run(["clang-format", "-i", f"{programpath}.c"])
+                                    subprocess.run(["clang-format", CLANG_FORMAT_STYLE, "-i", f"{programpath}.c"])
                                     subprocess.run(["gcc", "-g", "-o", programpath, " ".join(cfiles)])
                                     server = subprocess.Popen(["/opt/homebrew/opt/python@3.13/bin/python3.13", "checking_lldb.py", "--name", programpath], cwd="debugger-C", env=env)
                                     SBWND.start_checking_lldb()
@@ -302,7 +304,7 @@ def main():
             # チュートリアルマップは固定のマップデータを既に生成しているのでマップデータ生成システムを起動する必要はない
             if stage_name not in ("tutorial", "tutorial_en"):
                 # cプログラムを整形する
-                subprocess.run(["clang-format", "-i", f"{programpath}.c"])
+                subprocess.run(["clang-format", CLANG_FORMAT_STYLE, "-i", f"{programpath}.c"])
 
                 # cファイルを解析してマップデータを生成する
                 # args.universalがあるなら -uオプションをつけてカラーユニバーサルデザインを可能にする
@@ -2603,8 +2605,7 @@ class Player(Character):
                     
                     self.set_completed_checked_func_location(mymap.name, chara.func, chara.execution_info["line"])
         elif isinstance(chara, CharaReturn):
-            # main以外のreturnキャラ
-            # void関数のreturnについては後で考える
+            # main以外のreturnキャラ (void関数の終了も含む)
             self.sender.send_event(
                 Game2DebuggerEvent(
                     execution_info = chara.execution_info

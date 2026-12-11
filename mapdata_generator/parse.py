@@ -341,6 +341,7 @@ class AST2Flowchart:
         self.dot = Digraph(comment='Control Flow')
         self.diag_list: list[ci.Diagnostic] = []
         self.scanning_func = None
+        self.scanning_func_is_void = False
         self.gvar_candidate_crs: dict[str, ci.Cursor] = {}
         self.gvar_info: list[str] = []
         self.func_info_dict: dict[str, FuncInfo] = {}
@@ -583,6 +584,10 @@ class AST2Flowchart:
                 nodeID = self.create_node(func_name, 'ellipse')
                 #関数の情報を取得し、ビットマップ描画時に取捨選択する
                 self.scanning_func = func_name
+                # void *などのポインタ型はvoidではないので、戻り値の型の種類で判定する
+                self.scanning_func_is_void = cursor.result_type.get_canonical().kind == ci.TypeKind.VOID
+                if func_name == "main" and self.scanning_func_is_void:
+                    set_sys_exit_error_msg("main function has to return int")
 
                 self.func_info_dict[func_name] = FuncInfo(nodeID)
                 self.line_info_dict[func_name] = LineInfo()
@@ -603,18 +608,45 @@ class AST2Flowchart:
                 nodeID = self.parse_comp_stmt(cr, nodeID)
                 self.create_room_size_estimate(None)
 
-                # 戻り値がある関数ならnodeIDはNoneになる
+                # 全ての経路がreturn文で終わるならnodeIDはNoneになる
                 if nodeID is None:
                     continue
 
-                # つまり、ここからvoid関数の解析になる
+                # 全ての分岐がreturn文で終わるif文の後のように、実際には到達しない終端でもnodeIDはNoneにならない
+                # そのため、到達するかどうかは生成部がこのノードを辿った時に判断する
                 end_line = self.get_cursor_extent_end(cr).line
+
+                # 戻り値がある関数は計算式の情報を登録しない (生成部がこのノードに到達した場合はreturn文がないエラーとする)
+                if not self.scanning_func_is_void:
+                    self.func_info_dict[self.scanning_func].set_start(end_line)
+                    self.line_info_dict[self.scanning_func].set_start(end_line)
+                    self.line_info_dict[self.scanning_func].set_execution_line(end_line)
+                    return_nodeID = self.create_node(str(end_line), 'lpromoter')
+                    self.create_edge(nodeID, return_nodeID)
+                    self.register_execution_info(return_nodeID, create_return_execution_info(end_line))
+                    continue
+
+                # void関数なら閉じ波括弧の行でLLDBが止まるので、そこにreturnキャラを置く
+                # 閉じ波括弧が他の処理と同じ行にあると、LLDBはその行で1回しか止まらないため、関数の終了を区別できない
+                if len(stmts := self.get_child_cursor_list(cr)) and self.get_cursor_extent_end(stmts[-1]).line == end_line:
+                    set_sys_exit_error_msg(f"closing brace of void function {func_name} has to be on its own line")
+
                 self.func_info_dict[self.scanning_func].set_start(end_line)
                 self.line_info_dict[self.scanning_func].set_start(end_line)
-                self.line_info_dict[self.scanning_func].set_execution_line(end_line)
-                return_nodeID = self.create_node(str(end_line), 'lpromoter')
-                self.create_edge(nodeID, return_nodeID)
-                self.register_execution_info(return_nodeID, create_return_execution_info(end_line))
+                self.create_void_return_node(nodeID, end_line)
+
+    # void関数の終了 (閉じ波括弧またはreturn;) に対応するreturnノードを作る (計算式がないので、コメントは空にする)
+    def create_void_return_node(self, nodeID: str, line: int, edgeName: str = ""):
+        self.line_info_dict[self.scanning_func].set_return(line)
+        self.line_info_dict[self.scanning_func].set_execution_line(line)
+        return_nodeID = self.create_node(str(line), 'lpromoter')
+        self.expr_node_info[f'"{return_nodeID}"'] = ExprNodeInfo(
+            funcs = [],
+            comments = [],
+            line = line
+        )
+        self.register_execution_info(return_nodeID, create_return_execution_info(line))
+        self.create_edge(nodeID, return_nodeID, edgeName)
 
     #関数内や条件文内の処理
     def parse_comp_stmt(self, cursor: ci.Cursor, nodeID: str | None, edgeName: str=""):
@@ -784,7 +816,17 @@ class AST2Flowchart:
             self.line_info_dict[self.scanning_func].set_start(self.get_cursor_line(cr))
             self.func_info_dict[self.scanning_func].set_start(self.get_cursor_line(cr))
 
-            children = self.get_child_cursor_list(cr, 1)
+            children = self.get_child_cursor_list(cr)
+            # 値を返さないreturn;はvoid関数でのみ許可する
+            if len(children) == 0:
+                if not self.scanning_func_is_void:
+                    set_sys_exit_error_msg(f"return statement of non-void function {self.scanning_func} has to return a value")
+                self.create_void_return_node(nodeID, self.get_cursor_line(cr), edgeName)
+                return None
+
+            if self.scanning_func_is_void:
+                set_sys_exit_error_msg(f"return statement of void function {self.scanning_func} cannot return a value")
+
             value_cursor = children[0]
             return_nodeID = self.get_expr(value_cursor, shape='lpromoter', label=f"{self.get_cursor_line(cr)}")
 
