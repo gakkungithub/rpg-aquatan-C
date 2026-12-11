@@ -221,6 +221,17 @@ class ExprInfo:
             )
         )
         self.has_standard_func_reference = True
+
+        # 動的解析で必要になる関数固有の情報(scanfのフォーマットや代入先の型など)をコメントに含める
+        # 引数を表すTextPart/ExprIdPartは引数リスト(expr)から参照できるので、文字列の情報だけを登録する
+        std_info = StandardFunctionInfo(**{
+            key: value
+            for key, value in kwargs.items()
+            if key in StandardFunctionInfo.__annotations__ and isinstance(value, str)
+        })
+        if std_info:
+            comment["std_info"] = std_info
+
         return self.append_function_comment(
             comment, 
             execution_condition, 
@@ -863,6 +874,14 @@ class AST2Flowchart:
 
             # struct = 構造体である場合
             if decl_cursor.kind == ci.CursorKind.STRUCT_DECL:
+                # 前方宣言のみの不完全型 (例: FILEのメンバのstruct __sFILEX *) はメンバが分からないので、メンバなしとして扱う
+                if decl_cursor.get_definition() is None:
+                    return StructTypeInfo(
+                        kind = "struct",
+                        type = self.get_type_spelling(var_type),
+                        children = {},
+                    )
+
                 field_cursor_list = self.get_child_cursor_list(decl_cursor, (1, None))
 
                 children = {
@@ -967,10 +986,10 @@ class AST2Flowchart:
 
             children["return"] = self.get_var_type_info(return_type)
 
-            # 引数
-            for i in range(var_type.get_num_arg_types()):
-                arg_type: ci.Type = var_type.get_arg_type(i)
-                children[f"arg{i}"] = self.get_var_type_info(arg_type)
+            # 引数 (プロトタイプのない関数型(例: int f())は引数の型情報を持たない)
+            if var_type.kind == ci.TypeKind.FUNCTIONPROTO:
+                for i, arg_type in enumerate(var_type.argument_types()):
+                    children[f"arg{i}"] = self.get_var_type_info(arg_type)
 
             return FunctionTypeInfo(
                 kind = "function",
@@ -1745,13 +1764,13 @@ class AST2Flowchart:
                         func_name = self.get_cursor_spelling(self.unwrap_unexposed(children[0]))
                         if func_name in ("malloc", "realloc"):
                             var_info_for_func["vartype"] = self.get_expr_type_spelling(left_cursor)[:-1]
-                elif cursor.kind == ci.CursorKind.CALL_EXPR:
-                    casted_cursor = self.unwrap_unexposed(right_cursor)
-                    children: list[ci.Cursor] = self.get_child_cursor_list(cursor, (1, None)) 
+                elif right_cursor.kind == ci.CursorKind.CALL_EXPR:
+                    children: list[ci.Cursor] = self.get_child_cursor_list(right_cursor, (1, None)) 
 
                     func_name = self.get_cursor_spelling(self.unwrap_unexposed(children[0]))
+                    # 確保したメモリの要素の型は、代入先のポインタが指す型とする (malloc自体の戻り値の型はvoid *のため)
                     if func_name in ("malloc", "realloc"):
-                        var_info_for_func["vartype"] = self.get_expr_type_spelling(right_cursor)[:-1]
+                        var_info_for_func["vartype"] = self.get_expr_type_spelling(left_cursor)[:-1]
                     elif func_name == "fopen" and left_cursor.kind == ci.CursorKind.DECL_REF_EXPR:
                         if (var_name := self.get_cursor_spelling(left_cursor)):
                           var_info_for_func["varname"] = var_name

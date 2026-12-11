@@ -13,8 +13,8 @@ import tempfile
 from collections import Counter
 import re
 import random
-from typing import TypedDict, NotRequired
-from collections.abc import Sequence
+from typing import TypedDict, NotRequired, Protocol
+from collections.abc import Sequence, Callable
 
 sys.path.append(os.path.dirname(os.path.dirname(__file__)))
 from rpg_aquatan_utils.types.expr_descriptions import *
@@ -226,10 +226,141 @@ def normalize_address(address_str: str) -> str:
     except ValueError:
         sys.exit(f"invalid address string: {address_str}")
 
+# region 標準ライブラリ関数の呼び出しに関するメソッド
+# 関数呼び出し命令のニーモニック (arm64, x86_64)
+CALL_MNEMONICS = ("bl", "call", "callq")
+# 標準ライブラリ関数の呼び出し命令に到達するまでにステップ実行する命令数の上限
+MAX_INSTRUCTION_STEPS_TO_STD_FUNCTION_CALL = 10000
+
+BASIC_TYPE_BY_NAME = {
+    "void": lldb.eBasicTypeVoid,
+    "_Bool": lldb.eBasicTypeBool,
+    "bool": lldb.eBasicTypeBool,
+    "char": lldb.eBasicTypeChar,
+    "signed char": lldb.eBasicTypeSignedChar,
+    "unsigned char": lldb.eBasicTypeUnsignedChar,
+    "short": lldb.eBasicTypeShort,
+    "unsigned short": lldb.eBasicTypeUnsignedShort,
+    "int": lldb.eBasicTypeInt,
+    "unsigned int": lldb.eBasicTypeUnsignedInt,
+    "long": lldb.eBasicTypeLong,
+    "unsigned long": lldb.eBasicTypeUnsignedLong,
+    "long long": lldb.eBasicTypeLongLong,
+    "unsigned long long": lldb.eBasicTypeUnsignedLongLong,
+    "float": lldb.eBasicTypeFloat,
+    "double": lldb.eBasicTypeDouble,
+    "long double": lldb.eBasicTypeLongDouble,
+}
+
+# シンボル名を、ソースコード上の関数名と比較できる形にそろえる
+# (macOSでは "_fopen$DARWIN_EXTSN" や、FORTIFY_SOURCEによる "__strcpy_chk" のような名前で呼ばれることがある)
+def normalize_function_symbol_name(symbol_name: str) -> str:
+    name = symbol_name.split("$")[0].lstrip("_")
+    return name.removesuffix("_chk")
+
+# 命令が、指定した関数の呼び出し命令かどうかを判定する
+def is_call_instruction_to(target: lldb.SBTarget, instruction: lldb.SBInstruction, func_name: str) -> bool:
+    if instruction.GetMnemonic(target) not in CALL_MNEMONICS:
+        return False
+
+    if (address_match := re.search(r"0x[0-9a-fA-F]+", instruction.GetOperands(target) or "")) is not None:
+        symbol = target.ResolveLoadAddress(int(address_match.group(0), 16)).GetSymbol()
+        if symbol.IsValid() and normalize_function_symbol_name(symbol.GetName() or "") == func_name:
+            return True
+
+    # アドレスからシンボルを解決できない場合は、逆アセンブラのコメント ("symbol stub for: scanf" など) から判定する
+    return any(
+        normalize_function_symbol_name(token) == func_name
+        for token in re.findall(r"[A-Za-z_][\w$]*", instruction.GetComment(target) or "")
+    )
+
+# 型名の文字列 ("int", "FILE *" など) からSBTypeを取得する
+def resolve_sb_type(target: lldb.SBTarget, type_name: str) -> lldb.SBType | None:
+    name = re.sub(r"\b(const|volatile|restrict)\b", "", type_name)
+    pointer_depth = name.count("*")
+    base_name = " ".join(name.replace("*", " ").split())
+
+    sb_type = target.FindFirstType(base_name)
+    if not sb_type.IsValid():
+        if (basic_type := BASIC_TYPE_BY_NAME.get(base_name)) is not None:
+            sb_type = target.GetBasicType(basic_type)
+        elif pointer_depth:
+            # 指す先の型が見つからなくても、ポインタの値自体は読み取れるのでvoid *として扱う
+            sb_type = target.GetBasicType(lldb.eBasicTypeVoid)
+        else:
+            return None
+
+    for _ in range(pointer_depth):
+        sb_type = sb_type.GetPointerType()
+
+    return sb_type
+
+# 関数呼び出し直後のフレームの戻り値レジスタから、指定した型の戻り値の文字列を取得する
+# (ポインタの場合は、他の途中式の結果と同様に "0x" + 16進数の形にする)
+def read_return_value_from_register(frame: lldb.SBFrame, type_name: str) -> str | None:
+    target = get_target(get_process_from_thread(get_thread(frame)))
+
+    if (sb_type := resolve_sb_type(target, type_name)) is None:
+        print(f"[warning] type \"{type_name}\" of return value is not found")
+        return None
+
+    canonical_type = sb_type.GetCanonicalType()
+    if not canonical_type.IsPointerType() and canonical_type.GetBasicType() == lldb.eBasicTypeVoid:
+        return None
+
+    is_floating = canonical_type.GetBasicType() in (lldb.eBasicTypeFloat, lldb.eBasicTypeDouble, lldb.eBasicTypeLongDouble)
+    is_arm64 = (target.GetTriple() or "").startswith(("arm64", "aarch64"))
+    if is_arm64:
+        register_name = ("s0" if canonical_type.GetBasicType() == lldb.eBasicTypeFloat else "d0") if is_floating else "x0"
+    else:
+        register_name = "xmm0" if is_floating else "rax"
+
+    register_value = frame.FindRegister(register_name)
+    if not register_value.IsValid():
+        print(f"[warning] register \"{register_name}\" for return value is not found")
+        return None
+
+    if canonical_type.IsPointerType():
+        return hex(register_value.GetValueAsUnsigned())
+
+    return get_value_wrapper(target.CreateValueFromData("return_value", register_value.GetData(), sb_type))
+# endregion
+
+# 標準ライブラリ関数の解析で必要になる、ゲームとのやり取りや送信情報の登録の窓口 (DebugManagerが実装する)
+class StandardFunctionIO(Protocol):
+    is_english: bool
+    # scanfで読み取られずに標準入力に残っている文字列
+    stdin_buffer: str
+
+    def event_receiver(self) -> Game2DebuggerEvent | None: ...
+    def event_sender(self, send_event: Debugger2GameEvent, get_line: bool = True) -> None: ...
+    def add_file_info(self, file_info: FileInfo) -> None: ...
+    def add_memory_info(self, memory_info: MemoryAllocation | MemoryFree) -> None: ...
+    def add_str_info(self, str_info: StrcpyInfo) -> None: ...
+    # 行の実行後に(変数の値とともに)ゲームへ送信するメッセージを登録する
+    def add_std_function_notification(self, message: str) -> None: ...
+    def flush_std_function_notifications(self) -> None: ...
+    # 関数呼び出しが行の最後の命令で、呼び出し後に次の行へ到達したことを通知する
+    def mark_line_completed_by_std_function_call(self) -> None: ...
+
 # region 計算式解析に関するクラス
 # 計算式解析ハンドラクラス
 class DynamicCommentHandler:
+    # 標準ライブラリ関数の解析で用いるゲームとの窓口 (ハンドラは多くの箇所で生成されるため、DebugManagerの生成時にクラス全体に設定する)
+    std_function_io: StandardFunctionIO | None = None
+
     def __init__(self, comments: list[Comment], side_effect_values: dict[str, SideEffectValue] | None = None):
+        # 標準ライブラリ関数ごとの解析メソッド (登録されていない関数はanalyze_generic_std_functionで解析する)
+        # 各メソッドは関数呼び出しを実行し、その戻り値の文字列(void関数などで取得できない場合はNone)を返す
+        self.std_function_analyzers: dict[str, Callable[[Comment, lldb.SBFrame], str | None]] = {
+            "scanf": self.analyze_scanf,
+            "fopen": self.analyze_fopen,
+            "fclose": self.analyze_fclose,
+            "malloc": self.analyze_malloc,
+            "realloc": self.analyze_realloc,
+            "free": self.analyze_free,
+            "strcpy": self.analyze_strcpy,
+        }
         # a (=5) + b (=4) のような、変数(計算式)とその値を表示する文字列を、途中式のidごとに記録する
         # 計算式の評価がどうなろうと、このリストの内容は一定(計算式の生文字列)なので初期化時に全て取得しておく
         self.raw_operand_by_id = self.get_raw_operand(comments)
@@ -346,6 +477,8 @@ class DynamicCommentHandler:
             (ただし、該当する計算式が評価されていない場合、本計算式も評価されないものだとして、
             None is True or Falseになってis_not_to_evaluateがTrueになる)
             '''
+            expr_description = comment["comment"]
+
             is_not_to_evaluate = False
             for line, condition in comment["execution_condition"].items():
                 if self.check_value_bool(self.get_result_by_id(int(line)), frame) is not condition:
@@ -361,10 +494,10 @@ class DynamicCommentHandler:
                 self.index_scanned_currently += 1
                 continue
 
-            expr_description = comment["comment"]
-
             # 本途中式で副作用演算子によって値が変わったオブジェクトのside_effect_valuesのキー
             side_effect_key_in_expr: str | None = None
+            # 本途中式が標準ライブラリ関数の場合の戻り値
+            std_function_result: str | None = None
 
             str_to_show_list: list[str] = []
             if "func_name" in expr_description:
@@ -374,25 +507,23 @@ class DynamicCommentHandler:
                     self.current_function_comment = expr_description
                     return self
 
-                ### 現在はライブラリ関数の戻り値は取得できない (この部分はClaud Codeで拡張する?)
                 description_part_list = [
-                    arg_expr_part["text"] 
-                    if "text" in arg_expr_part else 
+                    arg_expr_part["text"]
+                    if "text" in arg_expr_part else
                     self.get_raw_operand_by_id(arg_expr_part["expr_id"])
                     for arg_expr_part in expr_description["description"]
                 ]
 
                 description = ''.join(description_part_list)
 
-                # arg_list = [
-                #     arg_expr_part["text"] 
-                #     if "text" in arg_expr_part else 
-                #     self.get_raw_operand_by_id(arg_expr_part["expr_id"])
-                #     for arg_expr_part in expr_description["expr"]
-                # ]
-
-                # operand = ''.join([expr_description["func_name"], "(", ', '.join(arg_list), ")"])
-                operand = None
+                # 標準ライブラリ関数は、プログラム上での呼び出しを実行してその戻り値を取得する (EvaluateExpressionで再実行はしない)
+                std_function_result = self.analyze_std_function(comment, frame)
+                # 親の計算式で評価できるように、ポインタの戻り値は型を明示する (例: fgets(...) != NULL)
+                operand = (
+                    f"({comment["expr_type"]}){std_function_result}"
+                    if std_function_result is not None and comment["expr_type"].count('*') + comment["expr_type"].count('[') else
+                    std_function_result
+                )
             else:
                 '''
                 ここで"||", "&&", "?"の演算子の処理を行う
@@ -562,7 +693,11 @@ class DynamicCommentHandler:
 
                         result = self.get_result_by_id(expr_part["expr_id"])
 
-                        operand_parts_list.append(result)
+                        # 標準ライブラリ関数の戻り値は、型を明示した評価用の文字列を用いる (ポインタと整数の比較を避けるため)
+                        if self.is_std_function_comment(expr_part["expr_id"]) and result is not None:
+                            operand_parts_list.append(self.get_operand_by_id(expr_part["expr_id"]))
+                        else:
+                            operand_parts_list.append(result)
                         str_to_show_list.append(f"{str_to_show_base}(={result})")
 
                 if special_operator == "||":
@@ -594,7 +729,10 @@ class DynamicCommentHandler:
 
                 self.object_reference_by_id[self.index_scanned_currently] = self.get_object_reference_of_expr(expr_description["expr"], object_reference_in_expr)
 
-            if operand:
+            if "func_name" in expr_description:
+                # 標準ライブラリ関数の戻り値は取得済みなので、評価し直さない
+                self.result_by_id[self.index_scanned_currently] = std_function_result
+            elif operand:
                 if comment["expr_type"].count('*') + comment["expr_type"].count('['):
                     self.result_by_id[self.index_scanned_currently] = evaluate_expression_address(frame, operand)
                 else:
@@ -613,6 +751,10 @@ class DynamicCommentHandler:
                     expr_to_show = ""
                 else:
                     expr_to_show = self.get_raw_operand_by_id(self.index_scanned_currently)
+
+                # 標準ライブラリ関数の戻り値が取得できた場合は、その値も表示する
+                if "func_name" in expr_description and std_function_result is not None:
+                    expr_to_show = f"{self.get_raw_operand_by_id(self.index_scanned_currently)}(={std_function_result})"
 
                 if expr_to_show == "":
                     self.comment_by_id[self.index_scanned_currently] = description
@@ -652,6 +794,396 @@ class DynamicCommentHandler:
         self.skipped_function_list = []
 
         self.index_scanned_currently += 1
+
+    # region 標準ライブラリ関数の解析
+    '''
+    標準ライブラリ関数は、EvaluateExpressionで評価すると関数がもう一度実行されてプログラムの状態が変わってしまうため、
+    プログラム上の呼び出し命令まで命令単位でステップ実行し、その呼び出しを実行した直後の戻り値レジスタから戻り値を取得する
+    新たな関数に対応する場合は、解析メソッドを追加してself.std_function_analyzersに登録する
+    '''
+    def analyze_std_function(self, comment: Comment, frame: lldb.SBFrame) -> str | None:
+        func_comment = self.get_std_function_comment(comment)
+        analyzer = self.std_function_analyzers.get(func_comment["func_name"], self.analyze_generic_std_function)
+        return analyzer(comment, frame)
+
+    # 個別の解析を必要としない関数 (printf, fprintf, fgets, fscanf, setvbufなど) は、呼び出しを実行して戻り値を取得するだけにする
+    def analyze_generic_std_function(self, comment: Comment, frame: lldb.SBFrame) -> str | None:
+        return self.execute_std_function_call(comment, frame)
+
+    def analyze_scanf(self, comment: Comment, frame: lldb.SBFrame) -> str | None:
+        io = self.get_std_function_io()
+
+        if (scanf_format := self.get_std_function_comment(comment).get("std_info", {}).get("format")) is None:
+            sys.exit("format of scanf is not found")
+
+        state, results, errors = self.receive_scanf_input(io, scanf_format, frame)
+
+        return_value = self.execute_std_function_call(comment, frame)
+
+        # 入力した値はscanfの実行後に変数に反映されるので、行の実行後に変数の値とともに送信する
+        if state == "ok":
+            message = (
+                f"values ({', '.join(results)}) were set to stdin !!"
+                if io.is_english else
+                f"値 ({', '.join(results)}) がstdinに入力されました!!"
+            )
+        else:
+            message = (
+                f"values do not match to scanf format \n({errors['mismatch']})"
+                if io.is_english else
+                f"値がscanfのフォーマットに合致しませんでした、、、\n({errors['mismatch']}で合致していません!!)"
+            )
+            if errors["incomplete"]:
+                message += (
+                    f"\fset random values for variables in\n{", ".join(errors["incomplete"])}"
+                    if io.is_english else
+                    f"\f{", ".join(errors["incomplete"])}\nに該当する変数にはランダムな値が設定されます"
+                )
+        io.add_std_function_notification(message)
+
+        return return_value
+
+    def analyze_fopen(self, comment: Comment, frame: lldb.SBFrame) -> str | None:
+        std_info = self.get_std_function_comment(comment).get("std_info", {})
+
+        return_value = self.execute_std_function_call(comment, frame)
+
+        self.get_std_function_io().add_file_info(
+            FileInfo(
+                type = "fopen",
+                address = return_value,
+                filename = std_info.get("filename", ""),
+                varname = std_info.get("varname", "")
+            )
+        )
+        return return_value
+
+    def analyze_fclose(self, comment: Comment, frame: lldb.SBFrame) -> str | None:
+        # 引数のアドレスは呼び出し前に取得しておく
+        file_address = self.get_std_function_arg_results(comment)[0]
+
+        return_value = self.execute_std_function_call(comment, frame)
+
+        self.get_std_function_io().add_file_info(
+            FileInfo(
+                type = "fclose",
+                address = normalize_address(file_address) if file_address is not None else None
+            )
+        )
+        return return_value
+
+    def analyze_malloc(self, comment: Comment, frame: lldb.SBFrame) -> str | None:
+        vartype = self.get_allocation_vartype(comment)
+        size_in_bytes = self.get_std_function_arg_results(comment)[0]
+
+        return_value = self.execute_std_function_call(comment, frame)
+
+        self.get_std_function_io().add_memory_info(
+            MemoryAllocation(
+                type = "malloc",
+                size = self.get_allocation_element_count(frame, size_in_bytes, vartype),
+                vartype = vartype,
+                source_address = None
+            )
+        )
+        return return_value
+
+    def analyze_realloc(self, comment: Comment, frame: lldb.SBFrame) -> str | None:
+        vartype = self.get_allocation_vartype(comment)
+        source_address, size_in_bytes = self.get_std_function_arg_results(comment)[:2]
+
+        return_value = self.execute_std_function_call(comment, frame)
+
+        self.get_std_function_io().add_memory_info(
+            MemoryAllocation(
+                type = "realloc",
+                size = self.get_allocation_element_count(frame, size_in_bytes, vartype),
+                vartype = vartype,
+                source_address = normalize_address(source_address) if source_address is not None else None
+            )
+        )
+        return return_value
+
+    def analyze_free(self, comment: Comment, frame: lldb.SBFrame) -> str | None:
+        # 解放前のアドレスを取得しておく
+        address = self.get_std_function_arg_results(comment)[0]
+        varname = self.get_std_function_arg_raw_operands(comment)[0]
+
+        return_value = self.execute_std_function_call(comment, frame)
+
+        self.get_std_function_io().add_memory_info(
+            MemoryFree(
+                type = "free",
+                varname = varname,
+                address = normalize_address(address) if address is not None else None
+            )
+        )
+        return return_value
+
+    def analyze_strcpy(self, comment: Comment, frame: lldb.SBFrame) -> str | None:
+        destination, original = self.get_std_function_arg_raw_operands(comment)[:2]
+
+        # strcpyはコピー先のアドレスを返すので、そのアドレスからコピーされた文字列を読み取る
+        return_value = self.execute_std_function_call(comment, frame)
+
+        copied_str: str | None = None
+        if return_value is not None:
+            error = lldb.SBError()
+            read_str = get_process_from_thread(get_thread(frame)).ReadCStringFromMemory(int(return_value, 16), 1024, error)
+            if error.Success() and isinstance(read_str, str):
+                copied_str = f'"{read_str}"'
+            else:
+                print(f"[warning] copied string of strcpy is not read: {error.GetCString()}")
+
+        self.get_std_function_io().add_str_info(
+            StrcpyInfo(
+                value = copied_str,
+                original = original,
+                destination = destination
+            )
+        )
+        return return_value
+
+    # 標準ライブラリ関数の呼び出し命令までステップ実行し、呼び出しを実行してその戻り値を取得する (void関数などで取得できない場合はNone)
+    def execute_std_function_call(self, comment: Comment, frame: lldb.SBFrame) -> str | None:
+        func_name = self.get_std_function_comment(comment)["func_name"]
+        thread = get_thread(frame)
+        process = get_process_from_thread(thread)
+        target = get_target(process)
+
+        current_frame = thread.GetFrameAtIndex(0)
+        line = current_frame.GetLineEntry().GetLine()
+        frame_count = thread.GetNumFrames()
+
+        if not (call_addresses := self.get_std_function_call_addresses(target, current_frame, func_name, line)):
+            # インライン展開などで呼び出し命令が存在しない場合は、何も実行せずに戻り値を未取得とする
+            print(f"[warning] call instruction of {func_name} is not found in line {line}, so its return value is not obtained")
+            return None
+
+        for _ in range(MAX_INSTRUCTION_STEPS_TO_STD_FUNCTION_CALL):
+            stepping_frame = thread.GetFrameAtIndex(0)
+            # 行番0はコンパイラが生成した命令なので、同じ行の命令として扱う
+            if thread.GetNumFrames() != frame_count or stepping_frame.GetLineEntry().GetLine() not in (line, 0):
+                sys.exit(f"execution left line {line} before {func_name} was called")
+
+            pc = stepping_frame.GetPC()
+            # 呼び出し命令ではステップオーバーするので、関数の実行が終わった直後で止まる
+            thread.StepInstruction(True)
+
+            if process.GetState() != lldb.eStateStopped:
+                sys.exit(f"process is not stopped after stepping an instruction for {func_name}")
+
+            if pc in call_addresses:
+                break
+        else:
+            sys.exit(f"call instruction of {func_name} was not reached in line {line}")
+
+        frame_after_call = thread.GetFrameAtIndex(0)
+
+        # 呼び出しが行の最後の命令だと、既に次の行の先頭に到達しているので、その後の行単位のステップ実行を行わないようにする
+        if frame_after_call.GetLineEntry().GetLine() not in (line, 0):
+            self.get_std_function_io().mark_line_completed_by_std_function_call()
+
+        return read_return_value_from_register(frame_after_call, comment["expr_type"])
+
+    # 現在の関数内の、指定した行にある指定した関数の呼び出し命令のアドレスを取得する
+    def get_std_function_call_addresses(self, target: lldb.SBTarget, frame: lldb.SBFrame, func_name: str, line: int) -> set[int]:
+        if not (function := frame.GetFunction()).IsValid():
+            return set()
+
+        instructions = function.GetInstructions(target)
+        call_addresses: set[int] = set()
+
+        for i in range(instructions.GetSize()):
+            instruction = instructions.GetInstructionAtIndex(i)
+            address = instruction.GetAddress()
+            if address.GetLineEntry().GetLine() == line and is_call_instruction_to(target, instruction, func_name):
+                call_addresses.add(address.GetLoadAddress(target))
+
+        return call_addresses
+
+    # scanfが読み取れる入力がそろうまで、ゲームから標準入力を受け取ってプログラムの標準入力に渡す
+    def receive_scanf_input(self, io: StandardFunctionIO, scanf_format: str, frame: lldb.SBFrame) -> tuple[Literal["ok", "mismatch"], list[str], dict]:
+        # 前のscanfの入力に対する応答がまだ送信されていない場合、ゲームはその応答を待っているので、入力を待つ前に送信する
+        io.flush_std_function_notifications()
+
+        process = get_process_from_thread(get_thread(frame))
+        error_count = 0
+
+        while True:
+            if (event := io.event_receiver()) is None:
+                continue
+
+            if (new_stdin := event.get('stdin', None)) is None:
+                error_count += 1
+                io.event_sender(
+                    Debugger2GameEvent(
+                        message =
+                            (
+                                f"input values in the format ({scanf_format}) !!"
+                                if io.is_english else
+                                f"値をフォーマット({scanf_format})\nに沿って入力してください!!"
+                            )
+                            if error_count >= 3 else
+                            (
+                                "input values for scanf"
+                                if io.is_english else
+                                "値を入力してください!!"
+                            ),
+                        status = "ng"
+                    )
+                )
+                continue
+
+            state, results, remaining, errors = self.match_scanf(scanf_format, io.stdin_buffer + new_stdin)
+
+            if state == "incomplete":
+                error_count += 1
+                io.event_sender(
+                    Debugger2GameEvent(
+                        message =
+                            (
+                                f"HINT: Missing input ({', '.join(errors['incomplete'])})!! input again !!"
+                                if io.is_english else
+                                f"ヒント: 入力({', '.join(errors['incomplete'])})が足りていません!! もう一度入力してください!!"
+                            )
+                            if error_count >= 3 else
+                            (
+                                "Missing input !! input again !!"
+                                if io.is_english else
+                                "入力が足りていません!! もう一度入力してください!!"
+                            ),
+                        status = "ng"
+                    )
+                )
+                continue
+
+            io.stdin_buffer = remaining
+            process.PutSTDIN(new_stdin)
+            return state, results, errors
+
+    # scanf フォーマット → Python 正規表現パターンの対応表
+    scanf_patterns = {
+        "%d": (r"[-+]?\d+", "符号付き10進整数"),
+        "%i": (r"[-+]?(0[xX][0-9a-fA-F]+|0[0-7]*|\d+)", "符号付き整数(何進数かは自動判定)"),
+        "%u": (r"\d+", "符号なし10進整数"),
+        "%o": (r"[0-7]+", "8進整数"),
+        "%x": (r"[0-9a-f]+", "16進整数(小文字)"),
+        "%X": (r"[0-9A-F]+", "16進整数(大文字)"),
+        "%f": (r"[-+]?\d*(\.\d+)?([eE][-+]?\d+)?", "固定小数点"),
+        "%F": (r"[-+]?\d*(\.\d+)?([eE][-+]?\d+)?", "固定小数点(INF, NANも可)"),
+        "%e": (r"[-+]?\d+(\.\d+)?[eE][-+]?\d+", "指数表記(小文字)"),
+        "%E": (r"[-+]?\d+(\.\d+)?[eE][-+]?\d+", "指数表記(大文字)"),
+        "%g": (r"[-+]?\d+(\.\d+)?([eE][-+]?\d+)?", "固定小数点または指数表記の短い方(小文字)"),
+        "%G": (r"[-+]?\d+(\.\d+)?([eE][-+]?\d+)?", "固定小数点または指数表記の短い方(大文字)"),
+        "%c": (r".", "1文字"),
+        "%s": (r"\S+", "文字列(区切りとなる空白以外)"),
+        "%p": (r"0x[0-9a-fA-F]+", "ポインタ"),
+        "%n": (r"", "出力された文字の個数")
+    }
+
+    @staticmethod
+    def skip_whitespace(text: str, pos: int) -> int:
+        """空白・改行・タブをスキップ"""
+        while pos < len(text) and text[pos].isspace():
+            pos += 1
+        return pos
+
+    # stateは、incomplete, mismatch, okのどれか(これで入力の過不足一致不一致を確認する)
+    # resultsは一致した入力の結果、remaining_textは入力の過分
+    def match_scanf(self, fmt: str, text: str):
+        tokens = re.findall(r"%\*?[diuoxXfFeEgGcspn]", fmt)
+        pos = 0
+        results = []
+
+        for i, token in enumerate(tokens):
+            if token.endswith("c"):
+                pass
+            elif token.endswith("n"):
+                results.append(str(pos))
+                continue
+            else:
+                pos = self.skip_whitespace(text, pos)
+
+            pat = self.scanf_patterns.get(token.lstrip("*"), (None, None))[0]
+            if not pat:
+                raise ValueError(f"Unsupported format specifier: {token}")
+
+            if pos >= len(text):
+                return "incomplete", results, "", {"incomplete": [f'{t}: {self.scanf_patterns.get(t.lstrip("*"), (r"", "不明な指定子"))[1]}' for t in tokens[i:]]}
+
+            regex = re.compile(pat)
+            match = regex.match(text, pos)
+            # mismatchしたらscanfは終了して、mismatch以降の変数にはランダムな値が入るので、解析を終了する
+            if not match:
+                return "mismatch", results, text[pos:], {"mismatch": f'{token}: {self.scanf_patterns[token.lstrip("*")][1]}', "incomplete": [f'{t}: {self.scanf_patterns.get(t.lstrip("*"), (r"", "不明な指定子"))[1]}' for t in tokens[i+1:]]}
+
+            value = match.group(0)
+            # *がつく指定子では変数に代入しない
+            if not token.startswith("%*"):
+                results.append(value)
+            pos = match.end()
+
+        return "ok", results, text[pos:], {}
+
+    def get_std_function_io(self) -> StandardFunctionIO:
+        if (io := DynamicCommentHandler.std_function_io) is None:
+            sys.exit("io for standard library functions is not set")
+        return io
+
+    def get_std_function_comment(self, comment: Comment) -> FunctionComment:
+        func_comment = comment["comment"]
+        if "func_name" not in func_comment or func_comment["is_custom"]:
+            sys.exit("comment of standard library function is required")
+        return func_comment
+
+    def is_std_function_comment(self, expr_id: int) -> bool:
+        func_comment = self.original_comments[expr_id]["comment"]
+        return "func_name" in func_comment and not func_comment["is_custom"]
+
+    # 標準ライブラリ関数の実引数の値を取得する (文字列リテラルなどの埋め込み文字列はそのまま返す)
+    def get_std_function_arg_results(self, comment: Comment) -> list[str | None]:
+        return [
+            arg_expr_part["text"]
+            if "text" in arg_expr_part else
+            self.get_result_by_id(arg_expr_part["expr_id"])
+            for arg_expr_part in self.get_std_function_comment(comment)["expr"]
+        ]
+
+    # 標準ライブラリ関数の実引数の計算式の文字列を取得する
+    def get_std_function_arg_raw_operands(self, comment: Comment) -> list[str]:
+        return [
+            arg_expr_part["text"]
+            if "text" in arg_expr_part else
+            self.get_raw_operand_by_id(arg_expr_part["expr_id"])
+            for arg_expr_part in self.get_std_function_comment(comment)["expr"]
+        ]
+
+    # malloc, reallocで確保したメモリの要素の型 (マップ生成部で、代入先のポインタが指す型が登録されている)
+    def get_allocation_vartype(self, comment: Comment) -> str:
+        func_comment = self.get_std_function_comment(comment)
+        if (vartype := func_comment.get("std_info", {}).get("vartype")) is None:
+            sys.exit(f"element type of memory allocated by {func_comment["func_name"]} is not found")
+        return vartype.strip()
+
+    # 確保したメモリのバイト数を要素数に変換する (要素の型のサイズが取得できない場合はバイト数のまま返す)
+    def get_allocation_element_count(self, frame: lldb.SBFrame, size_in_bytes: str | None, vartype: str) -> str:
+        if size_in_bytes is None:
+            return "?"
+
+        target = get_target(get_process_from_thread(get_thread(frame)))
+        try:
+            size = int(size_in_bytes, 0)
+        except ValueError:
+            print(f"[warning] size \"{size_in_bytes}\" of allocated memory is not an integer")
+            return size_in_bytes
+
+        if (sb_type := resolve_sb_type(target, vartype)) is None or (element_size := sb_type.GetByteSize()) == 0:
+            print(f"[warning] size of type \"{vartype}\" is not found")
+            return str(size)
+
+        return str(size // element_size)
+    # endregion
 
     def check_value_bool(self, value: str | None, frame: lldb.SBFrame) -> bool | None:
         if value is None:
@@ -2611,6 +3143,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             self.process: lldb.SBProcess | None = None
             self.thread: lldb.SBThread | None = None
             self.is_english: bool = args.english
+            DynamicCommentHandler.std_function_io = self
 
         def reset_state(self):
             self.is_end = False
@@ -2619,14 +3152,14 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             self.line_loop_dict_by_frame: list[dict[int, LoopLineInfo]] = [{}]
             self.dynamic_comment_handler_being_checked: list[DynamicCommentHandler] = []
             self.std_messages: list[str] = []
-            self.input_check_num = {}
+            # scanfで読み取られずに標準入力に残っている文字列
             self.stdin_buffer = ""
-            self.file_check_num = {}
             self.file_info_to_send: list[FileInfo] = []
-            self.memory_check_num = {}
             self.memory_info_to_send: list[MemoryAllocation | MemoryFree] = []
-            self.str_check_num = {}
             self.str_info_to_send: list[StrcpyInfo] = []
+            # 行の実行後に送信する、標準ライブラリ関数の実行結果のメッセージ
+            self.std_function_notifications: list[str] = []
+            self.is_line_completed_by_std_function_call = False
             self.skipped_var_declaration_lines: list[str] = []
             self.expr_status_handler_dict_by_frame: list[dict[int, DynamicNonVarStatusHandler]] = [{}]
             self.exprs_by_line: dict[str, NonVarComment] = {}
@@ -2667,6 +3200,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
                     line_number = self.line_data[self.func_name]["start"]
                     self.vars_tracker.start_tracking(self.frame)
+                    self.flush_std_function_notifications()
                     if line_number != self.next_line_number:
                         while line_number != self.next_line_number:
                             self.skipped_var_declaration_lines.append(str(line_number))
@@ -2691,75 +3225,41 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
             self.vars_checker(self.line_number)
 
-        # scanf フォーマット → Python 正規表現パターンの対応表
-        scanf_patterns = {
-            "%d": (r"[-+]?\d+", "符号付き10進整数"),
-            "%i": (r"[-+]?(0[xX][0-9a-fA-F]+|0[0-7]*|\d+)", "符号付き整数(何進数かは自動判定)"),
-            "%u": (r"\d+", "符号なし10進整数"),
-            "%o": (r"[0-7]+", "8進整数"),
-            "%x": (r"[0-9a-f]+", "16進整数(小文字)"),
-            "%X": (r"[0-9A-F]+", "16進整数(大文字)"),
-            "%f": (r"[-+]?\d*(\.\d+)?([eE][-+]?\d+)?", "固定小数点"),
-            "%F": (r"[-+]?\d*(\.\d+)?([eE][-+]?\d+)?", "固定小数点(INF, NANも可)"),
-            "%e": (r"[-+]?\d+(\.\d+)?[eE][-+]?\d+", "指数表記(小文字)"),
-            "%E": (r"[-+]?\d+(\.\d+)?[eE][-+]?\d+", "指数表記(大文字)"),
-            "%g": (r"[-+]?\d+(\.\d+)?([eE][-+]?\d+)?", "固定小数点または指数表記の短い方(小文字)"),
-            "%G": (r"[-+]?\d+(\.\d+)?([eE][-+]?\d+)?", "固定小数点または指数表記の短い方(大文字)"),
-            "%c": (r".", "1文字"),
-            "%s": (r"\S+", "文字列(区切りとなる空白以外)"),
-            "%p": (r"0x[0-9a-fA-F]+", "ポインタ"),
-            "%n": (r"", "出力された文字の個数")
-        }
+        # region 標準ライブラリ関数の解析 (DynamicCommentHandler) のための窓口 (StandardFunctionIO の実装)
+        def add_file_info(self, file_info: FileInfo) -> None:
+            self.file_info_to_send.append(file_info)
 
-        def skip_whitespace(self, text, pos):
-            """空白・改行・タブをスキップ"""
-            while pos < len(text) and text[pos].isspace():
-                pos += 1
-            return pos
+        def add_memory_info(self, memory_info: MemoryAllocation | MemoryFree) -> None:
+            self.memory_info_to_send.append(memory_info)
 
-        def match_scanf(self, fmt: str, text: str):
-            tokens = re.findall(r"%\*?[diuoxXfFeEgGcspn]", fmt)
-            pos = 0
-            results = []
+        def add_str_info(self, str_info: StrcpyInfo) -> None:
+            self.str_info_to_send.append(str_info)
 
-            for i, token in enumerate(tokens):
-                if token.endswith("c"):
-                    pass
-                elif token.endswith("n"):
-                    results.append(str(pos))
-                    continue
-                else:
-                    pos = self.skip_whitespace(text, pos)
+        def add_std_function_notification(self, message: str) -> None:
+            self.std_function_notifications.append(message)
 
-                pat = self.scanf_patterns.get(token.lstrip("*"), (None, None))[0]
-                if not pat:
-                    raise ValueError(f"Unsupported format specifier: {token}")
+        # 標準ライブラリ関数の実行結果(scanfの入力結果など)を、その時点の変数の値とともに送信する
+        def flush_std_function_notifications(self) -> None:
+            while len(self.std_function_notifications):
+                self.event_sender(
+                    Debugger2GameEvent(
+                        message = self.std_function_notifications.pop(0),
+                        status = "ok",
+                        items = self.vars_tracker.get_value()
+                    ),
+                    False
+                )
 
-                if pos >= len(text):
-                    return "incomplete", results, "", {"incomplete": [f'{t}: {self.scanf_patterns.get(t.lstrip("*"), (r"", "不明な指定子"))[1]}' for t in tokens[i:]]}
-                
-                regex = re.compile(pat)
-                match = regex.match(text, pos)
-                # mismatchしたらscanfは終了して、mismatch以降の変数にはランダムな値が入るので、解析を終了する
-                if not match:
-                    return "mismatch", results, text[pos:], {"mismatch": f'{token}: {self.scanf_patterns[token.lstrip("*")][1]}', "incomplete": [f'{t}: {self.scanf_patterns.get(t.lstrip("*"), (r"", "不明な指定子"))[1]}' for t in tokens[i+1:]]}
+        def mark_line_completed_by_std_function_call(self) -> None:
+            self.is_line_completed_by_std_function_call = True
 
-                value = match.group(0)
-                # *がつく指定子では変数に代入しない
-                if not token.startswith("%*"):
-                    results.append(value)
-                pos = match.end()
-
-            return "ok", results, text[pos:], {}
-
-        def is_complete_match(self, fmt: str, text: str):
-            """入力文字列がフォーマット全体に合致するかを確認"""
-            # stateは、incomplete, mismatch, okのどれか(これで入力の過不足一致不一致を確認する)
-            # resultsは一致した入力の結果
-            # remainingは入力の過分
-            state, results, remaining_text, errors = self.match_scanf(fmt, text)
-            return state, results, remaining_text, errors
-
+        # 行単位でステップ実行する (標準ライブラリ関数の呼び出しで既に次の行に到達している場合は実行しない)
+        def step_into_line(self) -> None:
+            if self.is_line_completed_by_std_function_call:
+                self.is_line_completed_by_std_function_call = False
+                return
+            self.thread.StepInto()
+        # endregion
 
         # 初期化されない変数や静的変数はスキップされるので、その変数を後追いで見る
         def check_skipped_var_declarations(self):
@@ -2773,6 +3273,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             # プロセスの状態を更新
             if self.is_end:
                 self.analyze_non_var_expr_comments(is_end = True)
+                self.flush_std_function_notifications()
                 self.get_std_outputs()
                 return
 
@@ -2798,87 +3299,6 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
             self.check_skipped_var_declarations()
                 
-            if str(self.next_line_number) in self.line_data[self.func_crnt_name]["input"] and (self.next_frame_num, self.next_line_number) not in self.input_check_num:
-                self.input_check_num[(self.next_frame_num, self.next_line_number)] = (self.line_data[self.func_crnt_name]["input"][str(self.next_line_number)], -1)
-
-            input_check = None
-            if ((self.next_frame_num, self.next_line_number)) in self.input_check_num:
-                if str(self.input_check_num[(self.next_frame_num, self.next_line_number)][1] + 1) in self.input_check_num[(self.next_frame_num, self.next_line_number)][0]:
-                    input_check = str(self.input_check_num[(self.next_frame_num, self.next_line_number)][1] + 1)
-                self.input_check_num[(self.next_frame_num, self.next_line_number)] = (self.input_check_num[(self.next_frame_num, self.next_line_number)][0], self.input_check_num[(self.next_frame_num, self.next_line_number)][1] + 1)
-
-            # inputが入れられるまで次のstepには行かない
-            if input_check:
-                error_count = 0
-                while True:
-                    if (event := self.event_receiver()) is None:
-                        continue
-
-                    if (new_stdin := event.get('stdin', None)) is not None:
-                        
-                        # ここの引数の型がis_complete_matchと合致するように後で修正する
-                        state, results, remaining, errors = self.is_complete_match(
-                            self.input_check_num[(self.next_frame_num, self.next_line_number)][0][input_check][0], 
-                            self.stdin_buffer + new_stdin
-                        )
-                        
-                        if state == "incomplete":
-                            error_count += 1
-                            self.event_sender(
-                                Debugger2GameEvent(
-                                    message = 
-                                        (
-                                            f"HINT: Missing input ({', '.join(errors['incomplete'])})!! input again !!" 
-                                            if self.is_english else 
-                                            f"ヒント: 入力({', '.join(errors['incomplete'])})が足りていません!! もう一度入力してください!!"
-                                        )
-                                        if error_count >= 3 else
-                                        (
-                                            "Missing input !! input again !!" 
-                                            if self.is_english else 
-                                            "入力が足りていません!! もう一度入力してください!!"
-                                        ),
-                                    status = "ng"
-                                )
-                            )
-                            continue
-                        self.stdin_buffer = remaining
-                        self.process.PutSTDIN(new_stdin)
-                        self.input_check_num[(self.next_frame_num, self.next_line_number)][0][input_check].pop(0)
-                        if len(self.input_check_num[(self.next_frame_num, self.next_line_number)][0][input_check]):
-                            self.event_sender(
-                                Debugger2GameEvent(
-                                    message = "input again for scanf !!" if self.is_english else "次のscanf用に入力してください!!",
-                                    status = "ok"
-                                ), 
-                                False
-                            )
-                        else:
-                            break
-                    else:
-                        error_count += 1
-                        self.event_sender(
-                            Debugger2GameEvent(
-                                message = 
-                                    (
-                                        f"input values in the format ({self.input_check_num[(self.next_frame_num, self.next_line_number)][0][input_check][0]}) !!"
-                                        if self.is_english else
-                                        f"値をフォーマット({self.input_check_num[(self.next_frame_num, self.next_line_number)][0][input_check][0]})\nに沿って入力してください!!"
-                                    ) 
-                                    if error_count >= 3 else
-                                    (
-                                        "input values for scanf" 
-                                        if self.is_english else 
-                                        "値を入力してください!!"
-                                    ),
-                                status = "ng"
-                            )
-                        )
-
-                self.input_check_num[(self.next_frame_num, self.next_line_number)][0].pop(input_check)
-                if len(self.input_check_num[(self.next_frame_num, self.next_line_number)][0]) == 0:
-                    self.input_check_num.pop((self.next_frame_num, self.next_line_number))
-
             if (next_step := self.analyze_non_var_expr_comments()) is not None:
                 return
 
@@ -2890,104 +3310,8 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
                 self.vars_tracker.start_tracking(self.frame)
 
-                ### ここから下の標準関数の解析はdynamic_comment_handlerのset_expr_commentsメソッドで行うことにする(予定)
-                if input_check:
-                    if state == "ok":
-                        self.event_sender(
-                            Debugger2GameEvent(
-                                message = f"values ({', '.join(results)}) were set to stdin !!" if self.is_english else f"値 ({', '.join(results)}) がstdinに入力されました!!",
-                                status = "ok",
-                                items = self.vars_tracker.get_value()
-                            ), 
-                            False
-                        )
-                    elif state == "mismatch":
-                        message = (
-                            f"values do not match to scanf format \n({errors['mismatch']})" 
-                            if self.is_english else 
-                            f"値がscanfのフォーマットに合致しませんでした、、、\n({errors['mismatch']}で合致していません!!)"
-                        )
-                        if errors["incomplete"]:
-                            message += (
-                                f"\fset random values for variables in\n{", ".join(errors["incomplete"])}" 
-                                if self.is_english else 
-                                f"\f{", ".join(errors["incomplete"])}\nに該当する変数にはランダムな値が設定されます"
-                            )
-
-                        self.event_sender(
-                            Debugger2GameEvent(
-                                message = message,
-                                status = "ok",
-                                items = self.vars_tracker.get_value()
-                            ),
-                            False
-                        )
-                
-                # fopen, fclose
-                if str(self.line_number) in self.line_data[self.func_name]["file"] and (self.frame_num, self.line_number) not in self.file_check_num:
-                    self.file_check_num[(self.frame_num, self.line_number)] = (self.line_data[self.func_name]["file"][str(self.line_number)], -1)
-
-                if (self.frame_num, self.line_number) in self.file_check_num:
-                    self.file_check_num[(self.frame_num, self.line_number)] = (self.file_check_num[(self.frame_num, self.line_number)][0], self.file_check_num[(self.frame_num, self.line_number)][1] + 1)
-                    if str(self.file_check_num[(self.frame_num, self.line_number)][1]) in self.file_check_num[(self.frame_num, self.line_number)][0]:
-                        file_check = str(self.file_check_num[(self.frame_num, self.line_number)][1])
-                        for file_info in self.file_check_num[(self.frame_num, self.line_number)][0][file_check]:
-                            file_info["address"] = evaluate_expression(self.frame, file_info["varname"])
-                            self.file_info_to_send.append(file_info)
-                        self.file_check_num[(self.frame_num, self.line_number)][0].pop(file_check)
-                        if len(self.file_check_num[(self.frame_num, self.line_number)][0]) == 0:
-                            self.file_check_num.pop((self.frame_num, self.line_number))
-
-                # malloc, realloc, free
-                if str(self.line_number) in self.line_data[self.func_name]["memory"] and (self.frame_num, self.line_number) not in self.memory_check_num:
-                    self.memory_check_num[(self.frame_num, self.line_number)] = (self.line_data[self.func_name]["memory"][str(self.line_number)], -1)
-
-                if (self.frame_num, self.line_number) in self.memory_check_num:
-                    self.memory_check_num[(self.frame_num, self.line_number)] = (self.memory_check_num[(self.frame_num, self.line_number)][0], self.memory_check_num[(self.frame_num, self.line_number)][1] + 1)
-                    if str(self.memory_check_num[(self.frame_num, self.line_number)][1]) in self.memory_check_num[(self.frame_num, self.line_number)][0]:
-                        memory_check = str(self.memory_check_num[(self.frame_num, self.line_number)][1])
-                        for memory_info in self.memory_check_num[(self.frame_num, self.line_number)][0][memory_check]:
-                            if memory_info["type"] in ["malloc", "realloc"]:
-                                self.memory_info_to_send.append(
-                                    {
-                                        "type": memory_info["type"], 
-                                        "size": evaluate_expression(self.frame, f"{memory_info["size"]} / sizeof({memory_info["vartype"]})"), 
-                                        "vartype": memory_info["vartype"], 
-                                        "source_address": memory_info.get("source_address", None)
-                                    }
-                                )
-                                # self.memory_info_to_send.append({"type": memory_info["type"], "varname": memory_info["varname"], "size": evaluate_expression(self.frame, f"{memory_info["size"]} / sizeof({memory_info["vartype"]})"), "vartype": memory_info["vartype"], "address": evaluate_expression(self.frame, memory_info["varname"]), "source_address": memory_info.get("source_address", None)})
-                            else:
-                                self.memory_info_to_send.append(
-                                    {
-                                        "type": memory_info["type"], 
-                                        "varname": memory_info["varname"], 
-                                        "address": evaluate_expression(self.frame, memory_info["varname"])
-                                    }
-                                )
-                        self.memory_check_num[(self.frame_num, self.line_number)][0].pop(memory_check)
-                        if len(self.memory_check_num[(self.frame_num, self.line_number)][0]) == 0:
-                            self.memory_check_num.pop((self.frame_num, self.line_number))
-
-                # strcpy
-                if str(self.line_number) in self.line_data[self.func_name]["string"] and (self.frame_num, self.line_number) not in self.str_check_num:
-                    self.str_check_num[(self.frame_num, self.line_number)] = (self.line_data[self.func_name]["string"][str(self.line_number)], -1)
-
-                if (self.frame_num, self.line_number) in self.str_check_num:
-                    self.str_check_num[(self.frame_num, self.line_number)] = (self.str_check_num[(self.frame_num, self.line_number)][0], self.str_check_num[(self.frame_num, self.line_number)][1] + 1)
-                    if str(self.str_check_num[(self.frame_num, self.line_number)][1]) in self.str_check_num[(self.frame_num, self.line_number)][0]:
-                        str_check = str(self.str_check_num[(self.frame_num, self.line_number)][1])
-                        for str_info in self.str_check_num[(self.frame_num, self.line_number)][0][str_check]:
-                            self.str_info_to_send.append(
-                                StrcpyInfo(
-                                    value = evaluate_expression(self.frame, str_info["original"]),
-                                    original = str_info["original"],
-                                    destination = str_info["destination"]
-                                )
-                            )
-                        self.str_check_num[(self.frame_num, self.line_number)][0].pop(str_check)
-                        if len(self.str_check_num[(self.frame_num, self.line_number)][0]) == 0:
-                            self.str_check_num.pop((self.frame_num, self.line_number))
+                # 実行した行で呼び出された標準ライブラリ関数の結果(scanfの入力結果など)を送信する
+                self.flush_std_function_notifications()
             else:
                 self.is_end = True
                 self.line_number = self.next_line_number
@@ -3364,7 +3688,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 if is_end:
                     sys.exit("main return statement is not found")
                 
-                self.thread.StepInto()
+                self.step_into_line()
                 return None
 
             # 繰り返し文は戻ってくる毎に再利用されるので、前回の解析結果がまだ残っている場合は初期化する
@@ -3389,7 +3713,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 else:
                     # StepIntoの後に解析してしまうと副作用前の計算結果を解析できなくなってしまうので先に解析する
                     expr_status_handler.analyze_comment(self.frame)
-                    self.thread.StepInto()
+                    self.step_into_line()
             
             # ここでswitch文の下処理(defaultの場合)を行う
             if isinstance(expr_status_handler, SwitchStatusHandler):

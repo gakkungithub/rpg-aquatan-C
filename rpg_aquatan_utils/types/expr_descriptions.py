@@ -77,6 +77,20 @@ class FunctionComment(TypedDict):
     is_custom: bool
     description: list[TextPart | ExprIdPart]
     expr: list[TextPart | ExprIdPart]
+    # 標準ライブラリ関数の動的解析に必要な情報 (標準ライブラリ関数かつ情報がある場合のみ)
+    std_info: NotRequired[StandardFunctionInfo]
+
+class StandardFunctionInfo(TypedDict, total=False):
+    # scanfのフォーマット文字列 (ダブルクォート込み)
+    format: str
+    # fopenで開くファイル名 (ダブルクォート込み)
+    filename: str
+    # fopenの戻り値の代入先の変数名
+    varname: str
+    # malloc, reallocの戻り値の代入先のポインタが指す型
+    vartype: str
+    # malloc, reallocのサイズ引数の文字列
+    size: str
 
 class Comment(TypedDict):
     id: int

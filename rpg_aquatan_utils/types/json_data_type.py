@@ -212,26 +212,30 @@ class ExecutionAndResult(TypedDict):
     result: str | None
 
 class FileInfo(TypedDict):
-    address: str
+    type: Literal["fopen", "fclose"]
+    address: str | None
+    # fopenの場合のみ
+    filename: NotRequired[str]
+    varname: NotRequired[str]
 
 class MemoryAllocation(TypedDict):
     type: Literal["malloc", "realloc"]
     size: str
     vartype: str
-    # ここは今後直す必要がある (アドレスを取得するために)
-    source_address: TextPart | ExprIdPart | None
+    # reallocの場合のみ、元のメモリのアドレス
+    source_address: str | None
 
 class MemoryFree(TypedDict):
     type: Literal["free"]
     varname: str
-    address: str
+    address: str | None
 
 class StrcpyInfo(TypedDict):
+    # コピーされた文字列 (ダブルクォート込み)
     value: str | None
-    # ここは今後直す必要がある (アドレスを取得するために)
-    original: TextPart | ExprIdPart
-    # ここは今後直す必要がある (アドレスを取得するために)
-    destination: TextPart | ExprIdPart
+    # コピー元とコピー先の計算式の文字列
+    original: str
+    destination: str
 
 class Game2DebuggerEvent(TypedDict):
     stdin: NotRequired[str]
