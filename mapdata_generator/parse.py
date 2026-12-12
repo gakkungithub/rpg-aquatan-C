@@ -533,7 +533,7 @@ class AST2Flowchart:
                 self.create_room_size_estimate(nodeID)
 
                 self.func_info_dict[self.scanning_func].args = [
-                    VarInfo(var_node = self.create_var_node(arg_name, self.get_var_type_info(arg_type)), start = arg_lines[0], end = arg_lines[1])
+                    VarInfo(var_node = self.create_var_node(arg_name, self.get_param_type_info(arg_type)), start = arg_lines[0], end = arg_lines[1])
                     for (arg_name, arg_type, arg_lines) in arg_list
                 ]
 
@@ -769,6 +769,26 @@ class AST2Flowchart:
     def get_expr_type_spelling(self, cursor: ci.Cursor):
         return self.get_type_spelling(self.get_cursor_type(self.unwrap_unexposed(cursor)))
 
+    def get_param_type_info(self, param_type: ci.Type) -> TypeInfo:
+        """
+        関数の引数の型情報を返す。
+        C言語では引数の配列型 (例: int a[], int m[][4]) は要素へのポインタ型 (int *, int (*)[4]) として扱われるが、
+        libclangは宣言どおりの配列型を返すため、ここでポインタ型に置き換える
+        """
+        if param_type.kind not in (ci.TypeKind.CONSTANTARRAY, ci.TypeKind.INCOMPLETEARRAY, ci.TypeKind.VARIABLEARRAY, ci.TypeKind.DEPENDENTSIZEDARRAY):
+            return self.get_var_type_info(param_type)
+
+        elem_type = param_type.get_array_element_type()
+        elem_spelling = self.get_type_spelling(elem_type)
+        # 要素が配列なら「int (*)[4]」、それ以外なら「int *」の形にする
+        if '[' in elem_spelling:
+            index = elem_spelling.index('[')
+            spelling = f"{elem_spelling[:index].rstrip()} (*){elem_spelling[index:]}"
+        else:
+            spelling = f"{elem_spelling} *"
+
+        return PointerTypeInfo(kind = "pointer", type = spelling, children = self.get_var_type_info(elem_type))
+
     # 変数の型情報を取得する
     def get_var_type_info(self, var_type: ci.Type) -> TypeInfo:
         """
@@ -910,7 +930,7 @@ class AST2Flowchart:
             # 引数 (プロトタイプのない関数型(例: int f())は引数の型情報を持たない)
             if var_type.kind == ci.TypeKind.FUNCTIONPROTO:
                 for i, arg_type in enumerate(var_type.argument_types()):
-                    children[f"arg{i}"] = self.get_var_type_info(arg_type)
+                    children[f"arg{i}"] = self.get_param_type_info(arg_type)
 
             return FunctionTypeInfo(kind = "function", type = self.get_type_spelling(var_type), children = children)
         # elaborated type (ラッパー型で、内部に実体型を持つ)
