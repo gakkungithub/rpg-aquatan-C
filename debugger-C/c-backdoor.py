@@ -10,10 +10,9 @@ import threading
 import socket
 import json
 import tempfile
-from collections import Counter
 import re
 import random
-from typing import TypedDict, NotRequired, Protocol
+from typing import TypedDict, Protocol
 from collections.abc import Sequence, Callable
 
 sys.path.append(os.path.dirname(os.path.dirname(__file__)))
@@ -27,7 +26,7 @@ DATA_DIR = BASE_DIR + "/mapdata"
 CONTINUE = 1
 PROGRESS = 0
 
-# ループ処理の開始地点から終了地点を登録するクラス 
+# ループ処理の開始地点から終了地点を登録するクラス
 # ループスキップ処理の判断の際に用いる
 class LoopLineInfo(TypedDict):
     type: Literal["while", "do_while", "for"]
@@ -114,10 +113,10 @@ def get_var_address(value: lldb.SBValue):
 
     if address == lldb.LLDB_INVALID_ADDRESS:
         return None
-    
+
     if not isinstance(address, int):
         return None
-    
+
     return address
 
 def read_char_value_from_var_address(process: lldb.SBProcess, addr: int, full_name: str, indent: str | None = None):
@@ -138,11 +137,7 @@ def read_char_value_from_var_address(process: lldb.SBProcess, addr: int, full_na
     print(f'{indent}→ {full_name} points to string: "{value}"')
     return value
 
-type_info = {
-    "int": ("i", 4),
-    "float": ("f", 4),
-    "double": ("d", 8)
-}
+type_info = {"int": ("i", 4), "float": ("f", 4), "double": ("d", 8)}
 
 def read_value_from_var_address(process: lldb.SBProcess, type_name: Literal["int", "float", "double"], addr: int, full_name: str, indent: str | None = None) -> int | float | None:
     '''
@@ -269,10 +264,7 @@ def is_call_instruction_to(target: lldb.SBTarget, instruction: lldb.SBInstructio
             return True
 
     # アドレスからシンボルを解決できない場合は、逆アセンブラのコメント ("symbol stub for: scanf" など) から判定する
-    return any(
-        normalize_function_symbol_name(token) == func_name
-        for token in re.findall(r"[A-Za-z_][\w$]*", instruction.GetComment(target) or "")
-    )
+    return any(normalize_function_symbol_name(token) == func_name for token in re.findall(r"[A-Za-z_][\w$]*", instruction.GetComment(target) or ""))
 
 # 型名の文字列 ("int", "FILE *" など) からSBTypeを取得する
 def resolve_sb_type(target: lldb.SBTarget, type_name: str) -> lldb.SBType | None:
@@ -376,8 +368,8 @@ class DynamicCommentHandler:
         # 解析前のコメント (副作用演算子の部分計算のコメントを取得する際に、途中式の親子関係をたどるのに用いる)
         self.original_comments = comments
 
-        # a + b (=9) のような、途中式(comment)の結果を記録する 
-        self.result_by_id: list[str | None] = [None] * len(comments) 
+        # a + b (=9) のような、途中式(comment)の結果を記録する
+        self.result_by_id: list[str | None] = [None] * len(comments)
         # 「aとbをかけます」のような、説明文をidごとに記録する
         self.comment_by_id: list[str | Comment] = comments.copy()
         # a[i] = a[1] のような、計算用の文字列を取得する (side_effect_valuesへの登録に用いる)
@@ -402,12 +394,12 @@ class DynamicCommentHandler:
 
             if "func_name" in expr_description:
                 arg_list = [
-                    arg_expr_part["text"] 
-                    if "text" in arg_expr_part else 
-                    raw_operand_list[arg_expr_part["expr_id"]] 
+                    arg_expr_part["text"]
+                    if "text" in arg_expr_part else
+                    raw_operand_list[arg_expr_part["expr_id"]]
                     for arg_expr_part in expr_description["expr"]
                 ]
-                
+
                 raw_operand_list.append(f"{expr_description["func_name"]}({','.join(arg_list)})")
             else:
                 raw_operand_parts_list: list[str] = []
@@ -423,7 +415,7 @@ class DynamicCommentHandler:
                         if "is_front_operator" in expr_part:
                             expr_str_base = (
                                 f"{expr_part["operator"]}{raw_operand_list[expr_part["operand_id"]]}" # 前置
-                                if expr_part["is_front_operator"] else 
+                                if expr_part["is_front_operator"] else
                                 f"{raw_operand_list[expr_part["operand_id"]]}{expr_part["operator"]}" # 後置
                             )
                         else:
@@ -440,7 +432,7 @@ class DynamicCommentHandler:
                         self.expr_id_w_one_category_or_macro.add(comment["id"])
 
                 raw_operand_list.append(" ".join(raw_operand_parts_list))
-        
+
         return raw_operand_list
 
     # 変数そのものの文字列を取得する (self.get_raw_operand内にて)
@@ -455,9 +447,9 @@ class DynamicCommentHandler:
         else: # array
             # 計算結果を含めていない、計算式の文字列
             reference_index_base_list: list[str] = [
-                f"[{raw_operand_by_id[index_part["expr_id"]]}]" 
-                if "expr_id" in index_part else 
-                f"[{index_part["text"]}]" 
+                f"[{raw_operand_by_id[index_part["expr_id"]]}]"
+                if "expr_id" in index_part else
+                f"[{index_part["text"]}]"
                 for index_part in expr_part["indexes"]
             ]
             array_base = self.get_raw_reference_operand(expr_part["parent"], raw_operand_by_id)
@@ -466,7 +458,7 @@ class DynamicCommentHandler:
 
     def set_expr_comments(self, frame: lldb.SBFrame):
         self.current_function_comment = None
-        
+
         while self.index_scanned_currently < len(self.comment_by_id):
             comment = self.comment_by_id[self.index_scanned_currently]
 
@@ -541,11 +533,7 @@ class DynamicCommentHandler:
                             value = side_effect_value["current_value_str"]
                         else:
                             value = evaluate_expression(frame, reference_description_base)
-                        description_parts_list.append(
-                            f"{reference_description}(={value})"
-                            if value is not None else
-                            reference_description
-                        )
+                        description_parts_list.append(f"{reference_description}(={value})" if value is not None else reference_description)
                     elif "text" in expr_part:
                         description_parts_list.append(expr_part["text"])
                     elif "macro" in expr_part: # 今はスカラー値のみを考えるが、後々、関数やifdefも考えられると良いかも
@@ -761,7 +749,6 @@ class DynamicCommentHandler:
                 else:
                     self.comment_by_id[self.index_scanned_currently] = f'{expr_to_show}: {description}'
 
-            # print(operand)
             self.operand_by_id[self.index_scanned_currently] = operand
 
             # 副作用演算子の途中式の子孫は全て解析済みなので、ここでその部分計算のコメントを登録する
@@ -826,11 +813,7 @@ class DynamicCommentHandler:
 
         # 入力した値はscanfの実行後に変数に反映されるので、行の実行後に変数の値とともに送信する
         if state == "ok":
-            message = (
-                f"values ({', '.join(results)}) were set to stdin !!"
-                if io.is_english else
-                f"値 ({', '.join(results)}) がstdinに入力されました!!"
-            )
+            message = (f"values ({', '.join(results)}) were set to stdin !!" if io.is_english else f"値 ({', '.join(results)}) がstdinに入力されました!!")
         else:
             message = (
                 f"values do not match to scanf format \n({errors['mismatch']})"
@@ -853,12 +836,7 @@ class DynamicCommentHandler:
         return_value = self.execute_std_function_call(comment, frame)
 
         self.get_std_function_io().add_file_info(
-            FileInfo(
-                type = "fopen",
-                address = return_value,
-                filename = std_info.get("filename", ""),
-                varname = std_info.get("varname", "")
-            )
+            FileInfo(type = "fopen", address = return_value, filename = std_info.get("filename", ""), varname = std_info.get("varname", ""))
         )
         return return_value
 
@@ -869,10 +847,7 @@ class DynamicCommentHandler:
         return_value = self.execute_std_function_call(comment, frame)
 
         self.get_std_function_io().add_file_info(
-            FileInfo(
-                type = "fclose",
-                address = normalize_address(file_address) if file_address is not None else None
-            )
+            FileInfo(type = "fclose", address = normalize_address(file_address) if file_address is not None else None)
         )
         return return_value
 
@@ -916,11 +891,7 @@ class DynamicCommentHandler:
         return_value = self.execute_std_function_call(comment, frame)
 
         self.get_std_function_io().add_memory_info(
-            MemoryFree(
-                type = "free",
-                varname = varname,
-                address = normalize_address(address) if address is not None else None
-            )
+            MemoryFree(type = "free", varname = varname, address = normalize_address(address) if address is not None else None)
         )
         return return_value
 
@@ -939,13 +910,7 @@ class DynamicCommentHandler:
             else:
                 print(f"[warning] copied string of strcpy is not read: {error.GetCString()}")
 
-        self.get_std_function_io().add_str_info(
-            StrcpyInfo(
-                value = copied_str,
-                original = original,
-                destination = destination
-            )
-        )
+        self.get_std_function_io().add_str_info(StrcpyInfo(value = copied_str, original = original, destination = destination))
         return return_value
 
     # 標準ライブラリ関数の呼び出し命令までステップ実行し、呼び出しを実行してその戻り値を取得する (void関数などで取得できない場合はNone)
@@ -1023,17 +988,9 @@ class DynamicCommentHandler:
                 io.event_sender(
                     Debugger2GameEvent(
                         message =
-                            (
-                                f"input values in the format ({scanf_format}) !!"
-                                if io.is_english else
-                                f"値をフォーマット({scanf_format})\nに沿って入力してください!!"
-                            )
+                            (f"input values in the format ({scanf_format}) !!" if io.is_english else f"値をフォーマット({scanf_format})\nに沿って入力してください!!")
                             if error_count >= 3 else
-                            (
-                                "input values for scanf"
-                                if io.is_english else
-                                "値を入力してください!!"
-                            ),
+                            ("input values for scanf" if io.is_english else "値を入力してください!!"),
                         status = "ng"
                     )
                 )
@@ -1052,11 +1009,7 @@ class DynamicCommentHandler:
                                 f"ヒント: 入力({', '.join(errors['incomplete'])})が足りていません!! もう一度入力してください!!"
                             )
                             if error_count >= 3 else
-                            (
-                                "Missing input !! input again !!"
-                                if io.is_english else
-                                "入力が足りていません!! もう一度入力してください!!"
-                            ),
+                            ("Missing input !! input again !!" if io.is_english else "入力が足りていません!! もう一度入力してください!!"),
                         status = "ng"
                     )
                 )
@@ -1254,7 +1207,7 @@ class DynamicCommentHandler:
                 sys.exit("invalid dereferenced SBValue is found")
 
         return str(hex(pointee.GetValueAsUnsigned())), True
-    
+
     def get_result_by_id(self, index: int = -1):
         if index >= len(self.result_by_id):
             sys.exit("error in id number for getting expression result")
@@ -1379,11 +1332,7 @@ class DynamicCommentHandler:
         if not element_type.IsValid() or base_address == lldb.LLDB_INVALID_ADDRESS:
             return None
 
-        element_value = sb_value.CreateValueFromAddress(
-            f"[{index}]",
-            base_address + index * element_type.GetByteSize(),
-            element_type
-        )
+        element_value = sb_value.CreateValueFromAddress(f"[{index}]", base_address + index * element_type.GetByteSize(), element_type)
         return element_value if is_available_sb_value(element_value) else None
     # endregion
 
@@ -1408,11 +1357,7 @@ class DynamicCommentHandler:
 
         operand_address = lldb.SBAddress(int(operand_address_str, 16), target)
 
-        sb_value = target.CreateValueFromAddress(
-            "value",
-            operand_address,
-            sb_type
-        )
+        sb_value = target.CreateValueFromAddress("value", operand_address, sb_type)
 
         if not (isinstance(sb_value, lldb.SBValue) and sb_value.IsValid()):
             sys.exit(f"value is not found at address {operand_address_str}")
@@ -1443,7 +1388,6 @@ class DynamicCommentHandler:
         return result_in_bool
 
     # ゲーム上で表示するための解析済みのコメントを取得する
-    # self.expr_id_w_one_category_or_macro
     def get_str_of_analyzed_comments(self, is_completed: bool = True) -> str:
         # 全て解析済みなら、全ての解析済みコメントがstrであることを確認する
         if is_completed:
@@ -1532,7 +1476,7 @@ class DynamicNonVarStatusHandler:
 
     def get_next_function(self) -> tuple[DynamicCommentHandler, int] | None:
         return None
-    
+
     def get_skipped_functions(self) -> list[list[str]] | None:
         return None
 
@@ -1556,12 +1500,7 @@ class IfStatusHandler(DynamicNonVarStatusHandler):
         偽となった条件の副作用は、次の条件の行に進んだ時点でLLDB上で実行済みとなるため、次の条件の解析では参照しない
         また、値が変わった変数として送信されるのは最後に評価した条件の行の実行による変化のみなので、その条件の副作用値だけを照合に用いる
         '''
-        self.dynamic_conditions = [
-            DynamicCommentHandler(
-                comments = if_condition_comment["comments"]
-            ) 
-            for if_condition_comment in conditions
-        ]
+        self.dynamic_conditions = [DynamicCommentHandler(comments = if_condition_comment["comments"]) for if_condition_comment in conditions]
         self.scanning_condition_index: int = 0
         # (条件文のインデックス, 条件文の行番)のタプルを取得し、self.check_conditionsで合致するかを確認する
         self.true_condition: tuple[int, int] | None = None
@@ -1575,12 +1514,12 @@ class IfStatusHandler(DynamicNonVarStatusHandler):
 
         if dynamic_comment_handler.current_function_comment is not None:
             return
-        
+
         # まずは解析
         if dynamic_comment_handler.set_expr_comments(frame):
             # 解析が途中で終了する = 自作関数が現れた → ひとまずは解析を終了する
             return
-        
+
         # 解析終了 → 本条件の値の真偽値を取得し、その結果をresultsに格納する
         # 条件がTrueならそれ以降の条件は確認しない
         if dynamic_comment_handler.get_result_in_bool(frame) is True:
@@ -1599,32 +1538,25 @@ class IfStatusHandler(DynamicNonVarStatusHandler):
         return self.dynamic_conditions[self.scanning_condition_index], self.scanning_condition_index
 
     def get_skipped_functions(self):
-        return [
-            dynamic_comment_handler.skipped_function_list 
-            for dynamic_comment_handler in self.dynamic_conditions
-        ]
+        return [dynamic_comment_handler.skipped_function_list for dynamic_comment_handler in self.dynamic_conditions]
 
     def get_side_effect_values(self):
         if self.true_condition is None:
             return {}
         # 全ての条件が偽(true_condition[0] == -1)の場合は、最後の条件が最後に評価された条件となる
         return self.dynamic_conditions[self.true_condition[0]].side_effect_values
-    
+
     def check_conditions(self, send_event: Debugger2GameEvent, true_condition_index: int):
         if true_condition_index < -1 or len(self.conditions) <= true_condition_index:
             sys.exit(f"a given true condition index has to between -1 and {len(self.conditions)}")
 
         if self.true_condition is None:
             return "next_function"
-            
+
         if self.true_condition[0] != true_condition_index:
             return "incorrect"
 
-        condition_count = (
-            len(self.dynamic_conditions)
-            if true_condition_index == -1
-            else true_condition_index + 1
-        )
+        condition_count = (len(self.dynamic_conditions) if true_condition_index == -1 else true_condition_index + 1)
 
         send_event["analyzed_comments"] = AnalyzedComments(
             type = "if",
@@ -1634,7 +1566,7 @@ class IfStatusHandler(DynamicNonVarStatusHandler):
                     execution=dynamic_comment_handler.get_str_of_analyzed_comments(),
                     result=(
                         f"so, the {i+1}th condition is {'True' if i == true_condition_index else 'False'}"
-                        if self.is_english else 
+                        if self.is_english else
                         f"ゆえに、{i+1}番目の条件は{'真' if i == true_condition_index else '偽'}です"
                     )
                 )
@@ -1668,21 +1600,12 @@ class IfStatusHandler(DynamicNonVarStatusHandler):
                 execution = dynamic_comment_handler.get_str_of_analyzed_comments()
                 result = f"so, the {i+1}th condition is False" if self.is_english else f"ゆえに、{i+1}番目の条件は偽です"
 
-            comments.append(
-                ExecutionAndResult(
-                    execution = execution,
-                    result = result
-                )
-            )
+            comments.append(ExecutionAndResult(execution = execution, result = result))
 
             if is_scanning_currently:
                 break
 
-        return AnalyzedComments(
-            type = "if",
-            line = self.line,
-            comments = comments
-        )
+        return AnalyzedComments(type = "if", line = self.line, comments = comments)
 
 
 class WhileStatusHandler(DynamicNonVarStatusHandler):
@@ -1710,7 +1633,7 @@ class WhileStatusHandler(DynamicNonVarStatusHandler):
 
     def get_skipped_functions(self):
         return [self.dynamic_condition.skipped_function_list]
-    
+
     def check_condition(self, send_event: Debugger2GameEvent, condition: bool):
         if self.result is None:
             return "next_function"
@@ -1747,16 +1670,7 @@ class WhileStatusHandler(DynamicNonVarStatusHandler):
             execution = self.dynamic_condition.get_str_of_analyzed_comments()
             result = f"so, the condition is {"True" if self.result else "False"}" if self.is_english else f"ゆえに、{"真" if self.result else "偽"}です"
 
-        return AnalyzedComments(
-            type = "while",
-            line = self.line,
-            comments = [
-                ExecutionAndResult(
-                    execution = execution,
-                    result = result
-                )
-            ]
-        )
+        return AnalyzedComments(type = "while", line = self.line, comments = [ExecutionAndResult(execution = execution, result = result)])
 
 
 class DoWhileInitializerStatusHandler(DynamicNonVarStatusHandler):
@@ -1764,16 +1678,6 @@ class DoWhileInitializerStatusHandler(DynamicNonVarStatusHandler):
         super().__init__(line, is_english)
 
     def check_arrival(self, send_event: Debugger2GameEvent):
-        # send_event["analyzed_comments"] = AnalyzedComments(
-        #     type = "do_while",
-        #     line = self.line,
-        #     comments = [
-        #         ExecutionAndResult(
-        #             execution = "the first do-while loop begins" if self.is_english else "do while文の最初の繰り返しが始まります",
-        #             result = None
-        #         )
-        #     ]
-        # )
         send_event["analyzed_comments"] = None
         return "correct"
 
@@ -1803,7 +1707,7 @@ class DoWhileStatusHandler(DynamicNonVarStatusHandler):
 
     def get_skipped_functions(self):
         return [self.dynamic_condition.skipped_function_list]
-    
+
     def check_condition(self, send_event: Debugger2GameEvent, condition: bool):
         if self.result is None:
             return "next_function"
@@ -1840,16 +1744,7 @@ class DoWhileStatusHandler(DynamicNonVarStatusHandler):
             execution = self.dynamic_condition.get_str_of_analyzed_comments()
             result = f"so, the condition is {"True" if self.result else "False"}" if self.is_english else f"ゆえに、{"真" if self.result else "偽"}です"
 
-        return AnalyzedComments(
-            type = "do_while",
-            line = self.line,
-            comments = [
-                ExecutionAndResult(
-                    execution = execution,
-                    result = result
-                )
-            ]
-        )
+        return AnalyzedComments(type = "do_while", line = self.line, comments = [ExecutionAndResult(execution = execution, result = result)])
 
 
 class ForStatusHandler(DynamicNonVarStatusHandler):
@@ -1860,24 +1755,18 @@ class ForStatusHandler(DynamicNonVarStatusHandler):
         self.side_effect_values: dict[str, SideEffectValue] = {}
         self.initializer = ForInitializerStatus(
             expr = initializer,
-            dynamic_expr = DynamicCommentHandler(
-                comments = initializer,
-                side_effect_values = self.side_effect_values
-            ),
+            dynamic_expr = DynamicCommentHandler(comments = initializer, side_effect_values = self.side_effect_values),
         ) if (initializer := expr.get("initializer", None)) is not None else None
-        
-        # self.required_var_list = [
-        #     (var_info["varNode"]["name"], line) 
+
         #     for var_info in var_initializer
-        # ] if (var_initializer := expr.get("var_initializer", None)) is not None else None
         self.required_var_list: list[tuple[str, int]] | None = None
-        
+
         self.condition = ForConditionStatus(
             expr = expr["condition"],
             dynamic_expr = DynamicCommentHandler(
                 comments = condition,
                 side_effect_values = self.side_effect_values
-            ) if len(condition := expr["condition"]) else None, 
+            ) if len(condition := expr["condition"]) else None,
             result = None,
             is_check_completed = False
         )
@@ -1897,7 +1786,7 @@ class ForStatusHandler(DynamicNonVarStatusHandler):
             if self.initializer is not None:
                 if self.required_var_list is not None:
                     sys.exit("variable initializer cannot be mixed with normal initializer")
-                
+
                 dynamic_comment_handler = self.initializer["dynamic_expr"]
                 if (dynamic_comment_handler.set_expr_comments(frame)):
                     return
@@ -1909,7 +1798,7 @@ class ForStatusHandler(DynamicNonVarStatusHandler):
                 if self.initializer is not None:
                     sys.exit("normal initializer cannot be mixed with variable initializer")
                 return
-            
+
             if (dynamic_comment_handler := self.condition["dynamic_expr"]):
                 if dynamic_comment_handler.set_expr_comments(frame):
                     return
@@ -1923,14 +1812,11 @@ class ForStatusHandler(DynamicNonVarStatusHandler):
         else:
             if self.initializer is not None or self.required_var_list is not None:
                 sys.exit("initializer or var_initializer have to be already done")
-            
+
             if self.change is not None:
                 # 戻ってきた直後には更新式がないので生成する
                 if self.change["dynamic_expr"] is None:
-                    self.change["dynamic_expr"] = DynamicCommentHandler(
-                        comments = self.change["expr"],
-                        side_effect_values = self.side_effect_values
-                    )
+                    self.change["dynamic_expr"] = DynamicCommentHandler(comments = self.change["expr"], side_effect_values = self.side_effect_values)
 
                 dynamic_comment_handler = self.change["dynamic_expr"]
                 if dynamic_comment_handler.set_expr_comments(frame):
@@ -1939,11 +1825,11 @@ class ForStatusHandler(DynamicNonVarStatusHandler):
                 for value in dynamic_comment_handler.side_effect_values.values():
                     value["current_value_str"] = value["result_value_str"]
                     value["result_value_str"] = None
-            
+
             if (dynamic_comment_handler := self.condition["dynamic_expr"]):
                 if dynamic_comment_handler.set_expr_comments(frame):
                     return
-                
+
                 self.condition["result"] = dynamic_comment_handler.get_result_in_bool(frame)
             else:
                 self.condition["result"] = True
@@ -1977,13 +1863,13 @@ class ForStatusHandler(DynamicNonVarStatusHandler):
         if execution_info["type"] == "for":
             if self.initializer is not None or self.required_var_list is not None:
                 return "incorrect"
-            
+
             if self.change is not None and self.change["dynamic_expr"] is not None:
                 return "incorrect"
-            
+
             if (result := self.condition["result"]) is None:
                 return "next_function"
-            
+
             if result is not execution_info["condition"]:
                 return "incorrect"
 
@@ -1997,10 +1883,10 @@ class ForStatusHandler(DynamicNonVarStatusHandler):
         elif execution_info["type"] == "for_initializer":
             if self.initializer is None:
                 return "incorrect"
-            
+
             if self.initializer["dynamic_expr"].current_function_comment is not None:
                 return "next_function"
-            
+
             # 初期化時(結果がNoneでない場合)はそのコメント(result)を取得する
             execution_str = self.initializer["dynamic_expr"].get_str_of_analyzed_comments()
             result_str = None
@@ -2012,14 +1898,14 @@ class ForStatusHandler(DynamicNonVarStatusHandler):
 
             if (dynamic_comment_handler := self.change["dynamic_expr"]) is None:
                 return "incorrect"
-            
+
             if dynamic_comment_handler.current_function_comment is not None:
                 return "next_function"
-                
+
             # 変更式があるならその内容を登録する
             execution_str = dynamic_comment_handler.get_str_of_analyzed_comments()
             result_str = None
-            
+
             self.change["dynamic_expr"] = None
         else:
             return "incorrect"
@@ -2027,12 +1913,7 @@ class ForStatusHandler(DynamicNonVarStatusHandler):
         send_event["analyzed_comments"] = AnalyzedComments(
             type = execution_info["type"],
             line = self.line,
-            comments = [
-                ExecutionAndResult(
-                    execution = execution_str,
-                    result = result_str
-                )
-            ]
+            comments = [ExecutionAndResult(execution = execution_str, result = result_str)]
         )
 
         return "correct"
@@ -2065,12 +1946,7 @@ class ForStatusHandler(DynamicNonVarStatusHandler):
             return AnalyzedComments(
                 type = "for_initializer",
                 line = self.line,
-                comments = [
-                    ExecutionAndResult(
-                        execution = self.initializer["dynamic_expr"].get_str_of_analyzed_comments(False),
-                        result = None
-                    )
-                ]
+                comments = [ExecutionAndResult(execution = self.initializer["dynamic_expr"].get_str_of_analyzed_comments(False), result = None)]
             )
         elif self.required_var_list is not None:
             sys.exit("var initializer of for statement cannot be analyzed")
@@ -2079,14 +1955,9 @@ class ForStatusHandler(DynamicNonVarStatusHandler):
             return AnalyzedComments(
                 type = "for_change",
                 line = self.line,
-                comments = [
-                    ExecutionAndResult(
-                        execution = dynamic_comment_handler.get_str_of_analyzed_comments(False),
-                        result = None
-                    )
-                ]
+                comments = [ExecutionAndResult(execution = dynamic_comment_handler.get_str_of_analyzed_comments(False), result = None)]
             )
-        
+
         result = self.condition["result"]
 
         return AnalyzedComments(
@@ -2096,12 +1967,8 @@ class ForStatusHandler(DynamicNonVarStatusHandler):
                 ExecutionAndResult(
                     execution = dynamic_comment_handler.get_str_of_analyzed_comments(result is not None),
                     result = (
-                        (
-                            f"so, the condition is {"True" if result else "False"}" 
-                            if self.is_english else 
-                            f"ゆえに、{"真" if result else "偽"}です"
-                        ) 
-                        if result is not None else 
+                        (f"so, the condition is {"True" if result else "False"}" if self.is_english else f"ゆえに、{"真" if result else "偽"}です")
+                        if result is not None else
                         "???"
                     )
                 )
@@ -2134,9 +2001,7 @@ class SwitchStatusHandler(DynamicNonVarStatusHandler):
             [
                 CaseStatus(
                     case_expr = case_expr["comments"],
-                    dynamic_case_expr = DynamicCommentHandler(
-                        comments = case_expr["comments"]
-                    ),
+                    dynamic_case_expr = DynamicCommentHandler(comments = case_expr["comments"]),
                     result = None,
                     line = case_expr["line"]
                 )
@@ -2151,16 +2016,16 @@ class SwitchStatusHandler(DynamicNonVarStatusHandler):
         # matched_caseがNoneではない = 何らかのcaseが条件式の値と合致したことが確認済み = ラベル式の値の計算は終了済み
         if self.matched_case is not None:
             return
-        
+
         # resultがNone = 条件文の計算処理は完了していない → その処理を実行しにいく
         if self.condition_result is None:
             dynamic_comment_handler = self.dynamic_condition
             if dynamic_comment_handler.set_expr_comments(frame):
                 return
-            
+
             if (result := dynamic_comment_handler.result_by_id[-1]) is None:
                 sys.exit("error in result of switch condition")
-            
+
             self.condition_result = result
 
         for i, case_expr_list in enumerate(self.case_expr_list_by_index):
@@ -2170,7 +2035,7 @@ class SwitchStatusHandler(DynamicNonVarStatusHandler):
 
                 if case_expr["dynamic_case_expr"].set_expr_comments(frame):
                     sys.exit("expression of case value cannot have any functions")
-                
+
                 if (result := case_expr["dynamic_case_expr"].result_by_id[-1]) is None:
                     sys.exit("error in result of case expression")
 
@@ -2192,7 +2057,7 @@ class SwitchStatusHandler(DynamicNonVarStatusHandler):
     def check_status(self, send_event: Debugger2GameEvent, execution_info: SwitchCaseExecutionInfo):
         if self.dynamic_condition.current_function_comment is not None:
             return "next_function"
-        
+
         if execution_info["true_case_index"] == -1:
             # どこかしらの条件がTrue → 間違った条件を選んでいる
             if self.matched_case is not None:
@@ -2218,12 +2083,7 @@ class SwitchStatusHandler(DynamicNonVarStatusHandler):
         send_event["analyzed_comments"] = AnalyzedComments(
             type = "switch",
             line = self.line,
-            comments = [
-                ExecutionAndResult(
-                    execution = self.dynamic_condition.get_str_of_analyzed_comments(),
-                    result = result_str
-                )
-            ]
+            comments = [ExecutionAndResult(execution = self.dynamic_condition.get_str_of_analyzed_comments(), result = result_str)]
         )
 
         return "correct"
@@ -2274,16 +2134,7 @@ class SwitchStatusHandler(DynamicNonVarStatusHandler):
                 _, line, result = self.matched_case
                 result_str = f"so, case label of line {line} (value = {result}) is being matched" if self.is_english else f"ゆえに、{line}行のcase (値は{result}) に合致します"
 
-        return AnalyzedComments(
-            type = "switch",
-            line = self.line,
-            comments = [
-                ExecutionAndResult(
-                    execution = execution_str,
-                    result = result_str
-                )
-            ]
-        )
+        return AnalyzedComments(type = "switch", line = self.line, comments = [ExecutionAndResult(execution = execution_str, result = result_str)])
 
 class CaseStatus(TypedDict):
     case_expr: list[Comment]
@@ -2300,25 +2151,6 @@ class ControlFlowStatusHandler(DynamicNonVarStatusHandler):
 
     def check_status(self, send_event: Debugger2GameEvent):
         # lineがあっている時点で正しい → 正しいcontinueまたはbreakを選んでいる
-        # send_event["analyzed_comments"] = [
-        #     ExecutionAndResult(
-        #         execution = (
-        #             (
-        #                 "skip the remaining executions in a loop by continue" 
-        #                 if self.is_english else 
-        #                 "continueによりループ内の残りの処理をスキップします"
-        #             )
-        #             if self.type == "continue" else
-        #             (
-        #                 "exit the current loop by break"
-        #                 if self.is_english else
-        #                 "breakにより現在のループから脱出します"
-        #             )
-        #         ),
-        #         result = None
-        #     )
-        # ]
-        
         send_event["analyzed_comments"] = None
         return "correct"
 
@@ -2332,12 +2164,12 @@ class ExpressionStatusHandler(DynamicNonVarStatusHandler):
     def analyze_comment(self, frame: lldb.SBFrame):
         if self.dynamic_expr.result_by_id[-1] is not None:
             return
-        
+
         self.dynamic_expr.set_expr_comments(frame)
 
     def get_next_function(self) -> tuple[DynamicCommentHandler, int]:
         return self.dynamic_expr, 0
-    
+
     def get_skipped_functions(self):
         return [self.dynamic_expr.skipped_function_list]
 
@@ -2352,12 +2184,7 @@ class ExpressionStatusHandler(DynamicNonVarStatusHandler):
         send_event["analyzed_comments"] = AnalyzedComments(
             type = "expression",
             line = self.line,
-            comments = [
-                ExecutionAndResult(
-                    execution = self.dynamic_expr.get_str_of_analyzed_comments(),
-                    result = None
-                )
-            ]
+            comments = [ExecutionAndResult(execution = self.dynamic_expr.get_str_of_analyzed_comments(), result = None)]
         )
 
         return "correct"
@@ -2365,7 +2192,7 @@ class ExpressionStatusHandler(DynamicNonVarStatusHandler):
     def check_expr_automatically(self):
         if self.dynamic_expr.current_function_comment is not None:
             return "next_function"
-        
+
         return "end"
 
     def get_analyzed_comments(self):
@@ -2406,7 +2233,7 @@ class ReturnStatusHandler(DynamicNonVarStatusHandler):
 
         if self.dynamic_expr.set_expr_comments(frame) is not None:
             return
-        
+
         # これで取得するのか?
         if (result := get_value_wrapper(self.thread.GetStopReturnValue())) is None:
             return
@@ -2473,11 +2300,7 @@ class ReturnStatusHandler(DynamicNonVarStatusHandler):
         result = self.result
 
         if self.is_void:
-            return AnalyzedComments(
-                type = "return",
-                line = self.line,
-                comments = [self.get_void_execution_and_result()]
-            )
+            return AnalyzedComments(type = "return", line = self.line, comments = [self.get_void_execution_and_result()])
 
         if result is not None:
             execution_str = self.dynamic_expr.get_str_of_analyzed_comments()
@@ -2486,16 +2309,7 @@ class ReturnStatusHandler(DynamicNonVarStatusHandler):
             execution_str = self.dynamic_expr.get_str_of_analyzed_comments(False)
             result_str = "???"
 
-        return AnalyzedComments(
-            type = "return",
-            line = self.line,
-            comments = [
-                ExecutionAndResult(
-                    execution = execution_str,
-                    result = result_str
-                )
-            ]
-        )
+        return AnalyzedComments(type = "return", line = self.line, comments = [ExecutionAndResult(execution = execution_str, result = result_str)])
 
 
 class SideEffectValue(TypedDict):
@@ -2512,7 +2326,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
     class RollBack(Exception):
         print("starting rollback" if args.english else "処理の巻き戻しを実行します")
-    
+
     class NoConnection(Exception):
         print("Disconnected from the client" if args.english else "クライアントとの接続が切れました")
 
@@ -2526,20 +2340,11 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             """LLDBのSBValueから最新値を更新"""
             self.value = value
             self.address = hex(address) if address is not None else None
-                                                                                                                   
-    # 8b           d8                          888888888888                             88                              
-    # `8b         d8'                               88                                  88                              
-    #  `8b       d8'                                88                                  88                              
-    #   `8b     d8' ,adPPYYba, 8b,dPPYba, ,adPPYba, 88 8b,dPPYba, ,adPPYYba,  ,adPPYba, 88   ,d8  ,adPPYba, 8b,dPPYba,  
-    #    `8b   d8'  ""     `Y8 88P'   "Y8 I8[    "" 88 88P'   "Y8 ""     `Y8 a8"     "" 88 ,a8"  a8P_____88 88P'   "Y8  
-    #     `8b d8'   ,adPPPPP88 88          `"Y8ba,  88 88         ,adPPPPP88 8b         8888[    8PP""""""" 88          
-    #      `888'    88,    ,88 88         aa    ]8I 88 88         88,    ,88 "8a,   ,aa 88`"Yba, "8b,   ,aa 88          
-    #       `8'     `"8bbdP"Y8 88         `"YbbdP"' 88 88         `"8bbdP"Y8  `"Ybbd8"' 88   `Y8a `"Ybbd8"' 88          
-                                                                                                                  
+
     class VarsTracker:
         def __init__(self):
             self.reset_state()
-        
+
         def reset_state(self):
             self.previous_values: list[dict[tuple[str, int], VarPreviousValue]] = []
             self.global_previous_values: dict[tuple[str, int], VarPreviousValue] = {}
@@ -2560,7 +2365,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             self.vars_changed_by_call_frame_num: int | None = None
 
             self.track_gvar()
-        
+
         def track_gvar(self):
             gvars = []
             for module in target.module_iter():
@@ -2575,12 +2380,9 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                     if var.IsValid():
                         gvars.append(var)
             self.track_var(gvars, self.global_previous_values, is_local=False)
-            
+
         def start_tracking(self, frame: lldb.SBFrame):
-            current_frames = [
-                thread.GetFrameAtIndex(i).GetFunctionName()
-                for i in range(thread.GetNumFrames())
-            ]
+            current_frames = [thread.GetFrameAtIndex(i).GetFunctionName() for i in range(thread.GetNumFrames())]
 
             # 関数から戻ってきた場合の、直接呼び出していた関数名
             returned_func_name: str | None = None
@@ -2597,7 +2399,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 self.previous_values.pop(-1)
                 self.vars_declared.pop(-1)
                 self.frames = current_frames
-            
+
             self.vars_changed = {}
             self.vars_unchanged = []
             self.vars_unchanged_count = 0
@@ -2607,10 +2409,10 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             # GetVariablesはファイルスコープの静的変数(グローバル変数)も返すが、それらはtrack_gvarで追跡済みなので除く (二重に追跡すると子要素の変化が重複して登録される)
             self.track_var(
                 [
-                    var 
-                    for var in frame.GetVariables(True, True, True, True) 
+                    var
+                    for var in frame.GetVariables(True, True, True, True)
                     if (get_sb_value_name(var), int(var.GetDeclaration().GetLine())) not in self.global_previous_values
-                ], 
+                ],
                 self.previous_values[-1]
             )
 
@@ -2644,7 +2446,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
             if len(dynamic_variable_info_list := self.dynamic_variable_info_by_line.pop(line_number, [])) == 0:
                 side_effect_values = {}
-                
+
                 dynamic_variable_info_list.extend(
                     [
                         DynamicVarInfo(
@@ -2674,10 +2476,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             return DynamicVarNode(
                 name = var_node["name"],
                 type = var_node["type"],
-                children = [
-                    self.transform_2_dynamic_var_node(child_var_node, side_effect_values)
-                    for child_var_node in var_node["children"]
-                ],
+                children = [self.transform_2_dynamic_var_node(child_var_node, side_effect_values) for child_var_node in var_node["children"]],
                 comments = DynamicCommentHandler(
                     comments = var_node["comments"],
                     side_effect_values = side_effect_values
@@ -2685,7 +2484,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 initialized = var_node["initialized"],
                 is_analysis_completed = False
             )
-        
+
         def analyze_var_expr_comments(self, var_node: DynamicVarNode, skipped_function_list_by_part: list[list[str]], frame: lldb.SBFrame) -> tuple[DynamicCommentHandler, int] | None:
             # コメントの解析が終了している階層はset_expr_commentsすることなく次の階層に遷移する
             if var_node["is_analysis_completed"]:
@@ -2693,7 +2492,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             else:
                 if (current_dynamic_comment_handler := var_node["comments"]) is not None:
                     dynamic_comment_handler = self.set_expr_comments(current_dynamic_comment_handler, frame)
-                    
+
                     skipped_function_list_by_part.append(current_dynamic_comment_handler.skipped_function_list)
 
                     if dynamic_comment_handler is not None:
@@ -2705,30 +2504,14 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                         value["result_value_str"] = None
                 else:
                     var_node["is_analysis_completed"] = True
-            
+
             for child_var_node in var_node["children"]:
                 if child_var_node["name"] == "*" and child_var_node["comments"] is None:
                     address_str = var_node["comments"].get_result_by_id()
-                    # child_var_node["comments"] = DynamicCommentHandler(
-                    #     comments = [
-                    #         Comment(
-                    #             id = 0,
-                    #             comment = ExprDescription(
-                    #                 description = [
-                    #                     TextPart(
-                    #                         text = ""
-                    #                     )
-                    #                 ],
-                    #                 expr = [
 
-                    #                 ]
-                    #             )
-                    #         )
-                    #     ]
-                    # )
                 if (dynamic_comment_handler_w_index := self.analyze_var_expr_comments(child_var_node, skipped_function_list_by_part, frame)):
                     return dynamic_comment_handler_w_index
-            
+
             return None
 
         # 解析した結果がTrueなら、その部分の計算式の解析は全て終了したことになる
@@ -2772,11 +2555,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 value = get_value_wrapper(var)
                 address = get_var_address(var)
 
-                var_previous_value = (
-                    var_previous_values[(name, line)].value 
-                    if (name, line) in var_previous_values else 
-                    None
-                )
+                var_previous_value = (var_previous_values[(name, line)].value if (name, line) in var_previous_values else None)
 
                 if value != var_previous_value:
                     print(f"{full_name} = {value}    ← changed")
@@ -2814,13 +2593,10 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                     try:
                         if pointee_type.IsPointerType():
                             self.track_var_children(
-                                [
-                                    var.GetChildAtIndex(i) 
-                                    for i in range(num_children)
-                                ], 
-                                var_previous_values[(name, line)].children, 
-                                line, 
-                                [name], 
+                                [var.GetChildAtIndex(i) for i in range(num_children)],
+                                var_previous_values[(name, line)].children,
+                                line,
+                                [name],
                                 full_name
                             )
                             continue
@@ -2828,7 +2604,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                         address = int(get_value_wrapper(var), 16)
                         target = var.GetTarget()
                         process = get_process_from_target(target)
-                        
+
                         if type_name == "char":
                             value = read_char_value_from_var_address(process, address, full_name)
                         elif type_name in ("int", "float", "double"):
@@ -2843,10 +2619,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                             print(f"→ Deref {full_name}")
 
                             self.track_var_children(
-                                [
-                                    deref.GetChildAtIndex(i) 
-                                    for i in range(deref.GetNumChildren())
-                                ],
+                                [deref.GetChildAtIndex(i) for i in range(deref.GetNumChildren())],
                                 var_previous_values[(name, line)].children,
                                 line,
                                 [name],
@@ -2878,19 +2651,16 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
                 # 子要素 (配列や構造体の子要素) があるならその値を解析する
                 self.track_var_children(
-                    [
-                        var.GetChildAtIndex(i) 
-                        for i in range(num_children)
-                    ], 
-                    var_previous_values[(name, line)].children, 
-                    line, 
-                    [name], 
+                    [var.GetChildAtIndex(i) for i in range(num_children)],
+                    var_previous_values[(name, line)].children,
+                    line,
+                    [name],
                     full_name
                 )
-        
+
             if not is_local or len(self.vars_declared) == 0:
                 return
-            
+
             vars_removed = set(var_previous_values.keys()) - set(crnt_vars)
             self.vars_removed.update(vars_removed)
             for var_removed in vars_removed:
@@ -2899,7 +2669,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
                 self.vars_declared[-1].pop(var_removed)
                 var_previous_values.pop(var_removed, None)
-                        
+
         def track_var_children(self, vars: list[lldb.SBValue], var_previous_values: dict[str, VarPreviousValue], line: int, vars_path: list[str], prefix: str, depth: int = 1) -> list[str]:
             indent = "    " * depth
 
@@ -2955,14 +2725,11 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                         # 子要素がスカラーでない(ポインタである)なら子要素として解析を進める
                         if pointee_type.IsPointerType():
                             self.track_var_children(
-                                [
-                                    var.GetChildAtIndex(i) 
-                                    for i in range(num_children)
-                                ], 
-                                var_previous_values[name].children, 
-                                line, 
-                                [*vars_path, name], 
-                                full_name, 
+                                [var.GetChildAtIndex(i) for i in range(num_children)],
+                                var_previous_values[name].children,
+                                line,
+                                [*vars_path, name],
+                                full_name,
                                 depth + 1
                             )
                             continue
@@ -2985,10 +2752,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                             print(f"{indent}→ Deref {full_name}")
 
                             self.track_var_children(
-                                [
-                                    deref.GetChildAtIndex(i)
-                                    for i in range(deref.GetNumChildren())
-                                ],
+                                [deref.GetChildAtIndex(i) for i in range(deref.GetNumChildren())],
                                 var_previous_values[name].children,
                                 line,
                                 [*vars_path, name],
@@ -3002,7 +2766,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
                         # 値の取得に成功した場合、前回値との比較・更新を行う
                         var_previous_value = var_previous_values[name].children.get('*')
-                        
+
                         if var_previous_value is None or value != var_previous_value.value:
                             if len(vars_path) == 0:
                                 key = (name, line)
@@ -3026,14 +2790,11 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                     continue
 
                 self.track_var_children(
-                    [
-                        var.GetChildAtIndex(i) 
-                        for i in range(num_children)
-                    ], 
-                    var_previous_values[name].children, 
-                    line, 
+                    [var.GetChildAtIndex(i) for i in range(num_children)],
+                    var_previous_values[name].children,
+                    line,
                     [*vars_path, name],
-                    full_name, 
+                    full_name,
                     depth + 1
                 )
 
@@ -3056,10 +2817,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                     DeclaredVariableInfo(
                         name = var_key[0],
                         line = var_key[1],
-                        declared_value = self.get_local_var_by_part(
-                            variableValue_w_comment, 
-                            self.previous_values[i][var_key]
-                        )
+                        declared_value = self.get_local_var_by_part(variableValue_w_comment, self.previous_values[i][var_key])
                     )
                     for var_key, variableValue_w_comment in self.vars_declared[i].items() if var_key in self.previous_values[i]
                 ]
@@ -3081,7 +2839,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 children = children,
                 initialized = variableValue_w_comment["initialized"] or previous_value.value != variableValue_w_comment["value"]
             )
-        
+
         # マップデータに登録されているグローバル変数について、型を含むアイテム情報を取得する
         def get_global_var(self) -> list[DeclaredVariableInfo]:
             global_var_info_list: list[DeclaredVariableInfo] = []
@@ -3106,13 +2864,10 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
         def get_value_by_part(self, previous_values: dict[str, VarPreviousValue]):
             return {
-                var_part: VariableValue(
-                    value = previous_value.value, 
-                    children = self.get_value_by_part(previous_value.children)
-                )
+                var_part: VariableValue(value = previous_value.value, children = self.get_value_by_part(previous_value.children))
                 for var_part, previous_value in previous_values.items()
             }
-        
+
         # 変数の部分(配列の要素や構造体のメンバなど)の記録を取得する (見つからない場合はNone)
         def get_previous_value_partly(self, var_name: tuple[str, int], value_path: list[str]) -> VarPreviousValue | None:
             temp_previous_value = self.previous_values[-1].get(var_name) if len(self.previous_values) else None
@@ -3144,25 +2899,19 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             else:
                 value = previous_value.value if previous_value else None
 
-            child_var_node_dict = {
-                vn["name"]: vn 
-                for vn in var_node["children"]
-            } if var_node else {}
+            child_var_node_dict = {vn["name"]: vn for vn in var_node["children"]} if var_node else {}
 
             return VariableValueWComment(
                 value = value,
                 type = var_node["type"] if var_node else "",
                 comment = dynamic_comment_handler.get_str_of_analyzed_comments() if dynamic_comment_handler else None,
                 children = {
-                    name: self.get_declared_var_value_w_comment_by_part(
-                        child_var_node_dict.get(name),
-                        child_previous_value
-                    )
+                    name: self.get_declared_var_value_w_comment_by_part(child_var_node_dict.get(name), child_previous_value)
                     for name, child_previous_value in previous_value.children.items()
                 },
                 initialized = var_node["initialized"] if var_node else True,
             )
-        
+
         def get_arg_value(self, var_info: VarInfo, comment: str | None):
             variable_value_w_comment = self.get_arg_value_by_part(
                 self.previous_values[-1][(var_info["var_node"]["name"], var_info["start"])],
@@ -3174,20 +2923,14 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             return variable_value_w_comment
 
         def get_arg_value_by_part(self, previous_value: VarPreviousValue, var_node: VarNode | None):
-            child_var_node_dict = {
-                vn["name"]: vn 
-                for vn in var_node["children"]
-            } if var_node else {}
+            child_var_node_dict = {vn["name"]: vn for vn in var_node["children"]} if var_node else {}
 
             return VariableValueWComment(
                 value = previous_value.value,
                 type = var_node["type"] if var_node else "",
                 comment = None,
                 children = {
-                    name: self.get_arg_value_by_part(
-                        child_previous_value, 
-                        child_var_node_dict.get(name)
-                    )
+                    name: self.get_arg_value_by_part(child_previous_value, child_var_node_dict.get(name))
                     for name, child_previous_value in previous_value.children.items()
                 },
                 initialized = var_node["initialized"] if var_node else True
@@ -3195,18 +2938,6 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
         def set_variable_declared(self, name: tuple[str, int], variableValue_w_comment):
             self.vars_declared[-1][name] = variableValue_w_comment
-
-                                                                                                                                                   
-# 88888888ba,              88                                  88b           d88                                                                      
-# 88      `"8b             88                                  888b         d888                                                                      
-# 88        `8b            88                                  88`8b       d8'88                                                                      
-# 88         88  ,adPPYba, 88,dPPYba,  88       88  ,adPPYb,d8 88 `8b     d8' 88 ,adPPYYba, 8b,dPPYba,  ,adPPYYba,  ,adPPYb,d8  ,adPPYba, 8b,dPPYba,  
-# 88         88 a8P_____88 88P'    "8a 88       88 a8"    `Y88 88  `8b   d8'  88 ""     `Y8 88P'   `"8a ""     `Y8 a8"    `Y88 a8P_____88 88P'   "Y8  
-# 88         8P 8PP""""""" 88       d8 88       88 8b       88 88   `8b d8'   88 ,adPPPPP88 88       88 ,adPPPPP88 8b       88 8PP""""""" 88          
-# 88      .a8P  "8b,   ,aa 88b,   ,a8" "8a,   ,a88 "8a,   ,d88 88    `888'    88 88,    ,88 88       88 88,    ,88 "8a,   ,d88 "8b,   ,aa 88          
-# 88888888Y"'    `"Ybbd8"' 8Y"Ybbd8"'   `"YbbdP'Y8  `"YbbdP"Y8 88     `8'     88 `"8bbdP"Y8 88       88 `"8bbdP"Y8  `"YbbdP"Y8  `"Ybbd8"' 88          
-#                                                   aa,    ,88                                                      aa,    ,88                        
-#                                                    "Y8bbdP"                                                        "Y8bbdP"                         
 
     class DebugManager():
         def __init__(self):
@@ -3266,11 +2997,11 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                     self.event_sender(
                         Debugger2GameEvent(
                             message = "The first step" if self.is_english else "最初の処理",
-                            line = self.line_data[self.func_name]["start"], 
-                            gvars = self.vars_tracker.get_global_var(), 
-                            first_func = self.func_name, 
+                            line = self.line_data[self.func_name]["start"],
+                            gvars = self.vars_tracker.get_global_var(),
+                            first_func = self.func_name,
                             status = "ok"
-                        ), 
+                        ),
                         False
                     )
 
@@ -3288,14 +3019,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
                     self.line_number = line_number - 1
             else:
-                self.event_sender(
-                    Debugger2GameEvent(
-                        message = "", 
-                        is_end = True, 
-                        status = "ok"
-                    ), 
-                    False
-                )
+                self.event_sender(Debugger2GameEvent(message = "", is_end = True, status = "ok"), False)
                 self.is_end = True
                 self.vars_tracker.start_tracking(self.frame)
 
@@ -3318,11 +3042,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
         def flush_std_function_notifications(self) -> None:
             while len(self.std_function_notifications):
                 self.event_sender(
-                    Debugger2GameEvent(
-                        message = self.std_function_notifications.pop(0),
-                        status = "ok",
-                        items = self.vars_tracker.get_value()
-                    ),
+                    Debugger2GameEvent(message = self.std_function_notifications.pop(0), status = "ok", items = self.vars_tracker.get_value()),
                     False
                 )
 
@@ -3356,8 +3076,8 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             # switch文でdefaultに合致すると、LLDBはジャンプ先をその直前の行(前のグループのbreakなど)として止まることがある
             # その行の処理を解析しないように、合致したグループの先頭ラベルの行まで進める
             if (
-                self.switch_expr_status_handler is not None 
-                and self.frame_num == self.next_frame_num 
+                self.switch_expr_status_handler is not None
+                and self.frame_num == self.next_frame_num
                 and not self.switch_expr_status_handler.is_waiting_for_function()
             ):
                 if (matched_line := self.switch_expr_status_handler.get_matched_group_line()) is not None:
@@ -3369,13 +3089,13 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                         if self.frame_num != self.next_frame_num:
                             sys.exit(f"frame changed before reaching matched case group of line {matched_line}")
                 self.switch_expr_status_handler = None
-                                
+
             self.thread = get_thread(self.frame)
             self.process = get_process_from_thread(self.thread)
 
             self.check_skipped_var_declarations()
-                
-            if (next_step := self.analyze_non_var_expr_comments()) is not None:
+
+            if self.analyze_non_var_expr_comments() is not None:
                 return
 
             if (next_state := self.get_next_state()):
@@ -3413,7 +3133,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             # 今は次の行番に進めるはずなのに、次が同じ行番または他の関数に遷移する場合を考えていない (今後ありそうなら適宜修正する)
             if self.line_number == self.next_line_number:
                 sys.exit(f"if-statement condition line {self.line_number} has to be already completely analyzed")
-            
+
             if self.frame_num != self.next_frame_num:
                 sys.exit(f"it is impossible that there is a function transfer from {self.func_name} to {self.func_crnt_name} here")
 
@@ -3430,29 +3150,12 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             elif expr["type"] == "do_while":
                 # do (最初のdo-whileループに入る = コメントがない)
                 expr_status_handler = (
-                    DoWhileStatusHandler(
-                        line, 
-                        expr["condition"], 
-                        self.is_english
-                    ) if len(expr["condition"]) else 
-                    DoWhileInitializerStatusHandler(
-                        line, 
-                        self.is_english
-                    )
+                    DoWhileStatusHandler(line, expr["condition"], self.is_english) if len(expr["condition"]) else
+                    DoWhileInitializerStatusHandler(line, self.is_english)
                 )
                 self.append_line_loop("do_while", line)
             elif expr["type"] == "for":
                 expr_status_handler = ForStatusHandler(line, expr, self.is_english)
-                # if "var_initializer" in expr:
-                #     self.vars_tracker.dynamic_variable_info_by_line[line] = [
-                #         DynamicVarInfo(
-                #             dynamic_var_node = self.vars_tracker.transform_2_dynamic_var_node(var_info["varNode"]),
-                #             start = var_info["start"],
-                #             end = var_info["end"],
-                #             skipped_function_list = [],
-                #             current_comment = None
-                #         ) for var_info in expr["var_initializer"]
-                #     ]
                 self.append_line_loop("for", line)
             elif expr["type"] == "switch":
                 expr_status_handler = SwitchStatusHandler(line, expr, self.is_english)
@@ -3462,7 +3165,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 expr_status_handler = ExpressionStatusHandler(line, expr["expr"], self.is_english)
             else: # return
                 expr_status_handler = ReturnStatusHandler(line, expr["expr"], thread, self.is_english, expr.get("is_void", False))
-            
+
             return expr_status_handler
 
         # 次の処理情報を取得して移行するためのメソッド
@@ -3479,9 +3182,9 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
             if func_name is None or file_name is None:
                 return None
-            
+
             frame_num = thread.GetNumFrames()
-            
+
             print(f"{func_name} at {file_name}:{line_number}")
 
             return state, frame, file_name, line_number, func_name, frame_num
@@ -3527,8 +3230,8 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             return comment_by_var_part
 
         def get_vars_w_value_changed(
-            self, 
-            values_changed: list[tuple[str, int]], 
+            self,
+            values_changed: list[tuple[str, int]],
             side_effect_values: dict[str, SideEffectValue] | None = None,
             comment_by_call: dict[tuple[tuple[str, int], tuple[str, ...]], str] | None = None
         ) -> list[VariablePartWithValue]:
@@ -3543,10 +3246,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                     value_path = [*value_changed_tuple]
                     value_changed_dict_list.append(
                         VariablePartWithValue(
-                            item = VariableDeclarationInfo(
-                                name = value_changed[0],
-                                line = value_changed[1]
-                            ),
+                            item = VariableDeclarationInfo(name = value_changed[0], line = value_changed[1]),
                             path = value_path,
                             value = self.vars_tracker.get_value_partly(value_changed, value_path.copy()),
                             comment = (
@@ -3574,7 +3274,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 return None
 
             return side_effect_value["comment"]
-        
+
         def get_vars_w_value_unchanged(self) -> list[VariablePartWithValue]:
             value_unchanged_dict_list = []
 
@@ -3582,10 +3282,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 value_path = [*value_unchanged[1]]
                 value_unchanged_dict_list.append(
                     VariablePartWithValue(
-                        item = VariableDeclarationInfo(
-                            name = value_unchanged[0][0],
-                            line = value_unchanged[0][1]
-                        ),
+                        item = VariableDeclarationInfo(name = value_unchanged[0][0], line = value_unchanged[0][1]),
                         path = value_path,
                         value = self.vars_tracker.get_value_partly(value_unchanged[0], value_path.copy()),
                         comment = None
@@ -3618,7 +3315,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
                 self.skipped_var_declaration_lines.append(str(next_line_number))
                 next_line_number = self.get_next_line(next_line_number, is_func_entry)
-                
+
         def get_next_line(self, previous_line: int | tuple[int, int], is_next: bool):
             if (line_data := self.line_data.get(self.func_crnt_name if is_next else self.func_name)) is None:
                 sys.exit(f"line data of function {self.func_crnt_name if is_next else self.func_name} is not found")
@@ -3650,7 +3347,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             else:
                 declared_vars = [
                     dynamic_variable_info
-                    for dynamic_variable_info in self.vars_tracker.dynamic_variable_info_by_line.get(str(line_number), []) 
+                    for dynamic_variable_info in self.vars_tracker.dynamic_variable_info_by_line.get(str(line_number), [])
                     if (dynamic_variable_info["dynamic_var_node"]["name"], line_number) not in self.vars_tracker.vars_declared[-1]
                 ]
 
@@ -3668,17 +3365,9 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                         error_count += 1
                         self.event_sender(
                             Debugger2GameEvent(
-                                message = (
-                                    "HINT: Get a correct item !!" 
-                                    if self.is_english else 
-                                    "アイテムを取得してください !!"
-                                ) 
-                                if error_count >= 3 else 
-                                (
-                                    "You did a different action !!" 
-                                    if self.is_english else 
-                                    "異なる行動をしようとしています !!"
-                                ),
+                                message = ("HINT: Get a correct item !!" if self.is_english else "アイテムを取得してください !!")
+                                if error_count >= 3 else
+                                ("You did a different action !!" if self.is_english else "異なる行動をしようとしています !!"),
                                 status = "ng"
                             )
                         )
@@ -3690,15 +3379,11 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                         # 複数回入力を間違えたらヒントをあげる
                         self.event_sender(
                             Debugger2GameEvent(
-                                message = (
-                                    f"HINT: Get item {var[0]} !!" 
-                                    if self.is_english else 
-                                    f"ヒント: アイテム {var[0]} を取得してください!!"
-                                ) 
-                                if error_count >= 3 else 
+                                message = (f"HINT: Get item {var[0]} !!" if self.is_english else f"ヒント: アイテム {var[0]} を取得してください!!")
+                                if error_count >= 3 else
                                 (
-                                    f"You are trying to get a different item {var_to_get[0]} !!" 
-                                    if self.is_english else 
+                                    f"You are trying to get a different item {var_to_get[0]} !!"
+                                    if self.is_english else
                                     f"異なるアイテム {var_to_get[0]} を取得しようとしています!!"
                                 ),
                                 status = "ng"
@@ -3711,15 +3396,11 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                         error_count += 1
                         self.event_sender(
                             Debugger2GameEvent(
-                                message = (
-                                    f"HINT: Get item {var[0]} !!" 
-                                    if self.is_english else 
-                                    f"ヒント: アイテム {var[0]} を取得してください!!"
-                                )
+                                message = (f"HINT: Get item {var[0]} !!" if self.is_english else f"ヒント: アイテム {var[0]} を取得してください!!")
                                 if error_count >= 3 else
                                 (
-                                    f"You are trying to get a different item {var_to_get[0]} !!" 
-                                    if self.is_english else 
+                                    f"You are trying to get a different item {var_to_get[0]} !!"
+                                    if self.is_english else
                                     f"異なるアイテム {var_to_get[0]} を取得しようとしています!!"
                                 ),
                                 status = "ng"
@@ -3728,7 +3409,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                         continue
 
                     # current_comment is None = 未処理の関数がない = アイテムを正しく取得できた → 次の変数に移る
-                    if (current_comment := dynamic_variable_info["current_comment_w_index"]) is None:
+                    if dynamic_variable_info["current_comment_w_index"] is None:
                         break
 
                     # non_varの時と同じくこのメソッドで次の関数を解析する
@@ -3738,7 +3419,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                     self.vars_tracker.analyze_var_nodes(str(var[1]), self.frame)
 
                 variableValue_w_comment = self.vars_tracker.get_declared_var_value_w_comment(var, dynamic_variable_info["dynamic_var_node"])
-                
+
                 # 取得した変数を宣言済リストに登録する
                 self.vars_tracker.set_variable_declared(var, variableValue_w_comment)
 
@@ -3746,11 +3427,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 send_event = Debugger2GameEvent(
                     message = f"You got item {var[0]} !!" if self.is_english else f"アイテム {var[0]} を正確に取得できました!!",
                     status = "ok",
-                    item = DeclaredVariableInfo(
-                        declared_value = variableValue_w_comment,
-                        name = var[0],
-                        line = var[1]
-                    ),
+                    item = DeclaredVariableInfo(declared_value = variableValue_w_comment, name = var[0], line = var[1]),
                     skipped_function_list = dynamic_variable_info["skipped_function_list"]
                 )
 
@@ -3788,18 +3465,13 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             if (previous_expr_status_handler := self.get_expr_status_handler(False)):
                 if isinstance(previous_expr_status_handler, ForStatusHandler) and not previous_expr_status_handler.condition["is_check_completed"]:
                     return "not_next_line"
-                
-            # if str(self.next_line_number) not in self.exprs_by_line:
-            #     if is_end:
-            #         sys.exit("main return statement is not found")
 
-            #     self.thread.StepInto()
             #     return None
 
             if (expr_status_handler := self.register_next_expr_status_handler()) is None:
                 if is_end:
                     sys.exit("main return statement is not found")
-                
+
                 self.step_into_line()
                 return None
 
@@ -3826,7 +3498,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                     # StepIntoの後に解析してしまうと副作用前の計算結果を解析できなくなってしまうので先に解析する
                     expr_status_handler.analyze_comment(self.frame)
                     self.step_into_line()
-            
+
             # ここでswitch文の下処理(defaultの場合)を行う
             if isinstance(expr_status_handler, SwitchStatusHandler):
                 self.switch_expr_status_handler = expr_status_handler
@@ -3834,16 +3506,13 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             return None
 
         def check_expr_status(self, current_expr_status_handler: DynamicNonVarStatusHandler, execution_info: ExecutionInfo) -> Literal["correct", "incorrect", "after_loop_skip", "after_function"]:
-            send_event = Debugger2GameEvent(
-                message = "",
-                status = "ok",
-            )
+            send_event = Debugger2GameEvent(message = "", status = "ok")
 
             get_line = True
 
             # if文は、条件ごとに実行行が異なるので、これから変えないといけない?
             # (self.line_number, self.next_line_numberを気にしない解析を始めるのはどうか?)
-            # 自動解析の時はどうするか? → これも同じく特別な処理に持っていく 
+            # 自動解析の時はどうするか? → これも同じく特別な処理に持っていく
             # 自作関数が現れたら、self.frame_num < self.next_frame_numになるまでstep_conditionallyを繰り返し実行する
             # これらは、他の実行文に対しても同じ (これによって、複数行にまたがる一処理も解析できるのでは?)
             # 要するに、引っ掛かりの行番(最初に実行される行番)でこれらの処理ハンドラを取得し、その解析に突入させると良いかも?
@@ -3857,7 +3526,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 condition = execution_info["condition"]
                 if condition is None:
                     return "incorrect"
-                
+
                 check_result = current_expr_status_handler.check_condition(send_event, condition)
                 if check_result == "correct":
                     if condition:
@@ -3870,10 +3539,10 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 # あり得ないが
                 if execution_info["condition"] is not None:
                     return "incorrect"
-    
+
                 check_result = current_expr_status_handler.check_arrival(send_event)
                 self.pop_expr_status_handler(False)
-                
+
                 self.set_next_line(send_event, self.line_number)
             elif isinstance(current_expr_status_handler, ForStatusHandler):
                 check_result = current_expr_status_handler.check_status(send_event, execution_info)
@@ -3948,16 +3617,13 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
             send_event["skipped_function_list"] = current_expr_status_handler.get_skipped_functions()
 
-            self.event_sender(
-                send_event, 
-                get_line = get_line
-            )
+            self.event_sender(send_event, get_line = get_line)
 
             if self.is_end:
                 raise ProgramFinished()
 
             return "correct"
-        
+
         def analyze_next_function(self, expression_info_being_analyzed: DynamicNonVarStatusHandler | DynamicVarInfo):
             if isinstance(expression_info_being_analyzed, DynamicNonVarStatusHandler):
                 skipped_function_list = expression_info_being_analyzed.get_skipped_functions()
@@ -3981,11 +3647,11 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             self.event_sender(
                 Debugger2GameEvent(
                     message = (
-                        f"Will you skip function \"{self.func_crnt_name}\" ?" 
-                        if self.is_english else 
+                        f"Will you skip function \"{self.func_crnt_name}\" ?"
+                        if self.is_english else
                         f"遷移先の関数 {self.func_crnt_name} の処理をスキップしますか?"
                     ),
-                    status = "ok", 
+                    status = "ok",
                     func_skip_index = index,
                     skipped_function_list = skipped_function_list
                 )
@@ -4034,9 +3700,9 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                     current_comment_handler.set_function_comment(return_value)
                     self.event_sender(
                         Debugger2GameEvent(
-                            message = "function skip is completed" if self.is_english else "スキップが完了しました", 
-                            status = "ok", 
-                            items = self.vars_tracker.get_value(), 
+                            message = "function skip is completed" if self.is_english else "スキップが完了しました",
+                            status = "ok",
+                            items = self.vars_tracker.get_value(),
                             func = self.func_crnt_name,
                             return_value = return_value,
                             # スキップ後は呼び出し行を完遂させる
@@ -4063,25 +3729,14 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                         variableValue_w_comment = self.vars_tracker.get_arg_value(var_info, arg_comment_list[i])
                         self.vars_tracker.set_variable_declared((name, line), variableValue_w_comment)
 
-                        items.append(
-                            ArgumentItemInfo(
-                                name = name,
-                                line = line,
-                                declared_value = variableValue_w_comment
-                            )
-                        )
+                        items.append(ArgumentItemInfo(name = name, line = line, declared_value = variableValue_w_comment))
 
                     send_event = Debugger2GameEvent(
-                        message = f"skip is canceled. move to function {self.func_crnt_name}" if self.is_english else f"スキップをキャンセルしました。関数 {self.func_crnt_name} に遷移します", 
+                        message = f"skip is canceled. move to function {self.func_crnt_name}" if self.is_english else f"スキップをキャンセルしました。関数 {self.func_crnt_name} に遷移します",
                         status = "ok",
-                        func = self.func_name, 
-                        from_line = self.line_number, 
-                        next_func = NextFunctionInfo(
-                            name = func_warp["name"], 
-                            x = func_warp["x"], 
-                            y = func_warp["y"], 
-                            items = items
-                        )
+                        func = self.func_name,
+                        from_line = self.line_number,
+                        next_func = NextFunctionInfo(name = func_warp["name"], x = func_warp["x"], y = func_warp["y"], items = items)
                     )
 
                     self.set_next_line(send_event, func_warp["line"], is_func_entry = True)
@@ -4169,11 +3824,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                     if current_expr_status_handler.line != execution_info["line"] or (result := self.check_expr_status(current_expr_status_handler, execution_info)) == "incorrect":
                         self.event_sender(
                             Debugger2GameEvent(
-                                message = (
-                                    "You did a different action !!" 
-                                    if self.is_english else 
-                                    "異なる処理に対するアクションをしました!!"
-                                ), 
+                                message = ("You did a different action !!" if self.is_english else "異なる処理に対するアクションをしました!!"),
                                 status = "ng",
                                 analyzed_comments = current_expr_status_handler.get_analyzed_comments()
                             )
@@ -4187,11 +3838,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 else:
                     self.event_sender(
                         Debugger2GameEvent(
-                            message = (
-                                "You did a different action !!" 
-                                if self.is_english else 
-                                "異なる処理に対するアクションをしました!!"
-                            ), 
+                            message = ("You did a different action !!" if self.is_english else "異なる処理に対するアクションをしました!!"),
                             status = "ng",
                             analyzed_comments = current_expr_status_handler.get_analyzed_comments()
                         )
@@ -4213,20 +3860,12 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 self.vars_checker(self.line_number)
 
             # region for_statement var_initializer
-            # if not len(self.expr_status_handler_list):
             #     return PROGRESS
-            
-            # current_expr_status_handler = self.expr_status_handler_list[-1]
-            # if not isinstance(current_expr_status_handler, ForStatusHandler) or not current_expr_status_handler.required_var_list:
+
             #     return PROGRESS
-            
-            # vars_declared = set(self.vars_tracker.vars_declared[-1].keys())
-            # vars_required = current_expr_status_handler.required_var_list
-            # current_expr_status_handler.required_var_list = [v for v in vars_required if v not in vars_declared]
-            # if not len(current_expr_status_handler.required_var_list):
+
             #     return PROGRESS
-            
-            # current_expr_status_handler.required_var_list = None
+
             # endregion
             return PROGRESS
 
@@ -4239,44 +3878,34 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 event = self.events_history[self.rollback_index]
                 self.rollback_index += 1
                 return event
-            
+
             data = conn.recv(1024)
             # ここは後々変えるかも
             if not data:
                 raise NoConnection()
-            
+
             event: Game2DebuggerEvent = json.loads(data.decode())
 
             if "rollback_request" in event:
-                self.event_sender(
-                    Debugger2GameEvent(
-                        message = "", 
-                        status = "rollback_accept"
-                    )
-                )
+                self.event_sender(Debugger2GameEvent(message = "", status = "rollback_accept"))
                 data = conn.recv(1024)
                 # ここは後々変えるかも
                 if not data:
                     raise NoConnection()
-                
+
                 event = json.loads(data.decode())
                 if event["rollback"]:
                     self.reset_state()
                     del self.events_history[event["index"]:]
                     raise RollBack()
 
-                self.event_sender(
-                    Debugger2GameEvent(
-                        message = "", 
-                        status = "rollback_fail"
-                    )
-                )
+                self.event_sender(Debugger2GameEvent(message = "", status = "rollback_fail"))
                 return None
 
             self.events_history.append(event)
-            
+
             return event
-    
+
         def event_sender(self, send_event: Debugger2GameEvent, get_line: bool = True) -> None:
             if self.rollback_index is not None:
                 '''
@@ -4290,15 +3919,15 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
                 send_event = Debugger2GameEvent(
                     message = "",
-                    status = "rollback_success", 
-                    gvars = self.vars_tracker.get_global_var(), 
+                    status = "rollback_success",
+                    gvars = self.vars_tracker.get_global_var(),
                     vars = self.vars_tracker.get_local_var_by_frame()
                 )
 
                 # ゲーム側で行番は取得済みなのでget_lineフラグはFalseにする
                 get_line = False
                 self.rollback_index = None
-            
+
             # 正しいアクションを実行した時のみ送信するメッセージに情報を追加していく
             if send_event["status"] == "ok" or send_event["status"] == "rollback_success":
                 # 標準
@@ -4317,25 +3946,19 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                     if len(self.skipped_var_declaration_lines):
                         # 初期化されていない変数はスキップされてしまうので、そのような変数があるなら最初の行数を取得する
                         send_event["line"] = int(self.skipped_var_declaration_lines[0])
-                    else: 
+                    else:
                         send_event["line"] = self.next_line_number
                     # スコープから外れて除外された変数を取り除く
                     send_event["removed"] = [
-                        VariableDeclarationInfo(
-                            name = var_removed[0], 
-                            line = var_removed[1]
-                        )
+                        VariableDeclarationInfo(name = var_removed[0], line = var_removed[1])
                         for var_removed in self.vars_tracker.vars_removed
                     ]
                     self.vars_tracker.vars_removed = set()
 
                 if "func_skip" in send_event and "skipped_function_list" not in send_event:
                     send_event["removed"] = [
-                        VariableDeclarationInfo(
-                            name = previous_value_key[0], 
-                            line = previous_value_key[1]
-                        )
-                        for previous_value_key in self.vars_tracker.previous_values[-1].keys() 
+                        VariableDeclarationInfo(name = previous_value_key[0], line = previous_value_key[1])
+                        for previous_value_key in self.vars_tracker.previous_values[-1].keys()
                         if previous_value_key not in self.vars_tracker.vars_declared[-1]
                     ]
             elif send_event["status"] == "ng":
@@ -4357,22 +3980,14 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
             if line in crnt_line_loop_dict:
                 return
-            
+
             if type in ("while", "for"):
-                crnt_line_loop_dict[line] = LoopLineInfo(
-                    type = type,
-                    top_edge = line,
-                    bottom_edge = opposite_edge
-                )
+                crnt_line_loop_dict[line] = LoopLineInfo(type = type, top_edge = line, bottom_edge = opposite_edge)
             else:
                 top_edge = min(line, opposite_edge)
                 bottom_edge = max(line, opposite_edge)
 
-                crnt_line_loop_dict[bottom_edge] = LoopLineInfo(
-                    type = type,
-                    top_edge = top_edge,
-                    bottom_edge = bottom_edge
-                )
+                crnt_line_loop_dict[bottom_edge] = LoopLineInfo(type = type, top_edge = top_edge, bottom_edge = bottom_edge)
 
         def remove_line_loop(self, line: int):
             if self.exprs_by_line.get(str(line), {}).get("type") == "switch":
@@ -4396,8 +4011,8 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 sys.exit(f"loop line info is not found in line of {current_expr_status_handler.line}")
 
             send_event["message"] = (
-                f"Will you skip {loop_line_info["type"]} loop of line {loop_line_info["top_edge"]} to {loop_line_info["bottom_edge"]} ?" 
-                if self.is_english else 
+                f"Will you skip {loop_line_info["type"]} loop of line {loop_line_info["top_edge"]} to {loop_line_info["bottom_edge"]} ?"
+                if self.is_english else
                 f"{loop_line_info["top_edge"]}から{loop_line_info["bottom_edge"]}行の{loop_line_info["type"]}文の処理をスキップしますか?"
             )
             send_event["skipped_function_list"] = current_expr_status_handler.get_skipped_functions()
@@ -4414,10 +4029,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 sys.exit("\"skip\" attribute is not found in a sent message")
 
             if is_skip:
-                send_event = Debugger2GameEvent(
-                    message = "loop skip is completed" if self.is_english else "スキップが完了しました",
-                    status = "ok"
-                )
+                send_event = Debugger2GameEvent(message = "loop skip is completed" if self.is_english else "スキップが完了しました", status = "ok")
 
                 while True:
                     self.step_conditionally()
@@ -4447,32 +4059,27 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
                 send_event["items"] = self.vars_tracker.get_value()
 
-                self.event_sender(
-                    send_event,
-                    get_line = False
-                )
+                self.event_sender(send_event, get_line = False)
 
                 return True
             else:
                 send_event = Debugger2GameEvent(
-                    message = f"skip is canceled" if self.is_english else f"スキップをキャンセルしました。",
+                    message = "skip is canceled" if self.is_english else "スキップをキャンセルしました。",
                     status = "ok",
                     vars_w_value_changed = self.get_vars_w_value_changed(list(self.vars_tracker.vars_changed.keys())),
                     vars_w_value_unchanged = self.get_vars_w_value_unchanged()
                 )
 
                 self.set_next_line(send_event, (self.line_number, int(True)))
-                
-                self.event_sender(
-                    send_event
-                )
-                
+
+                self.event_sender(send_event)
+
                 return False
 
         def get_expr_status_handler(self, is_next: bool):
             frame_num = self.next_frame_num if is_next else self.frame_num
             line_number = self.next_line_number if is_next else self.line_number
-            
+
             if len(self.expr_status_handler_dict_by_frame) > frame_num -2:
                 return self.expr_status_handler_dict_by_frame[frame_num-2].get(line_number)
 
@@ -4511,6 +4118,27 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
             return self.expr_status_handler_dict_by_frame[frame_index][line]
 
+    def create_target() -> tuple[lldb.SBDebugger, lldb.SBTarget]:
+        """デバッガを作り、対象プログラムのmain関数にブレークポイントを設定したターゲットを返す (デバッガは呼び出し側で保持する)"""
+        lldb.SBDebugger.Initialize()
+        debugger: lldb.SBDebugger = lldb.SBDebugger.Create()
+        debugger.SetAsync(False)
+        target: lldb.SBTarget = debugger.CreateTargetWithFileAndArch(args.name, lldb.LLDB_ARCH_DEFAULT)
+        if not target:
+            print("failed in build of target")
+            exit(-1)
+        target.BreakpointCreateByName("main", target.GetExecutable().GetFilename())
+        return debugger, target
+
+    def error_lines(e: Exception) -> list[int]:
+        """エラーの行番号をトラックする"""
+        tb = e.__traceback__
+        lines = [tb.tb_lineno]
+        while tb is not None and tb.tb_next is not None:
+            tb = tb.tb_next
+            lines.append(tb.tb_lineno)
+        return lines
+
     def launch_process(target: lldb.SBTarget):
         stdout_file = tempfile.NamedTemporaryFile(delete=False)
         stderr_file = tempfile.NamedTemporaryFile(delete=False)
@@ -4535,33 +4163,16 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
     stderr_file = None
 
     try:
-        lldb.SBDebugger.Initialize()
-        debugger: lldb.SBDebugger = lldb.SBDebugger.Create()
-        debugger.SetAsync(False)
-
-        target: lldb.SBTarget = debugger.CreateTargetWithFileAndArch(args.name, lldb.LLDB_ARCH_DEFAULT)
-        if not target:
-            print("failed in build of target")
-            exit(-1)
-
-        # breakpointを行で指定するならByLocation
-        breakpoint: lldb.SBBreakpoint = target.BreakpointCreateByName("main", target.GetExecutable().GetFilename())
-
+        debugger, target = create_target()
         stdout_file, stderr_file, process, error = launch_process(target)
     except Exception as e:
-        # エラーの行番をトラックするためのコード
-        tb = e.__traceback__
-        error_lines_list = [tb.tb_lineno]
-        while tb is not None and tb.tb_next is not None:
-            tb = tb.tb_next
-            error_lines_list.append(tb.tb_lineno)
-        print("line:", error_lines_list, f"\n{e} サーバ終了")
+        print("line:", error_lines(e), f"\n{e} サーバ終了")
         if stdout_file:
             os.unlink(stdout_file.name)
         if stderr_file:
             os.unlink(stderr_file.name)
         return
-        
+
     debug_manager = DebugManager()
 
     stdout_r = None
@@ -4589,7 +4200,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
         except ProgramFinished:
             print("プログラムが終了しました")
             break
-        except RollBack as e:
+        except RollBack:
             if stdout_r:
                 stdout_r.close()
             if stderr_r:
@@ -4597,33 +4208,15 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             os.unlink(stdout_file.name)
             os.unlink(stderr_file.name)
 
-            lldb.SBDebugger.Initialize()
-            debugger: lldb.SBDebugger = lldb.SBDebugger.Create()
-            debugger.SetAsync(False)
-
-            target: lldb.SBTarget = debugger.CreateTargetWithFileAndArch(args.name, lldb.LLDB_ARCH_DEFAULT)
-            if not target:
-                print("failed in build of target")
-                exit(-1)
-
-            breakpoint = target.BreakpointCreateByName(
-                "main", target.GetExecutable().GetFilename()
-            )
-
             # 新しい一時ファイルを作成してプロセスを再起動
+            debugger, target = create_target()
             stdout_file, stderr_file, process, error = launch_process(target)
 
             debug_manager.rollback_index = 0
             debug_manager.reset_state()
             debug_manager.vars_tracker.reset_state()
         except Exception as e:
-            # エラーの行番をトラックするためのコード
-            tb = e.__traceback__
-            error_lines_list = [tb.tb_lineno]
-            while tb is not None and tb.tb_next is not None:
-                tb = tb.tb_next
-                error_lines_list.append(tb.tb_lineno)
-            print("line:", error_lines_list)
+            print("line:", error_lines(e))
 
             if stdout_r:
                 stdout_r.close()
@@ -4634,43 +4227,23 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
             print(e, "サーバ終了")
             break
-       
-#                               88              
-#                               ""              
-                                              
-# 88,dPYba,,adPYba,  ,adPPYYba, 88 8b,dPPYba,   
-# 88P'   "88"    "8a ""     `Y8 88 88P'   `"8a  
-# 88      88      88 ,adPPPPP88 88 88       88  
-# 88      88      88 88,    ,88 88 88       88  
-# 88      88      88 `"8bbdP"Y8 88 88       88  
+
 
 # region コマンドライン引数の確認
 parser = argparse.ArgumentParser(description='for the c-backdoor')
-# ベース名を取得
 parser.add_argument('--name', type=str, required=True, help='string')
 parser.add_argument('--english', action='store_true', help='Enable english mode')
-
-# 引数を解析
 args = parser.parse_args()
 # endregion
 
-# サーバの開始メソッドは再利用性がないのでインライン展開する
+# ゲームからの接続を1つだけ受け付ける
 with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-    host='localhost'
-    port=9999
-
+    host, port = 'localhost', 9999
     s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    
     s.bind((host, port))
     s.listen()
     print(f"[サーバ起動] {host}:{port} で待機中...")
-
     conn, addr = s.accept()
-    server_thread = threading.Thread(
-        target=handle_client, 
-        args=(conn, addr), 
-        daemon=True
-    )
+    server_thread = threading.Thread(target=handle_client, args=(conn, addr), daemon=True)
     server_thread.start()
-
-    server_thread.join() 
+    server_thread.join()

@@ -26,23 +26,9 @@ class BreakerPos(TypedDict):
     nodeID: str
     line: int
 
-BreakInSwitch = TypedDict(
-    "BreakInSwitch",
-    {
-        "level": int,
-        "break": list[BreakerPos],
-        "condition_line": int
-    }
-)
+BreakInSwitch = TypedDict("BreakInSwitch", {"level": int, "break": list[BreakerPos], "condition_line": int})
 
-LoopBreaker = TypedDict(
-    "LoopBreaker",
-    {
-        "continue": list[BreakerPos],
-        "break": list[BreakerPos],
-        "condition_line": int
-    }
-)
+LoopBreaker = TypedDict("LoopBreaker", {"continue": list[BreakerPos], "break": list[BreakerPos], "condition_line": int})
 
 unary_front_operator_descriptions = {
     '++': lambda expr: [expr, {"text": "を１増やしてから"}, expr, {"text": "の値を使います"}],
@@ -88,19 +74,10 @@ sizeof_operator_size = {
         frozenset(['unsigned', 'long', 'long']) : 8,
         frozenset(['unsigned', 'short']) : 2,
     },
-    'char' : {
-        frozenset() : 1,
-    },
-    'float' : {
-        frozenset() : 4,
-    },
-    'double' : {
-        frozenset() : 8,
-        frozenset(['long']) : 16,
-    },
-    'other' : {
-        frozenset() : None
-    }
+    'char' : {frozenset() : 1},
+    'float' : {frozenset() : 4},
+    'double' : {frozenset() : 8, frozenset(['long']) : 16},
+    'other' : {frozenset() : None}
 }
 
 binary_operator_descriptions = {
@@ -186,26 +163,17 @@ class ExprInfo:
         self.id = -1
         # 自作関数の依存関係を適切に描画するためにカウントする必要がある
         self.custom_func_count = 0
-    
+
     # 自作関数
     def append_custom_func_reference(self, func_name: str, custom_func_count_in_args: int, comment: FunctionComment, execution_condition: dict[int, bool], return_type: str):
         if self.has_standard_func_reference:
             set_sys_exit_error_msg("standard functions and custom functions cannot be mixed up in our game system")
 
-        self.func_references.append(
-            FuncReference(
-                name = func_name,
-                children = custom_func_count_in_args
-            )
-        )
+        self.func_references.append(FuncReference(name = func_name, children = custom_func_count_in_args))
         # 自作関数のカウントを1追加する
         self.custom_func_count += 1
-        return self.append_function_comment(
-            comment, 
-            execution_condition, 
-            return_type
-        )
-    
+        return self.append_function_comment(comment, execution_condition, return_type)
+
     # 標準ライブラリ関数
     def set_standard_func_reference(self, func_name: str, comment: FunctionComment, execution_condition: dict[int, bool], return_type: str, **kwargs):
         if self.has_standard_func_reference:
@@ -215,11 +183,7 @@ class ExprInfo:
         関数の結果はfunc_referencesに記録されている情報から取得でき、その結果をexpr_descriptionに反映する必要
         があるので、その橋渡しのためのexpr_descriptionのidをfunc_referencesに入れておく
         '''
-        self.func_references.append(
-            FuncReference(
-                name = func_name
-            )
-        )
+        self.func_references.append(FuncReference(name = func_name))
         self.has_standard_func_reference = True
 
         # 動的解析で必要になる関数固有の情報(scanfのフォーマットや代入先の型など)をコメントに含める
@@ -232,11 +196,7 @@ class ExprInfo:
         if std_info:
             comment["std_info"] = std_info
 
-        return self.append_function_comment(
-            comment, 
-            execution_condition, 
-            return_type
-        )
+        return self.append_function_comment(comment, execution_condition, return_type)
 
     def append_expr_description(self, description: list[ExprDescriptionPart], expr: list[ExprDescriptionPart], execution_condition: dict[int, bool], expr_type: str):
         '''
@@ -252,10 +212,7 @@ class ExprInfo:
         self.expr_descriptions.append(
             Comment(
                 id = self.id,
-                comment = ExprDescription(
-                    description = description,
-                    expr = expr
-                ),
+                comment = ExprDescription(description = description, expr = expr),
                 execution_condition = execution_condition,
                 expr_type = expr_type
             )
@@ -264,16 +221,9 @@ class ExprInfo:
 
     def append_function_comment(self, comment: FunctionComment, execution_condition: dict[int, bool], return_type):
         self.id += 1
-        self.expr_descriptions.append(
-            Comment(
-                id = self.id,
-                comment = comment,
-                execution_condition = execution_condition,
-                expr_type = return_type
-            )
-        )
+        self.expr_descriptions.append(Comment(id = self.id, comment = comment, execution_condition = execution_condition, expr_type = return_type))
         return ExprIdPart(expr_id = self.id)
-    
+
     def get_unary_operator_description(self, operator_spell: str, operand_expr: ExprDescriptionPart, is_front: bool) -> list[ExprDescriptionPart]:
         if is_front:
             if operator_spell not in unary_front_operator_descriptions:
@@ -297,7 +247,7 @@ class ExprInfo:
             if t in base_types:
                 base_type = t
                 break
-        
+
         if base_type is not None:
             size_tokens.remove(base_type)
         else:
@@ -319,15 +269,6 @@ class ExprInfo:
             set_sys_exit_error_msg(f"compound assignment operator {operator_spell} is not accepted by our game")
         return compound_assignment_operator_descriptions_en[operator_spell](left_expr,right_expr) if self.is_english else compound_assignment_operator_descriptions[operator_spell](left_expr,right_expr)
 
-                                                                                                                                               
-#        db        ad88888ba 888888888888 ad888888b, 88888888888 88                                           88                                         
-#       d88b      d8"     "8b     88     d8"     "88 88          88                                           88                                  ,d     
-#      d8'`8b     Y8,             88             a8P 88          88                                           88                                  88     
-#     d8'  `8b    `Y8aaaaa,       88          ,d8P"  88aaaaa     88  ,adPPYba,  8b      db      d8  ,adPPYba, 88,dPPYba,  ,adPPYYba, 8b,dPPYba, MM88MMM  
-#    d8YaaaaY8b     `"""""8b,     88        a8P"     88"""""     88 a8"     "8a `8b    d88b    d8' a8"     "" 88P'    "8a ""     `Y8 88P'   "Y8   88     
-#   d8""""""""8b          `8b     88      a8P'       88          88 8b       d8  `8b  d8'`8b  d8'  8b         88       88 ,adPPPPP88 88           88     
-#  d8'        `8b Y8a     a8P     88     d8"         88          88 "8a,   ,a8"   `8bd8'  `8bd8'   "8a,   ,aa 88       88 88,    ,88 88           88,    
-# d8'          `8b "Y88888P"      88     88888888888 88          88  `"YbbdP"'      YP      YP      `"Ybbd8"' 88       88 `"8bbdP"Y8 88           "Y888  
 
 class AST2Flowchart:
     def __init__(self, program_name: str, c_files: list[str], is_english: bool):
@@ -372,7 +313,7 @@ class AST2Flowchart:
                 c_file,
                 args=[
                     f'-I{include_path}',         # ヘッダ検索パス
-                    f'-isysroot', sdk_path,      # SDKルート
+                    '-isysroot', sdk_path,      # SDKルート
                     '-std=c11',                  # C11準拠で解析
                     '-ferror-limit=0',           # すべてのエラーを表示
                     '-fno-builtin',
@@ -386,7 +327,7 @@ class AST2Flowchart:
 
         output_dir = f'{DATA_DIR}/{program_name}'
         os.makedirs(output_dir, exist_ok=True)
-        
+
         gv_dot_path = f'{output_dir}/{program_name}'
         self.dot.render(gv_dot_path, format='dot')
         if os.path.exists(gv_dot_path):
@@ -409,16 +350,16 @@ class AST2Flowchart:
     # そのままではAnyになってしまうのでラップメソッドを作る
     def get_cursor_location(self, cursor: ci.Cursor) -> ci.SourceLocation:
         return cursor.location
-    
+
     def get_cursor_file(self, cursor: ci.Cursor):
         return self.get_cursor_location(cursor).file
-    
+
     def get_cursor_line(self, cursor: ci.Cursor):
         return self.get_cursor_location(cursor).line
-    
+
     def get_cursor_column(self, cursor: ci.Cursor):
         return self.get_cursor_location(cursor).column
-    
+
     def get_cursor_offset(self, cursor: ci.Cursor):
         return self.get_cursor_location(cursor).offset
 
@@ -426,7 +367,7 @@ class AST2Flowchart:
         if not isinstance(cursor.spelling, str):
             set_sys_exit_error_msg("error in type of cursor spell")
         return cursor.spelling
-    
+
     def get_token_spelling(self, token: ci.Token) -> str:
         if not isinstance(token.spelling, str):
             set_sys_exit_error_msg("error in type of token spell")
@@ -444,7 +385,7 @@ class AST2Flowchart:
         if operator_spell == "->":
             return "->"
         set_sys_exit_error_msg(f"invalid member access operator: {operator_spell}")
-    
+
     def get_cursor_type(self, cursor: ci.Cursor) -> ci.Type:
         if not isinstance(cursor.type, ci.Type):
             set_sys_exit_error_msg("error in type of cursor")
@@ -454,13 +395,13 @@ class AST2Flowchart:
         if not isinstance(cursor.extent, ci.SourceRange):
             set_sys_exit_error_msg("type of cursor extent has to be ci.SourceRange")
         return cursor.extent
-    
+
     def get_cursor_extent_start(self, cursor: ci.Cursor) -> ci.SourceLocation:
         extent = self.get_cursor_extent(cursor)
         if not isinstance(extent.start, ci.SourceLocation):
             set_sys_exit_error_msg("type of cursor extent start has to be ci.SourceLocation")
         return extent.start
-    
+
     def get_cursor_extent_end(self, cursor: ci.Cursor) -> ci.SourceLocation:
         extent = self.get_cursor_extent(cursor)
         if not isinstance(extent.end, ci.SourceLocation):
@@ -474,9 +415,7 @@ class AST2Flowchart:
         if isinstance(count, int):
             # 指定した個数と一致する必要がある
             if actual_count != count:
-                set_sys_exit_error_msg(
-                    f"Expected {count} child cursors for {cursor.kind.name} cursor, but got {actual_count}."
-                )
+                set_sys_exit_error_msg(f"Expected {count} child cursors for {cursor.kind.name} cursor, but got {actual_count}.")
         elif isinstance(count, tuple):
             # 指定した範囲内である必要がある
             min_count, max_count = count
@@ -490,7 +429,7 @@ class AST2Flowchart:
     def unwrap_unexposed(self, cursor: ci.Cursor) -> ci.Cursor:
         self.check_cursor_error(cursor)
         while cursor.kind == ci.CursorKind.UNEXPOSED_EXPR:
-            children = self.get_child_cursor_list(cursor, 1) 
+            children = self.get_child_cursor_list(cursor, 1)
             cursor = children[0]
         return cursor
 
@@ -503,7 +442,7 @@ class AST2Flowchart:
             # 同じファイルかつ、カーソルの位置が診断より後ろ（または近接）
             if (diag.location.file is not None and
                 file.name == diag.location.file.name and
-                self.get_cursor_offset(cursor) >= diag.location.offset - 1): 
+                self.get_cursor_offset(cursor) >= diag.location.offset - 1):
                 print(f"{diag.spelling}")
                 set_sys_exit_error_msg("error in a given C program")
         return True
@@ -513,7 +452,7 @@ class AST2Flowchart:
         if key in self.execution_info:
             set_sys_exit_error_msg(f"this nodeID {nodeID} is already registered")
         self.execution_info[key] = execution_info
-        
+
     def write_ast(self, tu: ci.TranslationUnit):
         for diag in tu.diagnostics:
             self.diag_list.append(diag)
@@ -527,7 +466,7 @@ class AST2Flowchart:
                     self.macro_pos[(self.get_cursor_file(cr).name, self.get_cursor_line(cr), self.get_cursor_column(cr))] = self.get_cursor_spelling(cr)
                 else:
                     set_sys_exit_error_msg("error in finding location of macro instantation")
-                
+
         for cursor in tu.cursor.get_children():
             self.check_cursor_error(cursor)
             if not self.is_custom_cursor(cursor):
@@ -555,7 +494,7 @@ class AST2Flowchart:
             return False
 
         return isinstance(file.name, str) and file.name in self.c_files
-    
+
     #関数の宣言or定義
     def parse_func(self, cursor: ci.Cursor):
         #引数あり/なし→COMPなし = 関数宣言, 引数あり/なし→COMPあり = 関数定義
@@ -570,12 +509,9 @@ class AST2Flowchart:
             if cr.kind == ci.CursorKind.PARM_DECL:
                 arg_list.append(
                     (
-                        self.get_cursor_spelling(cr), 
-                        self.get_cursor_type(cr), 
-                        (
-                            self.get_cursor_extent_start(cr).line, 
-                            self.get_cursor_extent_end(cr).line
-                        )
+                        self.get_cursor_spelling(cr),
+                        self.get_cursor_type(cr),
+                        (self.get_cursor_extent_start(cr).line, self.get_cursor_extent_end(cr).line)
                     )
                 )
             elif cr.kind == ci.CursorKind.COMPOUND_STMT:
@@ -595,13 +531,9 @@ class AST2Flowchart:
                 #関数の最初の部屋情報を作る
                 self.room_size_info[self.scanning_func] = {}
                 self.create_room_size_estimate(nodeID)
-                
+
                 self.func_info_dict[self.scanning_func].args = [
-                    VarInfo(
-                        var_node = self.create_var_node(arg_name, self.get_var_type_info(arg_type)), 
-                        start = arg_lines[0], 
-                        end = arg_lines[1]
-                    )
+                    VarInfo(var_node = self.create_var_node(arg_name, self.get_var_type_info(arg_type)), start = arg_lines[0], end = arg_lines[1])
                     for (arg_name, arg_type, arg_lines) in arg_list
                 ]
 
@@ -640,11 +572,7 @@ class AST2Flowchart:
         self.line_info_dict[self.scanning_func].set_return(line)
         self.line_info_dict[self.scanning_func].set_execution_line(line)
         return_nodeID = self.create_node(str(line), 'lpromoter')
-        self.expr_node_info[f'"{return_nodeID}"'] = ExprNodeInfo(
-            funcs = [],
-            comments = [],
-            line = line
-        )
+        self.expr_node_info[f'"{return_nodeID}"'] = ExprNodeInfo(funcs = [], comments = [], line = line)
         self.register_execution_info(return_nodeID, create_return_execution_info(line))
         self.create_edge(nodeID, return_nodeID, edgeName)
 
@@ -664,13 +592,7 @@ class AST2Flowchart:
 
     # ループのbreakやcontinueの情報を保管する
     def create_breaker_info_for_loop(self, condition_line: int):
-        self.loop_breaker_list.append(
-            {
-                "break": [], 
-                "continue": [],
-                "condition_line": condition_line
-            }
-        )
+        self.loop_breaker_list.append({"break": [], "continue": [], "condition_line": condition_line})
         # switchのブレーカーだけは特別扱い
         if len(self.break_in_switch_list):
             self.break_in_switch_list[-1]["level"] += 1
@@ -685,29 +607,14 @@ class AST2Flowchart:
                 if len(self.loop_breaker_list) == 0:
                     set_sys_exit_error_msg("length of loop_breaker_list has to be 1 or more")
 
-                self.loop_breaker_list[-1][type].append(
-                    BreakerPos(
-                        nodeID=nodeID, 
-                        line=line
-                    )
-                )
+                self.loop_breaker_list[-1][type].append(BreakerPos(nodeID=nodeID, line=line))
             else:
-                self.break_in_switch_list[-1][type].append(
-                    BreakerPos(
-                        nodeID=nodeID, 
-                        line=line
-                    )
-                )
+                self.break_in_switch_list[-1][type].append(BreakerPos(nodeID=nodeID, line=line))
         else:
             if len(self.loop_breaker_list) == 0:
                 set_sys_exit_error_msg("length of loop_breaker_list has to be 1 or more")
 
-            self.loop_breaker_list[-1][type].append(
-                BreakerPos(
-                    nodeID=nodeID, 
-                    line=line
-                )
-            )
+            self.loop_breaker_list[-1][type].append(BreakerPos(nodeID=nodeID, line=line))
 
     # 色々な関数内や条件文内のコードの解析を行う
     def parse_stmt(self, cr: ci.Cursor, nodeID: str | None, edgeName: str = "") -> str | None:
@@ -716,7 +623,7 @@ class AST2Flowchart:
         # break or continueの後なら何も行わない。ただし、ラベルを現在探索中でラベルを発見した時はラベルを見る
         if nodeID is None and cr.kind != ci.CursorKind.LABEL_STMT:
             return None
-        
+
         # 部屋のサイズを1上げる
         self.room_size_estimate = (self.room_size_estimate[0], self.room_size_estimate[1] + 1)
 
@@ -842,7 +749,7 @@ class AST2Flowchart:
             return None
         # 関数単独の処理は「計算式」処理に含まれるので、elseで一緒に処理する
         else:
-            # 最初行番を変更 
+            # 最初行番を変更
             self.line_info_dict[self.scanning_func].set_start(self.get_cursor_line(cr))
             self.func_info_dict[self.scanning_func].set_start(self.get_cursor_line(cr))
             # ここの計算式は計算式キャラクターに登録する
@@ -872,26 +779,18 @@ class AST2Flowchart:
         今後、もし必要となれば展開しない方法を考える
         """
 
-        # typedef 
+        # typedef
         if var_type.kind == ci.TypeKind.TYPEDEF:
             # typedefを取り除いた実体型 (例: typedef int INT;なら、"int")
             original_type = var_type.get_canonical()
 
-            return TypedefTypeInfo(
-                kind = "typedef",
-                type = self.get_type_spelling(var_type),
-                children = self.get_var_type_info(original_type),
-            )
+            return TypedefTypeInfo(kind = "typedef", type = self.get_type_spelling(var_type), children = self.get_var_type_info(original_type))
         # ポインタ
         elif var_type.kind == ci.TypeKind.POINTER:
             # 本ポインタのアドレスが表す値を取得する
             pointee = var_type.get_pointee()
 
-            return PointerTypeInfo(
-                kind = "pointer",
-                type = self.get_type_spelling(var_type),
-                children = self.get_var_type_info(pointee),
-            )
+            return PointerTypeInfo(kind = "pointer", type = self.get_type_spelling(var_type), children = self.get_var_type_info(pointee))
         # 配列
         elif var_type.kind in (ci.TypeKind.CONSTANTARRAY, ci.TypeKind.INCOMPLETEARRAY, ci.TypeKind.VARIABLEARRAY, ci.TypeKind.DEPENDENTSIZEDARRAY):
             # 現在のシステムでは定数長配列だけを扱う (配列長などに関してプログラムが複雑になるため)
@@ -918,41 +817,29 @@ class AST2Flowchart:
             if decl_cursor.kind == ci.CursorKind.STRUCT_DECL:
                 # 前方宣言のみの不完全型 (例: FILEのメンバのstruct __sFILEX *) はメンバが分からないので、メンバなしとして扱う
                 if decl_cursor.get_definition() is None:
-                    return StructTypeInfo(
-                        kind = "struct",
-                        type = self.get_type_spelling(var_type),
-                        children = {},
-                    )
+                    return StructTypeInfo(kind = "struct", type = self.get_type_spelling(var_type), children = {})
 
                 field_cursor_list = self.get_child_cursor_list(decl_cursor, (1, None))
 
                 children = {
-                    self.get_cursor_spelling(field_cursor) : 
+                    self.get_cursor_spelling(field_cursor) :
                     self.get_var_type_info(self.get_cursor_type(field_cursor))
                     for field_cursor in field_cursor_list
                     if field_cursor.kind == ci.CursorKind.FIELD_DECL
                 }
 
-                return StructTypeInfo(
-                    kind = "struct",
-                    type = self.get_type_spelling(var_type),
-                    children = children,
-                )
+                return StructTypeInfo(kind = "struct", type = self.get_type_spelling(var_type), children = children)
             elif decl_cursor.kind == ci.CursorKind.UNION_DECL:
                 field_cursor_list = self.get_child_cursor_list(decl_cursor)
 
                 children = {
-                    self.get_cursor_spelling(field_cursor) : 
+                    self.get_cursor_spelling(field_cursor) :
                     self.get_var_type_info(self.get_cursor_type(field_cursor))
                     for field_cursor in field_cursor_list
                     if field_cursor.kind == ci.CursorKind.FIELD_DECL
                 }
 
-                return UnionTypeInfo(
-                    kind = "union",
-                    type = self.get_type_spelling(var_type),
-                    children = children,
-                )
+                return UnionTypeInfo(kind = "union", type = self.get_type_spelling(var_type), children = children)
             else:
                 # 構造体・共用体以外のRECORD型について、本ゲームは受け付けない
                 raise NotImplementedError(f"Unsupported RECORD declaration: {self.get_type_spelling(var_type)}")
@@ -971,17 +858,13 @@ class AST2Flowchart:
             for value_cursor in value_cursor_list:
                 if value_cursor.kind != ci.CursorKind.ENUM_CONSTANT_DECL:
                     set_sys_exit_error_msg("Unexpected child cursor of enum declaration (other than ENUM_CONSTANT_DECL)")
-                
+
                 if not isinstance(value_cursor.enum_value, int):
                     set_sys_exit_error_msg("enum value has to be integer")
 
                 values[self.get_cursor_spelling(value_cursor)] = value_cursor.enum_value
 
-            return EnumTypeInfo(
-                kind = "enum",
-                type = self.get_type_spelling(var_type),
-                children = values,
-            )
+            return EnumTypeInfo(kind = "enum", type = self.get_type_spelling(var_type), children = values)
         # 基本型
         elif var_type.kind in (
             # void型
@@ -1011,11 +894,7 @@ class AST2Flowchart:
             # 浮動小数型
             ci.TypeKind.FLOAT, ci.TypeKind.DOUBLE, ci.TypeKind.LONGDOUBLE, ci.TypeKind.FLOAT128,
         ):
-            return BuiltinTypeInfo(
-                kind = "builtin",
-                type = self.get_type_spelling(var_type),
-                children = {},
-            )
+            return BuiltinTypeInfo(kind = "builtin", type = self.get_type_spelling(var_type), children = {})
         # 関数型 (ここを使うかは未定。現在、関数宣言・定義は個別の解析を行なっている。)
         elif var_type.kind in (ci.TypeKind.FUNCTIONPROTO, ci.TypeKind.FUNCTIONNOPROTO,):
             children: dict[str, TypeInfo] = {}
@@ -1033,11 +912,7 @@ class AST2Flowchart:
                 for i, arg_type in enumerate(var_type.argument_types()):
                     children[f"arg{i}"] = self.get_var_type_info(arg_type)
 
-            return FunctionTypeInfo(
-                kind = "function",
-                type = self.get_type_spelling(var_type),
-                children = children,
-            )
+            return FunctionTypeInfo(kind = "function", type = self.get_type_spelling(var_type), children = children)
         # elaborated type (ラッパー型で、内部に実体型を持つ)
         elif var_type.kind == ci.TypeKind.ELABORATED:
             named_type = var_type.get_named_type()
@@ -1068,51 +943,27 @@ class AST2Flowchart:
                 └── a[1][1]
         """
 
-        var_node = VarNode(
-            name = name,
-            type = type_info["type"],
-            children = [],
-            comments = [],
-            funcs = [],
-            initialized = False,
-        )
+        var_node = VarNode(name = name, type = type_info["type"], children = [], comments = [], funcs = [], initialized = False)
 
         # 配列
         if type_info["kind"] == "array":
             child_type_info = type_info["children"]
-            var_node["children"] = [
-                self.create_var_node(
-                    f"[{i}]",
-                    child_type_info,
-                )
-                for i in range(type_info["size"])
-            ]
+            var_node["children"] = [self.create_var_node(f"[{i}]", child_type_info) for i in range(type_info["size"])]
         # struct
         elif type_info["kind"] == "struct":
             var_node["children"] = [
-                self.create_var_node(
-                    field_name, 
-                    field_type_info
-                )
+                self.create_var_node(field_name, field_type_info)
                 for field_name, field_type_info in type_info["children"].items()
             ]
         # union
         elif type_info["kind"] == "union":
             var_node["children"] = [
-                self.create_var_node(
-                    field_name, 
-                    field_type_info
-                )
+                self.create_var_node(field_name, field_type_info)
                 for field_name, field_type_info in type_info["children"].items()
             ]
         # pointer
         elif type_info["kind"] == "pointer":
-            var_node["children"] = [
-                self.create_var_node(
-                    "*",
-                    type_info["children"]
-                )
-            ]
+            var_node["children"] = [self.create_var_node("*", type_info["children"])]
         # それ以外の型 builtin, enum, typedef展開後の型etc. はそのまま返す
         return var_node
 
@@ -1131,7 +982,7 @@ class AST2Flowchart:
         type_info = self.get_var_type_info(var_type)
 
         var_node = self.create_var_node(self.get_cursor_spelling(cursor), type_info)
-        
+
         # 配列の場合
         if var_type.kind in (ci.TypeKind.CONSTANTARRAY, ci.TypeKind.INCOMPLETEARRAY, ci.TypeKind.VARIABLEARRAY, ci.TypeKind.DEPENDENTSIZEDARRAY):
             if var_type.kind != ci.TypeKind.CONSTANTARRAY:
@@ -1142,8 +993,8 @@ class AST2Flowchart:
 
             if "size" not in type_info_for_array:
                 set_sys_exit_error_msg("error in type_info")
-            
-            content_cursors = self.get_child_cursor_list(cursor, (1, None)) 
+
+            content_cursors = self.get_child_cursor_list(cursor, (1, None))
 
             if len(content_cursors) == 0:
                 set_sys_exit_error_msg("there is no content cursor in array variable")
@@ -1163,17 +1014,17 @@ class AST2Flowchart:
                         description = [
                             TextPart
                             (
-                                text = 
-                                f"Dim. 1 index (number of elements) was automatically set {type_info_for_array["size"]}" 
-                                if self.is_english else 
+                                text =
+                                f"Dim. 1 index (number of elements) was automatically set {type_info_for_array["size"]}"
+                                if self.is_english else
                                 f"第1次元の添字 (要素数 )は {type_info_for_array["size"]} に自動的に設定されました"
                             )
-                        ], 
+                        ],
                         expr = [],
                         execution_condition = {},
                         expr_type = "int"
                     )
-                    
+
                     # ここは必ずTypeInfoになるので型を固定する
                     type_info_for_array = type_info_for_array["children"]
                     array_index_dimension += 1
@@ -1199,7 +1050,6 @@ class AST2Flowchart:
                 return var_nodeID
 
             for index_cursor, size in index_cursor_w_size_list:
-                # expr_description = self.parse_expr(index_cursor, index_expr_info, {})
                 index_expr_info.append_expr_description(
                     description=[
                         TextPart(
@@ -1210,7 +1060,6 @@ class AST2Flowchart:
                             )
                         )
                     ],
-                    # expr=[expr_description],
                     expr = [],
                     execution_condition = {},
                     expr_type = "int"
@@ -1228,11 +1077,7 @@ class AST2Flowchart:
                     Comment(
                         id = len(var_node["comments"])+1,
                         comment = ExprDescription(
-                            description = [
-                                TextPart(
-                                    text = "all element values are indeterminate" if self.is_english else "変数すべての要素が不定値を持ちます"
-                                )
-                            ],
+                            description = [TextPart(text = "all element values are indeterminate" if self.is_english else "変数すべての要素が不定値を持ちます")],
                             expr = []
                         ),
                         execution_condition = {},
@@ -1259,11 +1104,7 @@ class AST2Flowchart:
                         Comment(
                             id = 1,
                             comment = ExprDescription(
-                                description = [
-                                    TextPart(
-                                        text = "this is an uninitialized part" if self.is_english else "初期化されていない要素です"
-                                    )
-                                ], 
+                                description = [TextPart(text = "this is an uninitialized part" if self.is_english else "初期化されていない要素です")],
                                 expr = []
                             ),
                             execution_condition = {},
@@ -1282,11 +1123,7 @@ class AST2Flowchart:
                     # 代入の場合
                     else:
                         struct_expr_info = ExprInfo(self.is_english)
-                        self.parse_expr_to_id(
-                            struct_cursors[-1], 
-                            struct_expr_info, 
-                            {},
-                        )
+                        self.parse_expr_to_id(struct_cursors[-1], struct_expr_info, {})
                         if struct_expr_info.has_standard_func_reference:
                             set_sys_exit_error_msg("this game does not allow that a struct part expression includes standarad functions")
                         var_node["comments"] = struct_expr_info.expr_descriptions
@@ -1298,7 +1135,7 @@ class AST2Flowchart:
                 set_sys_exit_error_msg("error in AST cursor of RECORD")
         # スカラー変数
         else:
-            children = self.get_child_cursor_list(cursor) 
+            children = self.get_child_cursor_list(cursor)
             if len(children):
                 if len(children) == 2:
                     if children[0].kind != ci.CursorKind.TYPE_REF:
@@ -1313,18 +1150,14 @@ class AST2Flowchart:
                     Comment(
                         id = 1,
                         comment = ExprDescription(
-                            description = [
-                                TextPart(
-                                    text = "this is an uninitialized item" if self.is_english else "初期化されていないアイテムです"
-                                )
-                            ], 
+                            description = [TextPart(text = "this is an uninitialized item" if self.is_english else "初期化されていないアイテムです")],
                             expr = []
                         ),
                         execution_condition = {},
                         expr_type = self.get_type_spelling(var_type)
                     )
                 ]
-                
+
         start_line = self.get_cursor_extent_start(cursor).line
         end_line = self.get_cursor_extent_end(cursor).line
 
@@ -1340,11 +1173,7 @@ class AST2Flowchart:
             # グローバル変数は初期化子がなくても0で初期化される
             self.set_initialized_recursively(var_node)
 
-        self.var_info[f'"{var_nodeID}"'] = VarInfo(
-            var_node = var_node, 
-            start = start_line, 
-            end = end_line
-        )
+        self.var_info[f'"{var_nodeID}"'] = VarInfo(var_node = var_node, start = start_line, end = end_line)
 
         return var_nodeID
 
@@ -1363,18 +1192,16 @@ class AST2Flowchart:
 
     # 変数の初期化カーソルを振り分けていく
     def _apply_init_list(self, cursor: ci.Cursor, node: VarNode) -> None:
-        initializers = self.get_child_cursor_list(cursor) 
+        initializers = self.get_child_cursor_list(cursor)
         current_index = 0
 
         for initializer in initializers:
             if current_index >= len(node["children"]):
-                raise RuntimeError(
-                    f"too many initializers for {node['name']}"
-                )
+                raise RuntimeError(f"too many initializers for {node['name']}")
 
             current_node = node["children"][current_index]
 
-            # 明示的な { ... } 
+            # 明示的な { ... }
             # この場合、{}の中を掘り進めていくためにapply_init_listを再帰的に実行する
             if initializer.kind == ci.CursorKind.INIT_LIST_EXPR:
                 self._apply_init_list(initializer, current_node)
@@ -1399,7 +1226,7 @@ class AST2Flowchart:
 
             if cursor.kind == ci.CursorKind.CSTYLE_CAST_EXPR:
                 self.check_cursor_error(cursor)
-                children = self.get_child_cursor_list(cursor) 
+                children = self.get_child_cursor_list(cursor)
                 if len(children) == 1 and self.unwrap_unexposed(children[0]).kind == ci.CursorKind.CALL_EXPR:
                     casted_cursor = self.unwrap_unexposed(children[0])
                     children = self.get_child_cursor_list(casted_cursor, (1, None))
@@ -1415,18 +1242,7 @@ class AST2Flowchart:
                 elif func_name == "fopen":
                     var_info_for_func["varname"] = node["name"]
 
-            expr_description = self.parse_expr_to_id(
-                cursor, 
-                expr_info, 
-                {}, 
-                var_info_for_func = var_info_for_func
-            )
-            # expr_description = self.parse_expr(
-            #     cursor, 
-            #     expr_info, 
-            #     {}, 
-            #     var_info_for_func = var_info_for_func
-            # )
+            self.parse_expr_to_id(cursor, expr_info, {}, var_info_for_func = var_info_for_func)
 
             if expr_info.has_standard_func_reference and self.get_cursor_extent_start(cursor).line != self.get_cursor_extent_end(cursor).line:
                 set_sys_exit_error_msg("expression includes standarad functions has to be in a line")
@@ -1451,10 +1267,10 @@ class AST2Flowchart:
                             ExprDescription(
                                 description = [TextPart(text=f"letter '{str_literals[i]}' was set" if self.is_english else f"文字 '{str_literals[i]}' を設定しました")],
                                 expr = [TextPart(text=f"'{str_literals[i]}'")]
-                            ) 
+                            )
                             if i < len(str_literals) else
                             ExprDescription(
-                                description = [TextPart(text="letter '\0' (null) was set" if self.is_english else f"文字 '\0' (ヌル文字) を設定しました")],
+                                description = [TextPart(text="letter '\0' (null) was set" if self.is_english else "文字 '\0' (ヌル文字) を設定しました")],
                                 expr = [TextPart(text="'\0'")]
                             )
                         ),
@@ -1502,12 +1318,7 @@ class AST2Flowchart:
         expr_nodeID = self.create_node(label, shape)
         expr_info = ExprInfo(self.is_english)
 
-        self.parse_expr_to_id(
-            cursor, 
-            expr_info, 
-            {}, 
-            var_info_for_func = {}
-        )
+        self.parse_expr_to_id(cursor, expr_info, {}, var_info_for_func = {})
         if expr_info.has_standard_func_reference and self.get_cursor_extent_start(cursor).line != self.get_cursor_extent_end(cursor).line:
             set_sys_exit_error_msg("expression includes standarad functions has to be in a line")
 
@@ -1534,8 +1345,8 @@ class AST2Flowchart:
             return expr_description
 
         return expr_info.append_expr_description(
-            description = [], 
-            expr = [expr_description], 
+            description = [],
+            expr = [expr_description],
             execution_condition = execution_condition,
             expr_type = self.get_expr_type_spelling(cursor)
         )
@@ -1546,8 +1357,8 @@ class AST2Flowchart:
             return expr_description
 
         return expr_info.append_expr_description(
-            description = [], 
-            expr = [expr_description], 
+            description = [],
+            expr = [expr_description],
             execution_condition = execution_condition,
             expr_type = self.get_expr_type_spelling(cursor)
         )
@@ -1572,19 +1383,17 @@ class AST2Flowchart:
 
         # マクロ単体の計算式の場合、そのマクロ名を登録する
         if macro:
-            expr_description = MacroPart(
-                macro = macro
-            )
+            expr_description = MacroPart(macro = macro)
         # ()で囲まれている場合
         elif cursor.kind == ci.CursorKind.PAREN_EXPR:
-            children = self.get_child_cursor_list(cursor, 1) 
+            children = self.get_child_cursor_list(cursor, 1)
             inside_paren_cursor = children[0]
             inside_expr_description = self.parse_expr(inside_paren_cursor, expr_info, execution_condition)
             if expr_info.has_standard_func_reference:
                 set_sys_exit_error_msg("this game does not allow standard function in paren expression")
 
             expr_description = expr_info.append_expr_description(
-                description=[TextPart(text= "primarily calculate part closed with parens ( and )" if self.is_english else "( ) で囲まれている部分は先に計算します")], 
+                description=[TextPart(text= "primarily calculate part closed with parens ( and )" if self.is_english else "( ) で囲まれている部分は先に計算します")],
                 expr=[TextPart(text = "("), inside_expr_description, TextPart(text = ")")],
                 execution_condition=execution_condition,
                 expr_type = expr_type
@@ -1594,52 +1403,34 @@ class AST2Flowchart:
             tokens = list(cursor.get_tokens())
             if len(tokens) != 1:
                 set_sys_exit_error_msg("number of child tokens of const value has to be 1")
-                
+
             expr_description = TextPart(text = self.get_token_spelling(tokens[0]))
         # スカラー変数の呼び出し
         elif cursor.kind == ci.CursorKind.DECL_REF_EXPR:
             ref_expr_tokens = list(cursor.get_tokens())
             # マクロ以外の変数なら、基本的にこのトークンリストの長さは1以上になる
             if len(ref_expr_tokens):
-                expr_description = ScalarVariablePart(
-                    name = self.get_token_spelling(ref_expr_tokens[0]), 
-                    category = "scalar",
-                    value_type = expr_type
-                )
+                expr_description = ScalarVariablePart(name = self.get_token_spelling(ref_expr_tokens[0]), category = "scalar", value_type = expr_type)
                 # グローバル変数ならグローバル変数のリファレンスを登録する
                 if (gvar_cursor := self.gvar_candidate_crs.pop(expr_description["name"], None)):
                     self.gvar_info.append(f'"{self.parse_var_decl(gvar_cursor, None, is_global = True)}"')
             else:
-                expr_description = ScalarVariablePart(
-                    name = self.get_cursor_spelling(cursor),
-                    category = "scalar",
-                    value_type = expr_type
-                )
+                expr_description = ScalarVariablePart(name = self.get_cursor_spelling(cursor), category = "scalar", value_type = expr_type)
         # 配列
         elif cursor.kind == ci.CursorKind.ARRAY_SUBSCRIPT_EXPR:
             index_list: list[ExprIdPart | TextPart] = []
-            
+
             # 配列の参照は、添字→添字→・・・→配列名の順で取得する
             while True:
                 array_children_cursors = [self.unwrap_unexposed(cr) for cr in self.get_child_cursor_list(cursor, 2)]
-                index_list.append(
-                    self.parse_expr_to_text_or_id(
-                        array_children_cursors[1], 
-                        expr_info, 
-                        execution_condition
-                    )
-                )
+                index_list.append(self.parse_expr_to_text_or_id(array_children_cursors[1], expr_info, execution_condition))
                 if array_children_cursors[0].kind != ci.CursorKind.ARRAY_SUBSCRIPT_EXPR:
                     break
 
                 cursor = array_children_cursors[0]
 
             parent_cursor = array_children_cursors[0]
-            parent_expr = self.parse_expr(
-                parent_cursor, 
-                expr_info, 
-                execution_condition
-            )
+            parent_expr = self.parse_expr(parent_cursor, expr_info, execution_condition)
             if expr_info.has_standard_func_reference:
                 set_sys_exit_error_msg("this game does not allow standard function in part of array variables")
 
@@ -1648,7 +1439,7 @@ class AST2Flowchart:
 
             expr_description = ArrayVariablePart(
                 parent = parent_expr,
-                indexes = list(reversed(index_list)), 
+                indexes = list(reversed(index_list)),
                 category = "array",
                 value_type = expr_type
             )
@@ -1665,7 +1456,7 @@ class AST2Flowchart:
                     member_cursor = children[0]
                 else:
                     break
-            
+
             member_cursor = self.unwrap_unexposed(member_cursor)
             # referenceはstudents[i].scores[0]のstudents[i]のようにカーソルのspellingだけでは取得できないものがある。それにも対応できるようにparse_exprメソッドを呼び出す。
             parent_expr = self.parse_expr(member_cursor, expr_info, execution_condition)
@@ -1676,7 +1467,7 @@ class AST2Flowchart:
                 set_sys_exit_error_msg("this game does not allow standard function in part of struct variable")
 
             expr_description = StructVariablePart(
-                parent = parent_expr, 
+                parent = parent_expr,
                 members = list(reversed(member_chain)),
                 member_operators = list(reversed(member_operator_chain)),
                 category = "struct",
@@ -1684,12 +1475,7 @@ class AST2Flowchart:
             )
         # 関数
         elif cursor.kind == ci.CursorKind.CALL_EXPR:
-            expr_description = self.parse_call_expr(
-                cursor, 
-                expr_info, 
-                execution_condition, 
-                var_info_for_func
-            )
+            expr_description = self.parse_call_expr(cursor, expr_info, execution_condition, var_info_for_func)
         # 一項式 (++a など)
         elif cursor.kind == ci.CursorKind.UNARY_OPERATOR:
             # ++aでいうaのカーソル
@@ -1717,56 +1503,35 @@ class AST2Flowchart:
 
             is_front = operator_token.location.offset < operand_start
 
-            operand_expr = self.parse_expr_to_id(
-                operand_cursor,
-                expr_info,
-                execution_condition
-            )
+            operand_expr = self.parse_expr_to_id(operand_cursor, expr_info, execution_condition)
 
             if expr_info.has_standard_func_reference:
                 set_sys_exit_error_msg("this game does not allow standard function in unary operator expression")
 
             expr = (
                 [
-                    AddressOperandPart(
-                        addr_operator=operator_spell,
-                        operand_id=operand_expr["expr_id"],
-                        result_type=expr_type
-                    )
+                    AddressOperandPart(addr_operator=operator_spell, operand_id=operand_expr["expr_id"], result_type=expr_type)
                     if operator_spell in ("*", "&") else
-                    UnaryExprPart(
-                        operator=operator_spell,
-                        operand_id=operand_expr["expr_id"],
-                        is_front_operator=is_front
-                    )
+                    UnaryExprPart(operator=operator_spell, operand_id=operand_expr["expr_id"], is_front_operator=is_front)
                 ]
             )
 
-            description = expr_info.get_unary_operator_description(
-                operator_spell, 
-                operand_expr, 
-                is_front
-            )
+            description = expr_info.get_unary_operator_description(operator_spell, operand_expr, is_front)
 
             # operator in ("*", "&") ならexpr_typeをresult_typeとして取得する
-            expr_description = expr_info.append_expr_description(
-                description, 
-                expr, 
-                execution_condition,
-                expr_type
-            )
+            expr_description = expr_info.append_expr_description(description, expr, execution_condition, expr_type)
         # c言語特有の一項条件式 (現在はsizeofのみに対応)
         elif cursor.kind == ci.CursorKind.CXX_UNARY_EXPR:
             expr_spell = ' '.join([self.get_token_spelling(t) for t in list(cursor.get_tokens())])
             if 'sizeof' in expr_spell:
-                child_cursor_list = self.get_child_cursor_list(cursor, (0, 1)) 
+                child_cursor_list = self.get_child_cursor_list(cursor, (0, 1))
                 type_str = (
                     self.get_expr_type_spelling(child_cursor_list[0])
-                    if child_cursor_list else 
+                    if child_cursor_list else
                     expr_spell.removeprefix("sizeof(").removesuffix(")")
                 )
                 expr_description = expr_info.append_expr_description(
-                    description = [expr_info.get_sizeof_operator_description(type_str)], 
+                    description = [expr_info.get_sizeof_operator_description(type_str)],
                     expr = [TextPart(text = expr_spell)],
                     execution_condition = execution_condition,
                     expr_type = expr_type
@@ -1799,7 +1564,7 @@ class AST2Flowchart:
             if operator_spell == "=" and left_cursor.kind in (ci.CursorKind.ARRAY_SUBSCRIPT_EXPR, ci.CursorKind.MEMBER_REF_EXPR, ci.CursorKind.DECL_REF_EXPR):
                 if right_cursor.kind == ci.CursorKind.CSTYLE_CAST_EXPR:
                     self.check_cursor_error(right_cursor)
-                    children = self.get_child_cursor_list(right_cursor) 
+                    children = self.get_child_cursor_list(right_cursor)
                     if len(children) == 1 and self.unwrap_unexposed(children[0]).kind == ci.CursorKind.CALL_EXPR:
                         casted_cursor = self.unwrap_unexposed(children[0])
                         children = self.get_child_cursor_list(casted_cursor, (1, None))
@@ -1807,7 +1572,7 @@ class AST2Flowchart:
                         if func_name in ("malloc", "realloc"):
                             var_info_for_func["vartype"] = self.get_expr_type_spelling(left_cursor)[:-1]
                 elif right_cursor.kind == ci.CursorKind.CALL_EXPR:
-                    children: list[ci.Cursor] = self.get_child_cursor_list(right_cursor, (1, None)) 
+                    children: list[ci.Cursor] = self.get_child_cursor_list(right_cursor, (1, None))
 
                     func_name = self.get_cursor_spelling(self.unwrap_unexposed(children[0]))
                     # 確保したメモリの要素の型は、代入先のポインタが指す型とする (malloc自体の戻り値の型はvoid *のため)
@@ -1825,65 +1590,26 @@ class AST2Flowchart:
 
             # operator_spellが = のときはexprはTextPartとの組み合わせではなく、副作用演算子ExprDescriptionPartに登録する
             if operator_spell == "=":
-                left_expr = self.parse_expr_to_id(
-                    expr_crs[0], 
-                    expr_info, 
-                    execution_condition
-                ) 
-                right_expr = self.parse_expr_to_id(
-                    expr_crs[1], 
-                    expr_info, 
-                    execution_condition, 
-                    var_info_for_func
-                )
+                left_expr = self.parse_expr_to_id(expr_crs[0], expr_info, execution_condition)
+                right_expr = self.parse_expr_to_id(expr_crs[1], expr_info, execution_condition, var_info_for_func)
                 expr: list[ExprDescriptionPart] = [
-                    AssignmentExprPart(
-                        operator = operator_spell,
-                        left_operand_id = left_expr["expr_id"],
-                        right_operand_id = right_expr["expr_id"]
-                    )
+                    AssignmentExprPart(operator = operator_spell, left_operand_id = left_expr["expr_id"], right_operand_id = right_expr["expr_id"])
                 ]
             else:
                 # 演算子が && または || の場合、左項 (left_expr) の結果によって右項 (right_expr) が計算されるか決まるので、left_expr を expr_id型に変換して、その id を right_expr を作る際に渡す
                 # && の場合、左項が True なら右項は計算される
                 # || の場合、左項が False なら右項は計算される
                 if operator_spell in ("&&", "||"):
-                    left_expr = self.parse_expr_to_id(
-                        expr_crs[0], 
-                        expr_info, 
-                        execution_condition
-                    ) 
+                    left_expr = self.parse_expr_to_id(expr_crs[0], expr_info, execution_condition)
                     execution_condition = {**execution_condition, left_expr["expr_id"]: operator_spell == "&&"}
                 else:
-                    left_expr = self.parse_expr(
-                        expr_crs[0], 
-                        expr_info, 
-                        execution_condition
-                    )
-                
-                right_expr = self.parse_expr(
-                    expr_crs[1], 
-                    expr_info, 
-                    execution_condition, 
-                    var_info_for_func
-                )
-                expr: list[ExprDescriptionPart] = [
-                    left_expr, 
-                    TextPart(text = operator_spell), 
-                    right_expr
-                ]
+                    left_expr = self.parse_expr(expr_crs[0], expr_info, execution_condition)
 
-            description = expr_info.get_binary_operator_description(
-                operator_spell, 
-                left_expr, 
-                right_expr
-            )
-            expr_description = expr_info.append_expr_description(
-                description, 
-                expr, 
-                execution_condition,
-                expr_type
-            )
+                right_expr = self.parse_expr(expr_crs[1], expr_info, execution_condition, var_info_for_func)
+                expr: list[ExprDescriptionPart] = [left_expr, TextPart(text = operator_spell), right_expr]
+
+            description = expr_info.get_binary_operator_description(operator_spell, left_expr, right_expr)
+            expr_description = expr_info.append_expr_description(description, expr, execution_condition, expr_type)
         # 複合代入演算子 (a += b など)
         elif cursor.kind == ci.CursorKind.COMPOUND_ASSIGNMENT_OPERATOR:
             expr_crs = self.get_child_cursor_list(cursor, 2)
@@ -1893,83 +1619,45 @@ class AST2Flowchart:
                 if left_expr_end_offset <= token.location.offset:
                     operator_spell = self.get_token_spelling(token)
                     break
-            
+
             if operator_spell == "":
                 set_sys_exit_error_msg("compound assignment operator is not found")
 
-            left_expr = self.parse_expr_to_id(
-                expr_crs[0], 
-                expr_info, 
-                execution_condition
-            )
+            left_expr = self.parse_expr_to_id(expr_crs[0], expr_info, execution_condition)
 
-            right_expr =  self.parse_expr_to_id(
-                expr_crs[1], 
-                expr_info, 
-                execution_condition
-            )
+            right_expr =  self.parse_expr_to_id(expr_crs[1], expr_info, execution_condition)
 
             # 複合代入演算子の場合、このままのexprをEvaluateExpressionにかけると左項の値がlldbのメモリ上で変わってしまうので、lldbの動的解析の際には代入しない (例 left_expr += right_expr の場合、left_expr + right_epxr の結果を使う)
             # そのような演算子の場合は、副作用演算子ExprDescriptionPartに登録する
             expr: list[ExprDescriptionPart] = [
-                AssignmentExprPart(
-                    operator = operator_spell,
-                    left_operand_id = left_expr["expr_id"],
-                    right_operand_id = right_expr["expr_id"]
-                ) 
+                AssignmentExprPart(operator = operator_spell, left_operand_id = left_expr["expr_id"], right_operand_id = right_expr["expr_id"])
             ]
 
-            description = expr_info.get_compound_assignment_operator_description(
-                operator_spell, 
-                left_expr, 
-                right_expr
-            )
-            expr_description = expr_info.append_expr_description(
-                description, 
-                expr, 
-                execution_condition,
-                expr_type
-            )
+            description = expr_info.get_compound_assignment_operator_description(operator_spell, left_expr, right_expr)
+            expr_description = expr_info.append_expr_description(description, expr, execution_condition, expr_type)
 
             if expr_info.has_standard_func_reference:
                 set_sys_exit_error_msg("this game does not allow standard function in compound assignment expression")
         # 三項条件式(c ? a : b) (ここはmallocやrealloc、fopenを許さない)
         elif cursor.kind == ci.CursorKind.CONDITIONAL_OPERATOR:
-            expr_crs = self.get_child_cursor_list(cursor, 3) 
+            expr_crs = self.get_child_cursor_list(cursor, 3)
             # まず、条件文を解析し、a : b の aかbを解析する
             # 三項条件式 (c ? a : b) について、c (condition_expr) の結果によって a (true_expr), b (false_expr) のどちらが計算されるか決まるので、binary operator と同じくをexpr_id型に変換して、その id を true_expr, false_expr を作る際に渡す
-            condition_expr = self.parse_expr_to_id(
-                expr_crs[0], 
-                expr_info, 
-                execution_condition
-            )
-            
+            condition_expr = self.parse_expr_to_id(expr_crs[0], expr_info, execution_condition)
+
             # condition_expr が True なら true_expr を計算する
             # condition_expr が False なら false_expr を計算する
-            true_expr = self.parse_expr_to_id(
-                expr_crs[1], 
-                expr_info, 
-                {**execution_condition, condition_expr["expr_id"]: True}
-            )
-            false_expr = self.parse_expr_to_id(
-                expr_crs[2], 
-                expr_info, 
-                {**execution_condition, condition_expr["expr_id"]: False}
-            )
-            
+            true_expr = self.parse_expr_to_id(expr_crs[1], expr_info, {**execution_condition, condition_expr["expr_id"]: True})
+            false_expr = self.parse_expr_to_id(expr_crs[2], expr_info, {**execution_condition, condition_expr["expr_id"]: False})
+
             expr = [condition_expr, TextPart(text="?"), true_expr, TextPart(text=":"), false_expr]
             description: list[ExprDescriptionPart] = (
-                [TextPart(text = "if"), condition_expr, TextPart(text = "is true, get value of"), true_expr, TextPart(text = ", otherwise get value of"), false_expr] 
-                if self.is_english else 
+                [TextPart(text = "if"), condition_expr, TextPart(text = "is true, get value of"), true_expr, TextPart(text = ", otherwise get value of"), false_expr]
+                if self.is_english else
                 [condition_expr, TextPart(text = "が真なら"), true_expr, TextPart(text = "、偽なら"), false_expr, TextPart(text = "の値を使います")]
             )
-            expr_description = expr_info.append_expr_description(
-                description, 
-                expr, 
-                execution_condition,
-                expr_type
-            )
-            
+            expr_description = expr_info.append_expr_description(description, expr, execution_condition, expr_type)
+
             if expr_info.has_standard_func_reference:
                 set_sys_exit_error_msg("this game does not allow standard function in conditional operator expression")
         # キャスト型
@@ -1988,25 +1676,20 @@ class AST2Flowchart:
                 if self.is_english else
                 [casted_expr, TextPart(text = "の型を"), TextPart(text = f"{casted_expr_type}から{expr_type}"), TextPart(text = f"{expr_type} に変換します")]
             )
-            expr_description = expr_info.append_expr_description(
-                description, 
-                expr, 
-                execution_condition,
-                expr_type
-            )
+            expr_description = expr_info.append_expr_description(description, expr, execution_condition, expr_type)
         # その他 → 対応していない計算式ということでエラー
         else:
             print(cursor.kind, cursor.referenced.kind, cursor.type.kind, self.get_cursor_line(cursor))
             set_sys_exit_error_msg("error in expression type")
 
         return expr_description
-    
-    # 関数の呼び出し(変数と関数の呼び出しは分ける) 
+
+    # 関数の呼び出し(変数と関数の呼び出しは分ける)
     # 現在、関数を表すノードを生成しているが、他の計算項と同じように、作らないようにする方向でリファクタリングする(その方が楽)
     # 関数の呼び出しの計算コメントは{"name": name, "comment": comment, "args": [arg1, arg2,...]}のように辞書型にする
     # ここのexprやdescriptionのキーをどのように"func"にするかを考える
     def parse_call_expr(self, cursor: ci.Cursor, expr_info: ExprInfo, execution_condition: dict[int, bool], var_info_for_func: dict[str, any] | None) -> ExprIdPart:
-        children = self.get_child_cursor_list(cursor) 
+        children = self.get_child_cursor_list(cursor)
 
         # --- 関数名ノードの処理 ---
         func_cursor = self.unwrap_unexposed(children[0])
@@ -2024,16 +1707,12 @@ class AST2Flowchart:
         for arg_cursor in children[1:]:
             arg_expr_info = ExprInfo(self.is_english)
             arg_expr_info.id = expr_info.id
-            arg_expr_description = self.parse_expr_to_text_or_id(
-                arg_cursor, 
-                arg_expr_info, 
-                execution_condition
-            )
+            arg_expr_description = self.parse_expr_to_text_or_id(arg_cursor, arg_expr_info, execution_condition)
             if arg_expr_info.has_standard_func_reference:
                 set_sys_exit_error_msg("any functions cannot contain standard functions in our game system")
-            
+
             arg_expr_description_list.append(arg_expr_description)
-            
+
             # ここでfunc_referencesの差分を取るべき?
             expr_info.func_references.extend(arg_expr_info.func_references)
             expr_info.expr_descriptions.extend(arg_expr_info.expr_descriptions)
@@ -2044,23 +1723,11 @@ class AST2Flowchart:
         # 自作関数は入力されたcファイルまたはhファイルに含まれているので、その是非を確認して自作関数か標準関数かを判別する
         if self.is_custom_function(cursor):
             # 標準関数以外なら自作関数として登録する
-            comment = FunctionComment(
-                func_name=func_name,
-                is_custom=True,
-                description=arg_expr_description_list,
-                expr=arg_expr_description_list
-            )
+            comment = FunctionComment(func_name=func_name, is_custom=True, description=arg_expr_description_list, expr=arg_expr_description_list)
             # 参照リストへの関数の追加は深さ優先+先がけになるようにここで行う
-            return expr_info.append_custom_func_reference(
-                func_name, 
-                custom_func_count_in_args, 
-                comment, 
-                execution_condition,
-                return_type
-            )
+            return expr_info.append_custom_func_reference(func_name, custom_func_count_in_args, comment, execution_condition, return_type)
         else:
             # # 標準関数の引数に自作関数が含まれている場合はそのカウントを追加する(この標準関数が特定の自作関数の引数に含まれている場合に自作関数カウントを使えるようにするために登録する)
-            # expr_info.custom_func_count += custom_func_count_in_args
             # しかし、今は本プログラムの複雑性より、標準関数内に自作関数が含まれている場合はエラーを出して終了する
             if custom_func_count_in_args:
                 set_sys_exit_error_msg("any standard functions cannot contain custom functions in our game system")
@@ -2076,43 +1743,30 @@ class AST2Flowchart:
                 if var_info_for_func:
                     set_sys_exit_error_msg(f"strcpy cannot have {var_info_for_func.keys()} for args")
 
-                var_info_for_func = {
-                    "destination": arg_expr_description_list[0], 
-                    "original": arg_expr_description_list[1]
-                }
+                var_info_for_func = {"destination": arg_expr_description_list[0], "original": arg_expr_description_list[1]}
 
                 comment = FunctionComment(
-                    func_name = func_name, 
+                    func_name = func_name,
                     is_custom = False,
-                    description = 
-                        [
-                            TextPart(text = "copy from"), var_info_for_func["original"], TextPart(text = "to"), var_info_for_func["destination"]
-                        ] 
+                    description =
+                        [TextPart(text = "copy from"), var_info_for_func["original"], TextPart(text = "to"), var_info_for_func["destination"]]
                         if self.is_english else
-                        [
-                            var_info_for_func["original"], TextPart(text = "の内容を"), var_info_for_func["destination"], TextPart(text = "にコピーします")
-                        ],
+                        [var_info_for_func["original"], TextPart(text = "の内容を"), var_info_for_func["destination"], TextPart(text = "にコピーします")],
                     expr = arg_expr_description_list
                 )
             elif func_name == "scanf":
                 if var_info_for_func:
                     set_sys_exit_error_msg(f"scanf cannot have {var_info_for_func.keys()} for args")
 
-                var_info_for_func = {
-                    "format": [self.get_token_spelling(t) for t in children[1].get_tokens()][0]
-                }
+                var_info_for_func = {"format": [self.get_token_spelling(t) for t in children[1].get_tokens()][0]}
 
                 comment = FunctionComment(
-                    func_name = func_name, 
-                    is_custom = False, 
+                    func_name = func_name,
+                    is_custom = False,
                     description =
-                        [
-                            TextPart(text = f"input awaited... format is {var_info_for_func["format"]}")
-                        ]
+                        [TextPart(text = f"input awaited... format is {var_info_for_func["format"]}")]
                         if self.is_english else
-                        [
-                            TextPart(text = f"入力待ちです、、、 フォーマットは {var_info_for_func["format"]} です")
-                        ],
+                        [TextPart(text = f"入力待ちです、、、 フォーマットは {var_info_for_func["format"]} です")],
                     expr = arg_expr_description_list
                 )
 
@@ -2120,106 +1774,76 @@ class AST2Flowchart:
             elif func_name == "fopen":
                 if not var_info_for_func:
                     set_sys_exit_error_msg("fopen cannot be used not for varialbe value assignment")
-                
-                var_info_for_func = {
-                    **var_info_for_func,
-                    "filename": [self.get_token_spelling(t) for t in children[1].get_tokens()][0]
-                }
+
+                var_info_for_func = {**var_info_for_func, "filename": [self.get_token_spelling(t) for t in children[1].get_tokens()][0]}
 
                 comment = FunctionComment(
-                    func_name=func_name, 
-                    is_custom=False, 
+                    func_name=func_name,
+                    is_custom=False,
                     description =
-                        [
-                            TextPart(text = f"open file \"{var_info_for_func["filename"]}\"")
-                        ]
+                        [TextPart(text = f"open file \"{var_info_for_func["filename"]}\"")]
                         if self.is_english else
-                        [
-                            TextPart(text = f"ファイル「{var_info_for_func["filename"]}」を開きます")
-                        ],
+                        [TextPart(text = f"ファイル「{var_info_for_func["filename"]}」を開きます")],
                     expr = arg_expr_description_list
                 )
             elif func_name == "fclose":
                 if var_info_for_func:
                     set_sys_exit_error_msg(f"fclose cannot have {var_info_for_func.keys()} for args")
-                var_info_for_func = {
-                    "varname": arg_expr_description_list[0]
-                }
+                var_info_for_func = {"varname": arg_expr_description_list[0]}
 
                 comment = FunctionComment(
-                    func_name=func_name, 
-                    is_custom=False, 
+                    func_name=func_name,
+                    is_custom=False,
                     description =
-                        [
-                            TextPart(text = f"close file of address"), var_info_for_func["varname"]
-                        ]
+                        [TextPart(text = "close file of address"), var_info_for_func["varname"]]
                         if self.is_english else
-                        [
-                            TextPart(text = f"アドレス"), var_info_for_func["varname"], TextPart(text = "が保存しているファイルを閉じます")
-                        ],
+                        [TextPart(text = "アドレス"), var_info_for_func["varname"], TextPart(text = "が保存しているファイルを閉じます")],
                     expr = arg_expr_description_list
                 )
             elif func_name == "malloc":
                 if not var_info_for_func:
                     set_sys_exit_error_msg("malloc cannot be used not for varialbe value assignment")
 
-                var_info_for_func = {
-                    **var_info_for_func,
-                    "size": "".join([self.get_token_spelling(t) for t in children[1].get_tokens()])
-                }
+                var_info_for_func = {**var_info_for_func, "size": "".join([self.get_token_spelling(t) for t in children[1].get_tokens()])}
 
                 comment = FunctionComment(
-                    func_name=func_name, 
-                    is_custom=False, 
+                    func_name=func_name,
+                    is_custom=False,
                     description =
-                        [
-                            TextPart(text = f"reserve memory in size of {var_info_for_func["size"]}")
-                        ]
+                        [TextPart(text = f"reserve memory in size of {var_info_for_func["size"]}")]
                         if self.is_english else
-                        [
-                            TextPart(text = f"{var_info_for_func["size"]}が示すサイズ分のメモリを確保します")
-                        ],
+                        [TextPart(text = f"{var_info_for_func["size"]}が示すサイズ分のメモリを確保します")],
                     expr = arg_expr_description_list
                 )
             elif func_name == "realloc":
                 if not var_info_for_func:
                     set_sys_exit_error_msg("realloc cannot be used not for varialbe value assignment")
                 var_info_for_func = {
-                    **var_info_for_func, 
-                    "size": "".join([self.get_token_spelling(t) for t in children[2].get_tokens()]), 
+                    **var_info_for_func,
+                    "size": "".join([self.get_token_spelling(t) for t in children[2].get_tokens()]),
                     "source_address": arg_expr_description_list[0]
                 }
                 comment = FunctionComment(
-                    func_name=func_name, 
-                    is_custom=False, 
+                    func_name=func_name,
+                    is_custom=False,
                     description =
-                        [
-                            TextPart(text = f"reserve size {var_info_for_func["size"]} memory began with address"), var_info_for_func["source_address"]
-                        ]
+                        [TextPart(text = f"reserve size {var_info_for_func["size"]} memory began with address"), var_info_for_func["source_address"]]
                         if self.is_english else
-                        [
-                            var_info_for_func["source_address"], TextPart(text = f"のアドレスを先頭にもつ、{var_info_for_func["size"]}が示すメモリを確保します")
-                        ],
+                        [var_info_for_func["source_address"], TextPart(text = f"のアドレスを先頭にもつ、{var_info_for_func["size"]}が示すメモリを確保します")],
                     expr = arg_expr_description_list
                 )
             elif func_name == "free":
                 if var_info_for_func:
                     set_sys_exit_error_msg(f"free cannot have {var_info_for_func.keys()} for args")
-                var_info_for_func = {
-                    "varname": arg_expr_description_list[0]
-                }
+                var_info_for_func = {"varname": arg_expr_description_list[0]}
 
                 comment = FunctionComment(
-                    func_name=func_name, 
-                    is_custom=False, 
+                    func_name=func_name,
+                    is_custom=False,
                     description =
-                        [
-                            TextPart(text = f"Liberate memory of address"), var_info_for_func["varname"]
-                        ]
+                        [TextPart(text = "Liberate memory of address"), var_info_for_func["varname"]]
                         if self.is_english else
-                        [
-                            TextPart(text = "アドレス"), var_info_for_func["varname"], TextPart(text=f"が示すメモリを解放します")
-                        ],
+                        [TextPart(text = "アドレス"), var_info_for_func["varname"], TextPart(text="が示すメモリを解放します")],
                     expr = arg_expr_description_list
                 )
             elif func_name in ("setvbuf", "printf", "fprintf", "fgets", "fscanf"):
@@ -2227,28 +1851,18 @@ class AST2Flowchart:
                     set_sys_exit_error_msg(f"{func_name} cannot have {var_info_for_func.keys()} for args")
 
                 comment = FunctionComment(
-                    func_name=func_name, 
-                    is_custom=False, 
+                    func_name=func_name,
+                    is_custom=False,
                     description =
-                        [
-                            TextPart(text = f"execute function {func_name}")
-                        ]
+                        [TextPart(text = f"execute function {func_name}")]
                         if self.is_english else
-                        [
-                            TextPart(text = f"関数{func_name}を実行します")
-                        ],
+                        [TextPart(text = f"関数{func_name}を実行します")],
                     expr = arg_expr_description_list
                 )
             else:
                 set_sys_exit_error_msg(f"standard function \"{func_name}\" cannot be analyzed by our system")
 
-            return expr_info.set_standard_func_reference(
-                func_name, 
-                comment, 
-                execution_condition,
-                return_type,
-                **var_info_for_func
-            )
+            return expr_info.set_standard_func_reference(func_name, comment, execution_condition, return_type, **var_info_for_func)
 
     def is_custom_function(self, cursor: ci.Cursor):
         callee: ci.Cursor | None = cursor.referenced
@@ -2280,21 +1894,14 @@ class AST2Flowchart:
 
     def parse_if_branch_start(self, cursor: ci.Cursor, parent_nodeID: str, first_line: int, condition_line: int, condition_index: int):
         """if / else の本体（複合文または単一文）を処理する"""
-        self.register_execution_info(
-            parent_nodeID, 
-            create_if_execution_info(
-                first_line, 
-                condition_line, 
-                condition_index
-            )
-        )
+        self.register_execution_info(parent_nodeID, create_if_execution_info(first_line, condition_line, condition_index))
 
         if cursor.kind == ci.CursorKind.COMPOUND_STMT:
             return self.parse_comp_stmt(cursor, parent_nodeID, "if")
         # 混合文がない = {} で囲まれない単体文
         else:
             return self.parse_stmt(cursor, parent_nodeID)
-            
+
     def parse_if_branch(self, cursor: ci.Cursor, nodeID: str, first_line: int, condition_index: int, edgeName=""):
         # くっつけるノードをどんどん追加して返す。ifしかなくてもfalseのルートにノードを作ってtrue, falseの二つを追加して返す
         children = self.get_child_cursor_list(cursor, (2, None))
@@ -2328,13 +1935,7 @@ class AST2Flowchart:
         self.create_room_size_estimate(true_nodeID)
 
         # 後々 cond_nodeID による演算内容を設定する
-        then_end_nodeID = self.parse_if_branch_start(
-            then_cursor, 
-            true_nodeID, 
-            first_line,
-            self.get_cursor_line(cond_cursor), 
-            condition_index,
-        )
+        then_end_nodeID = self.parse_if_branch_start(then_cursor, true_nodeID, first_line, self.get_cursor_line(cond_cursor), condition_index)
 
         # trueの後の処理の終点を作る (後でif構文の終点をまとめる)
         true_end_nodeID = self.create_node("", 'terminator')
@@ -2351,14 +1952,8 @@ class AST2Flowchart:
                 # else if の再帰処理
                 # 現在のifがFalseの場合に該当するので、edgeNameは"False"にする
                 nodeIDs: list[str] = [
-                    true_end_nodeID, 
-                    *self.parse_if_branch(
-                        else_cursor, 
-                        cond_nodeID, 
-                        first_line, 
-                        condition_index+1, 
-                        edgeName="False"
-                    )
+                    true_end_nodeID,
+                    *self.parse_if_branch(else_cursor, cond_nodeID, first_line, condition_index+1, edgeName="False")
                 ]
             else:
                 # else
@@ -2370,20 +1965,13 @@ class AST2Flowchart:
                     false_nodeID = self.create_node("", 'doublecircle')
                     self.create_edge(cond_nodeID, false_nodeID, "False")
                     self.create_room_size_estimate(false_nodeID)
-                    nodeID = self.parse_if_branch_start(
-                        else_cursor, 
-                        false_nodeID, 
-                        first_line,
-                        self.get_cursor_line(else_cursor),
-                        -1, 
-                    )
+                    nodeID = self.parse_if_branch_start(else_cursor, false_nodeID, first_line, self.get_cursor_line(else_cursor), -1)
                     end_line = self.get_cursor_line(in_else_cursor[-1])
                     self.line_info_dict[self.scanning_func].set_execution_line(end_line)
                     self.create_edge(nodeID, false_end_nodeID)
                 # 「elseが真の時」の処理がない場合
                 else:
                     nodeID = cond_nodeID
-                    # self.line_info_dict[self.scanning_func].set_execution_line(self.get_cursor_line(else_cursor))
                     # 現在の階層のif条件がFalse, else条件がTrueなのでそれら二つを追加する (parse_if_branch_startには入らないのでここで追加する必要がある)
                     self.register_execution_info(false_end_nodeID, create_if_execution_info(first_line, self.get_cursor_line(else_cursor), -1))
                     self.create_edge(nodeID, false_end_nodeID, "False")
@@ -2395,16 +1983,16 @@ class AST2Flowchart:
             self.register_execution_info(false_end_nodeID, create_if_execution_info(first_line, 0, -1))
             self.create_edge(cond_nodeID, false_end_nodeID, "False")
             nodeIDs = [true_end_nodeID, false_end_nodeID]
-        
+
         return nodeIDs
-    
+
     #while文
     #子ノード(真の条件先の最初の処理)を現在のノードに付ける
     #子ノードを引数とする関数を呼び出し、真の場合の最後の処理をこの関数の戻り値とする
     #その戻り値を現在ノードに付ける
     #現在のノードは次のノードに付ける
     def parse_while_stmt(self, cursor: ci.Cursor, nodeID, edgeName=""):
-        children = self.get_child_cursor_list(cursor, 2) 
+        children = self.get_child_cursor_list(cursor, 2)
 
         cond_cursor = children[0]
 
@@ -2413,9 +2001,7 @@ class AST2Flowchart:
 
         self.line_info_dict[self.scanning_func].set_loop_start_and_goal(self.get_cursor_extent_start(cursor).line, self.get_cursor_extent_end(cursor).line)
 
-        self.create_breaker_info_for_loop(
-            condition_line = self.get_cursor_extent_start(cond_cursor).line
-        )
+        self.create_breaker_info_for_loop(condition_line = self.get_cursor_extent_start(cond_cursor).line)
 
         cond_nodeID = self.get_expr(cond_cursor, shape='pentagon', label='while')
         self.create_room_size_estimate(cond_nodeID)
@@ -2425,7 +2011,7 @@ class AST2Flowchart:
         true_nodeID = self.create_node("", 'circle')
 
         self.line_info_dict[self.scanning_func].set_execution_line(self.get_cursor_line(cond_cursor))
-        
+
         # 次のノードがwhileのtrueかを確認するためにエッジにラベルをつけておく(falseも同じ)
         self.create_edge(cond_nodeID, true_nodeID, "true")
         self.create_room_size_estimate(true_nodeID)
@@ -2470,7 +2056,7 @@ class AST2Flowchart:
 
         # ここで部屋情報を作る
         self.create_room_size_estimate(true_nodeID)
-        
+
         false_nodeID = self.create_node("", 'doublecircle')
 
         children = self.get_child_cursor_list(cursor, 2)
@@ -2486,18 +2072,16 @@ class AST2Flowchart:
         self.register_execution_info(init_nodeID, create_do_while_execution_info(self.get_cursor_extent_start(cursor).line, None))
         self.line_info_dict[self.scanning_func].set_loop_start_and_goal(self.get_cursor_extent_start(cursor).line, self.get_cursor_line(cond_cursor))
 
-        self.create_breaker_info_for_loop(
-            condition_line = self.get_cursor_extent_start(cond_cursor).line
-        )
+        self.create_breaker_info_for_loop(condition_line = self.get_cursor_extent_start(cond_cursor).line)
 
         nodeID = self.parse_comp_stmt(comp_stmt_cursor, true_nodeID, edgeName="do_while")
-        
+
         cond_nodeID = self.get_expr(cond_cursor, shape='diamond', label='do')
         self.line_info_dict[self.scanning_func].set_loop_start_and_goal(self.get_cursor_line(cond_cursor), self.get_cursor_extent_start(cursor).line)
 
         # 今まではdo_whileだけ条件分岐の部屋を作っていなかったが、continueにも対応させるために作ることにする
         self.create_room_size_estimate(cond_nodeID)
-        
+
         self.line_info_dict[self.scanning_func].set_execution_line(self.get_cursor_line(cond_cursor))
         self.create_edge_for_loop_breaker(false_nodeID, cond_nodeID)
         self.create_edge(nodeID, cond_nodeID)
@@ -2520,9 +2104,7 @@ class AST2Flowchart:
     def parse_for_stmt(self, cursor: ci.Cursor, nodeID: str, edgeName: str = ""):
         # for(INIT; COND; CHANGE)
         # cursor.get_childrenの最後の要素は必ず処理部の最初のカーソルであるから、それ以外のカーソルが式1~式3の候補となる。
-        self.create_breaker_info_for_loop(
-            condition_line = self.get_cursor_extent_start(cursor).line
-        )
+        self.create_breaker_info_for_loop(condition_line = self.get_cursor_extent_start(cursor).line)
 
         init_nodeID = None
         cond_nodeID = None
@@ -2551,7 +2133,7 @@ class AST2Flowchart:
                 # もしかしたら変数の値の変更が2つ以上ある場合に対応できていない可能性がある。もしそうなら後で修正する
                 if cr.kind == ci.CursorKind.DECL_STMT:
                     set_sys_exit_error_msg("this game does not allow that variable initializers in for statement initializer now")
-                    var_cr_list = self.get_child_cursor_list(cr) 
+                    var_cr_list = self.get_child_cursor_list(cr)
                     init_nodeID = self.create_node(str(self.get_cursor_line(cursor)), 'invhouse')
                     var_nodeID = init_nodeID
                     for var_cr in var_cr_list:
@@ -2577,7 +2159,7 @@ class AST2Flowchart:
                 change_expr_cursor = cr
             else:
                 set_sys_exit_error_msg("error in analyzing contents inside parens of for statement")
-            
+
             if self.get_cursor_line(cursor) != self.get_cursor_extent_end(cr).line:
                 set_sys_exit_error_msg("for statement initializer, condition, change expression have to be in one line")
 
@@ -2590,11 +2172,7 @@ class AST2Flowchart:
                 self.create_edge(nodeID, cond_nodeID, edgeName)
 
             # ここでexpr_node_infoを設定しないとgenerate_bit_map.pyにてfor文計算式情報を作れなくなる可能性があるので作る
-            self.expr_node_info[f'"{cond_nodeID}"'] = ExprNodeInfo(
-                funcs = [],
-                comments = [],
-                line = self.get_cursor_line(cursor)
-            )
+            self.expr_node_info[f'"{cond_nodeID}"'] = ExprNodeInfo(funcs = [], comments = [], line = self.get_cursor_line(cursor))
 
         self.line_info_dict[self.scanning_func].set_execution_line(self.get_cursor_line(cursor))
 
@@ -2625,13 +2203,13 @@ class AST2Flowchart:
         self.create_edge(nodeID, change_nodeID)
         self.create_edge(change_nodeID, cond_nodeID)
         self.create_edge_for_loop_breaker(end_nodeID, change_nodeID)
-        
+
         self.create_edge(cond_nodeID, end_nodeID, "False")
         #ここでforを抜けた後の部屋情報を作る
         self.create_room_size_estimate(end_nodeID)
 
         self.register_execution_info(end_nodeID, create_for_execution_info(self.get_cursor_line(cursor), False))
-        
+
         self.down_loop_level_for_switch_breaker()
         return end_nodeID
 
@@ -2641,17 +2219,14 @@ class AST2Flowchart:
     # endノードについても、エッジとノードのラベルでfromToを形成する
     def parse_switch_stmt(self, cursor: ci.Cursor, nodeID: str, edgeName=""):
         children = self.get_child_cursor_list(cursor, 2)
-        
+
         cond_cursor, comp_exec_cursor = children
 
         if self.get_cursor_extent_start(cond_cursor).line != self.get_cursor_extent_end(cond_cursor).line:
             set_sys_exit_error_msg("condition expression has to be in one line")
 
         # switchもbreakで脱出する枠組みの対象となるのでその情報を登録しておく
-        self.line_info_dict[self.scanning_func].set_loop_start_and_goal(
-            self.get_cursor_line(cond_cursor), 
-            self.get_cursor_extent_end(cursor).line
-        )
+        self.line_info_dict[self.scanning_func].set_loop_start_and_goal(self.get_cursor_line(cond_cursor), self.get_cursor_extent_end(cursor).line)
 
         if self.room_size_estimate is None:
             set_sys_exit_error_msg("room size estimate is not found")
@@ -2665,7 +2240,7 @@ class AST2Flowchart:
 
         self.create_switch_breaker_info(self.get_cursor_extent_start(cond_cursor).line)
 
-        end_nodeID = self.create_node(f"end", 'invtriangle')
+        end_nodeID = self.create_node("end", 'invtriangle')
 
         # defaultラベルがある場合はTrueになる (ない場合に条件ノードからendノードに繋げるためにこのフラグを用いる)
         has_default = False
@@ -2699,7 +2274,7 @@ class AST2Flowchart:
                         next_cr = children[0]
                         case_value_cursor = None
                         has_default = True
-                        
+
                     case_cursor_list.append((cr, case_value_cursor))
                     cr = next_cr
 
@@ -2739,7 +2314,7 @@ class AST2Flowchart:
                         case_nodeID = self.get_expr(case_value_cursor, shape='invtriangle', label='case')
                     else:
                         case_nodeID = self.create_node(f'default,{self.get_cursor_line(case_cursor)}', shape='invtriangle')
-                    
+
                     self.create_edge(prev_nodeID, case_nodeID)
 
                     prev_nodeID = case_nodeID
@@ -2758,7 +2333,7 @@ class AST2Flowchart:
                 self.create_room_size_estimate(case_nodeID)
 
                 self.register_execution_info(case_nodeID, create_switch_case_executioin_info(self.get_cursor_line(cursor), case_index))
-                
+
                 nodeID = case_nodeID
 
                 for stmt_cursor in stmt_cursor_list_in_case:
@@ -2792,7 +2367,7 @@ class AST2Flowchart:
             self.register_execution_info(case_nodeID, create_switch_case_executioin_info(self.get_cursor_line(cr), 0))
 
             nodeID = self.parse_stmt(stmt_cursor, case_nodeID)
-             
+
             self.line_info_dict[self.scanning_func].set_execution_line(self.get_cursor_line(stmt_cursor))
             self.create_edge(nodeID, end_nodeID)
         else:
@@ -2809,13 +2384,13 @@ class AST2Flowchart:
         self.create_room_size_estimate(end_nodeID)
 
         self.room_size_info[self.scanning_func][f'"{switch_room_size_estimate[0]}"'] = switch_room_size_estimate[1]
-        return end_nodeID 
+        return end_nodeID
 
     # ループ処理のノードをくっつけていく (switch文はbreakしか許されないので、switchはここに含めない)
     def create_edge_for_loop_breaker(self, breakTo_nodeID: str, continueTo_nodeID: str):
         if len(self.loop_breaker_list) == 0:
             set_sys_exit_error_msg("length of loop_breaker_list has to be 1 or more")
-        
+
         loop_breaker = self.loop_breaker_list.pop(-1)
         break_list = loop_breaker["break"]
         continue_list  = loop_breaker["continue"]
@@ -2824,12 +2399,8 @@ class AST2Flowchart:
             self.create_room_size_estimate(breaker_pos["nodeID"])
             self.create_edge(breaker_pos["nodeID"], breakTo_nodeID)
             self.register_execution_info(
-                breaker_pos["nodeID"], 
-                create_control_flow_info(
-                    "break", 
-                    breaker_pos["line"],
-                    loop_breaker["condition_line"]
-                )
+                breaker_pos["nodeID"],
+                create_control_flow_info("break", breaker_pos["line"], loop_breaker["condition_line"])
             )
             self.line_info_dict[self.scanning_func].set_execution_line(breaker_pos["line"])
 
@@ -2837,12 +2408,8 @@ class AST2Flowchart:
             self.create_room_size_estimate(breaker_pos["nodeID"])
             self.create_edge(breaker_pos["nodeID"], continueTo_nodeID)
             self.register_execution_info(
-                breaker_pos["nodeID"], 
-                create_control_flow_info(
-                    "continue", 
-                    breaker_pos["line"],
-                    loop_breaker["condition_line"]
-                )
+                breaker_pos["nodeID"],
+                create_control_flow_info("continue", breaker_pos["line"], loop_breaker["condition_line"])
             )
             self.line_info_dict[self.scanning_func].set_execution_line(breaker_pos["line"])
 
@@ -2850,13 +2417,7 @@ class AST2Flowchart:
     # levelが0ならbreakノードを追加する。levelは繰り返し文が入ると1上がる。
     # それ以外ならloop_breaker_listに追加する。
     def create_switch_breaker_info(self, condition_line: int):
-        self.break_in_switch_list.append(
-            {
-                "level": 0, 
-                "break":[], 
-                "condition_line": condition_line
-            }
-        )
+        self.break_in_switch_list.append({"level": 0, "break":[], "condition_line": condition_line})
 
     #switchのcaseのbreakノードを追加する。
     def create_edge_for_switch_breaker(self, end_nodeID: str):
@@ -2869,12 +2430,8 @@ class AST2Flowchart:
             self.create_room_size_estimate(breaker_pos["nodeID"])
             self.create_edge(breaker_pos["nodeID"], end_nodeID)
             self.register_execution_info(
-                breaker_pos["nodeID"], 
-                create_control_flow_info(
-                    "break", 
-                    breaker_pos["line"],
-                    break_in_switch["condition_line"]
-                )
+                breaker_pos["nodeID"],
+                create_control_flow_info("break", breaker_pos["line"], break_in_switch["condition_line"])
             )
 
     # typedefの解析
@@ -2887,31 +2444,13 @@ class AST2Flowchart:
         self.struct_info[f"struct {self.get_cursor_spelling(cursor)}"] = []
         for cr in self.get_child_cursor_list(cursor) :
             print(f"    {self.get_expr_type_spelling(cr)} {self.get_cursor_spelling(cr)}")
-            # type = self.get_cursor_type(cr)
-            # if type.kind in (ci.TypeKind.INCOMPLETEARRAY, ci.TypeKind.VARIABLEARRAY):
-            #     set_sys_exit_error_msg("our system cannot receive variable array member of a struct variable")
-            
-            # array_size: list[int] = []
-            # if type.kind == ci.TypeKind.CONSTANTARRAY:
-            #     while type.kind == ci.TypeKind.CONSTANTARRAY:
-            #         array_size.append(type.element_count)
-            #         type = type.element_type
-            #         if not isinstance(type, ci.Type):
-            #             set_sys_exit_error_msg("type has to be ci.Type")
-            #     print(f"    length = {array_size}")
-            #     print(f"    type = {type.kind}")
-            # else:
-            #     print("    length = 1")
-            #     print(f"    type = {type.kind}")
-
-            # self.struct_info[f"struct {self.get_cursor_spelling(cursor)}"].append((self.get_cursor_spelling(cr), array_size))
 
     # 共用体の解析(フローチャートには含めないが、アイテムには必要なので解析)
     def parse_union(self, cursor):
         print(f"union {self.get_cursor_spelling(cursor)}")
         for cr in self.get_child_cursor_list(cursor) :
             print(f"    {self.get_expr_type_spelling(cr)} {self.get_cursor_spelling(cr)}")
-    
+
     # 列挙型の解析(フローチャートには含めないが、アイテムには必要なので解析)
     def parse_enum(self, cursor):
         print(f"enum {self.get_cursor_spelling(cursor)}")
@@ -2929,7 +2468,7 @@ class AST2Flowchart:
         if self.room_size_estimate:
             # 部屋情報が完成したらroomSize辞書に移す
             self.room_size_info[self.scanning_func][f'"{self.room_size_estimate[0]}"'] = self.room_size_estimate[1]
-        
+
         # gotoのラベルを探っている最中は登録しない
         if nodeID is not None:
             #部屋のサイズの初期値は9 (5*4などの部屋ができる)

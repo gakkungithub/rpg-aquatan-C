@@ -102,13 +102,6 @@ as of **2/8/2026**, you can play in the English mode.
 
 
 ## tips for developing this system
-You can generate gigantic askey arts in files of this project with **VScode Banner Comment Generator** extension.
-Don't forget to install **figlet** after adding the extension.
-
-コード内の巨大アスキーアートは **VScode Banner Comment Generator** 拡張機能で生成できます.
-拡張機能を追加した後,**figlet**を忘れずにインストールしてください.
-
-![IMAGE ALT TEXT](README_imgs/banner_generator.png)
 sockets by **sender module** make TCP connection between the game system and LLDB.
 
 **sender モジュール** でソケットによって, ゲーム側とLLDB側のTCP通信を管理しています.

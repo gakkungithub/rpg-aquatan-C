@@ -50,11 +50,11 @@ class TempExpressionDetail(TypedDict):
 class TempIfConditionsComment(TypedDict):
     type: Literal["if"]
     conditions: dict[int, list[Comment]]
-    
+
 class MoveEvent:
     def __init__(self, from_pos: tuple[int, int], to_pos: tuple[int, int], comment_window_info: TempCommentWindowInfo | None, mapchip: int, execution_info: ExecutionInfo | None, func_name: str):
         self.local_from_pos = from_pos
-        self.local_to_pos = to_pos 
+        self.local_to_pos = to_pos
         self.comment_window_info = comment_window_info
         self.mapchip = mapchip
         # execution_infoがNoneなら条件や計算式の確認がないワープゾーンとなる
@@ -133,13 +133,8 @@ class ExecutionCommentHandler:
                 set_sys_exit_error_msg("different conditions of same if statement cannot be in same condition_line")
             self.if_condition_comments[line]["conditions"][condition_line] = condition_comment
         else:
-            self.if_condition_comments[line] = TempIfConditionsComment(
-                type="if", 
-                conditions={
-                    condition_line: condition_comment
-                }
-            )
-    
+            self.if_condition_comments[line] = TempIfConditionsComment(type="if", conditions={condition_line: condition_comment})
+
     def register_while_condition_comment(self, line: int, condition_comment: list[Comment]):
         if line <= 0:
             set_sys_exit_error_msg("line has to be 1 or bigger integer")
@@ -148,10 +143,7 @@ class ExecutionCommentHandler:
             if self.while_condition_comments[line]["type"] != "while":
                 set_sys_exit_error_msg("type of while condition comments has to be \"while\"")
         else:
-            self.while_condition_comments[line] = WhileConditionComment(
-                type="while", 
-                condition=condition_comment
-            )
+            self.while_condition_comments[line] = WhileConditionComment(type="while", condition=condition_comment)
 
     def register_do_while_condition_comment(self, line: int, condition_comment: list[Comment]):
         if line <= 0:
@@ -161,10 +153,7 @@ class ExecutionCommentHandler:
             if self.do_while_condition_comments[line]["type"] != "do_while":
                 set_sys_exit_error_msg("type of do-while condition comments has to be \"do-while\"")
         else:
-            self.do_while_condition_comments[line] = DoWhileConditionComment(
-                type="do_while", 
-                condition=condition_comment
-            )
+            self.do_while_condition_comments[line] = DoWhileConditionComment(type="do_while", condition=condition_comment)
 
     # for文は、初期化式と条件式、更新式があるので、それをひとまとめにして登録する
     # こうすることで、execution_comments[line]はリストにする必要がなくなる
@@ -207,7 +196,7 @@ class ExecutionCommentHandler:
             set_sys_exit_error_msg("variable initializer comments of for statement cannot be overlapped")
 
         if "initializer" in for_comment:
-            set_sys_exit_error_msg(f"varialbe initializer element cannot be mixed up with for initializer")
+            set_sys_exit_error_msg("varialbe initializer element cannot be mixed up with for initializer")
 
         for_comment["var_initializer"] = comment
 
@@ -219,11 +208,7 @@ class ExecutionCommentHandler:
             if self.switch_condition_comments[line]["type"] != "switch":
                 set_sys_exit_error_msg("type of switch condition comments has to be \"switch\"")
         else:
-            self.switch_condition_comments[line] = SwitchConditionComment(
-                type="switch",
-                condition=condition_comment,
-                case_exprs=[]
-            )
+            self.switch_condition_comments[line] = SwitchConditionComment(type="switch", condition=condition_comment, case_exprs=[])
 
     def register_case_comment(self, line: int, case_expr_node_info_list: list[ExprNodeInfo]):
         if line <= 0:
@@ -234,10 +219,7 @@ class ExecutionCommentHandler:
 
         self.switch_condition_comments[line]["case_exprs"].append(
             [
-                SwitchCaseComment(
-                    comments = case_expr_node_info["comments"],
-                    line = case_expr_node_info["line"]
-                )
+                SwitchCaseComment(comments = case_expr_node_info["comments"], line = case_expr_node_info["line"])
                 for case_expr_node_info in case_expr_node_info_list
             ]
         )
@@ -265,10 +247,7 @@ class ExecutionCommentHandler:
         if line in self.control_flow_comments:
             set_sys_exit_error_msg("some comments are already registered in the line")
 
-        self.control_flow_comments[line] = ControlFlowComment(
-            type = type,
-            condition_line = condition_line
-        )
+        self.control_flow_comments[line] = ControlFlowComment(type = type, condition_line = condition_line)
 
     def register_expression_comment(self, line: int, expression: list[Comment]):
         if line <= 0:
@@ -277,10 +256,7 @@ class ExecutionCommentHandler:
         if line in self.expression_comments:
             set_sys_exit_error_msg("expression comment is already registered")
 
-        self.expression_comments[line] = ExpressionComment(
-            type="expression",
-            expr=expression
-        )
+        self.expression_comments[line] = ExpressionComment(type="expression", expr=expression)
 
     def register_return_comment(self, line: int, expression: list[Comment], is_void: bool):
         if line <= 0:
@@ -289,11 +265,7 @@ class ExecutionCommentHandler:
         if line in self.expression_comments:
             set_sys_exit_error_msg("expression comment is already registered")
 
-        self.return_comments[line] = ReturnComment(
-            type="return",
-            expr=expression,
-            is_void=is_void
-        )
+        self.return_comments[line] = ReturnComment(type="return", expr=expression, is_void=is_void)
 
     def register_non_variable_comments(self, line: int, comment: NonVarComment, execution_comments: dict[int, NonVarComment]):
         if line in execution_comments:
@@ -309,10 +281,7 @@ class ExecutionCommentHandler:
                 type = "if",
                 line = line,
                 conditions = [
-                    IfConditionComment(
-                        line = condition_line,
-                        comments = if_condition_comment
-                    )
+                    IfConditionComment(line = condition_line, comments = if_condition_comment)
                     for condition_line, if_condition_comment in sorted(if_conditions_comment["conditions"].items())
                 ]
             )
@@ -336,7 +305,7 @@ class ExecutionCommentHandler:
             self.register_non_variable_comments(line, expression_comment, execution_comments)
 
         for line, return_comment in self.return_comments.items():
-            self.register_non_variable_comments(line, return_comment, execution_comments) 
+            self.register_non_variable_comments(line, return_comment, execution_comments)
 
         return execution_comments
 
@@ -377,7 +346,7 @@ class MapInfo:
         return zero_elements[np.random.choice(zero_elements.shape[0])]
 
     # プレイヤーの初期位置の設定
-    def set_player_init_pos(self, init_nodeID: str):  
+    def set_player_init_pos(self, init_nodeID: str):
         if self.player_init_local_pos:
             return
         # ローカル座標
@@ -419,11 +388,11 @@ class MapInfo:
         # ステージによってマップチップ(UI)番号(158)を変えるかは今後判断する
         self.move_events.append(
             MoveEvent(
-                from_local_pos, 
-                to_local_pos, 
-                comment_window_info, 
-                158, 
-                self.execution_info.get(warp_nodeID, None) if warp_nodeID is not None else self.execution_info.get(to_nodeID, None), 
+                from_local_pos,
+                to_local_pos,
+                comment_window_info,
+                158,
+                self.execution_info.get(warp_nodeID, None) if warp_nodeID is not None else self.execution_info.get(to_nodeID, None),
                 crnt_func_name
             )
         )
@@ -432,60 +401,21 @@ class MapInfo:
     def set_treasure(self, room_nodeID: str, item_name: str, var_info: VarInfo, crnt_func_name: str):
         local_y, local_x, height, width = self.room_info[room_nodeID]["room_size"]
         y, x = self.pick_random_space_pos_from_map(self.event_map[local_y+self.offset["y"]:local_y+self.offset["y"]+height, local_x+self.offset["x"]:local_x+self.offset["x"]+width])
-        self.treasures.append(
-            Treasure(
-                (local_y+y, local_x+x), 
-                item_name, 
-                var_info, 
-                crnt_func_name
-            )
-        )
+        self.treasures.append(Treasure((local_y+y, local_x+x), item_name, var_info, crnt_func_name))
         self.execution_lines[var_info["start"]] = var_info["end"]
         self.event_map[local_y+self.offset["y"]+y, local_x+self.offset["x"]+x] = self.ISEVENT
 
     # 処理上逆戻りを禁止するドアの生成
     def set_door(self, pos: tuple[int, int], dir: int, comment_window_info: TempCommentWindowInfo):
-        # hover_list = comment_window_info["hover"]
-        # detail_parts = comment_window_info["detail"]
-        # crnt_condition_num = 0
-        # parts = []
-
-        # for subparts in detail_parts:
-        #     segment = ""
-        #     for i, s in enumerate(subparts):
-        #         segment += s
-        #         if i < len(subparts) - 1:  
-        #             # ? があった場所に条件を挿入
-        #             segment += f"condition {hover_list[crnt_condition_num]}" if self.is_english else f"条件 {hover_list[crnt_condition_num]}"
-        #             crnt_condition_num += 1
-        #     parts.append(segment)
-
-        # door_name = "AND\n".join(parts) if self.is_english else "かつ\n".join(parts) 
-        self.doors.append(
-            Door(
-                pos = (
-                    pos[0] - self.offset["y"], 
-                    pos[1] - self.offset["x"]
-                ), 
-                dir = dir, 
-                name = ""
-            )
-        )
+        # door_name = "AND\n".join(parts) if self.is_english else "かつ\n".join(parts)
+        self.doors.append(Door(pos = (pos[0] - self.offset["y"], pos[1] - self.offset["x"]), dir = dir, name = ""))
         self.event_map[pos[0], pos[1]] = self.ISEVENT
 
     # 条件文キャラの生成
     def set_chara_check_condition(self, func_name: str, pos: tuple[int, int], dir: int, execution_info: ExecutionInfo, comment_window_info: TempCommentWindowInfo):
         absolute_pos = (pos[0] - self.offset["y"], pos[1] - self.offset["x"])
 
-        self.chara_checkConditions.append(
-            CharaCheckCondition(
-                func_name, 
-                absolute_pos, 
-                dir, 
-                execution_info, 
-                comment_window_info
-            )
-        )
+        self.chara_checkConditions.append(CharaCheckCondition(func_name, absolute_pos, dir, execution_info, comment_window_info))
         self.event_map[pos[0], pos[1]] = self.ISEVENT
 
     def add_expression_2_chara_expression(self, crnt_room_nodeID: str, detail: TempExpressionDetail, line: int, func_name: str):
@@ -501,7 +431,7 @@ class MapInfo:
     def mapdata_generator(self, gvar_infos: list[VarInfo], floor_map: NDArray[np.float64], wall_chip_type: int):
         default_mapchips = [503, 343, 160, 32]
         floor_mapchip = random.choice([390, 43, 402, 31])
-        floor_map = np.where(floor_map == 0, floor_mapchip, floor_map) 
+        floor_map = np.where(floor_map == 0, floor_mapchip, floor_map)
         # 390 = gray thick brick, 43 = grass floor, 402 = gray thin iron brick, or 31 = sand
 
         self.write_map_init_file()
@@ -522,15 +452,15 @@ class MapInfo:
             local_to_pos, args, line_start = self.func_warps[func["name"]].get_attributes()
             func_warps.append(
                 FuncWarp(
-                    name = func["name"], 
-                    x = int(local_to_pos[1]+self.offset["x"]), 
-                    y = int(local_to_pos[0]+self.offset["y"]), 
-                    args = args, 
-                    line = line_start, 
+                    name = func["name"],
+                    x = int(local_to_pos[1]+self.offset["x"]),
+                    y = int(local_to_pos[0]+self.offset["y"]),
+                    args = args,
+                    line = line_start,
                     children = func["children"]
                 )
             )
-        
+
         return func_warps
 
     def create_treasure_func_warp(self, varNode: VarNode, func_groups: list[FuncWarpGroup | None]):
@@ -539,11 +469,8 @@ class MapInfo:
                 self.create_treasure_func_warp(child_varNode, func_groups)
         else:
             func_warps = self.create_func_warp(varNode["funcs"])
-            func_warp_group = FuncWarpGroup(
-                name = varNode["name"], 
-                func_warps = func_warps
-            ) if func_warps else None
-            
+            func_warp_group = FuncWarpGroup(name = varNode["name"], func_warps = func_warps) if func_warps else None
+
             func_groups.append(func_warp_group)
 
     def convert_to_comment_window_info(self, temp_comment_window_info: TempCommentWindowInfo | None) -> CommentWindowInfo | None:
@@ -554,10 +481,7 @@ class MapInfo:
             detail = temp_comment_window_info["detail"],
             hover = temp_comment_window_info["hover"],
             func_groups = [
-                FuncWarpGroup(
-                    name = func_group["name"],
-                    func_warps = self.create_func_warp(func_group["func"])
-                ) if func_group else None
+                FuncWarpGroup(name = func_group["name"], func_warps = self.create_func_warp(func_group["func"])) if func_group else None
                 for func_group in temp_comment_window_info["func_groups"]
             ]
         )
@@ -572,8 +496,8 @@ class MapInfo:
             y = int(treasure.local_pos[0]+self.offset["y"]),
             name = treasure.name,
             start = treasure.var_info["start"],
-            end = treasure.var_info["end"], 
-            func_groups = func_groups, 
+            end = treasure.var_info["end"],
+            func_groups = func_groups,
             func = treasure.func_name
         )
 
@@ -587,20 +511,17 @@ class MapInfo:
         universal_colors = [15000, 15001, 15089, 15120, 15157, 15162, 15164]
 
         # 変数アイテム宝箱の情報
-        events.extend(
-            self.create_treasure_event_info(treasure)
-            for treasure in self.treasures
-        )
+        events.extend(self.create_treasure_event_info(treasure) for treasure in self.treasures)
 
         # ワープイベントの情報
         events.extend(
             TreasureData(
-                type = "MOVE", 
-                x = int(move_event.local_from_pos[1]+self.offset["x"]), 
+                type = "MOVE",
+                x = int(move_event.local_from_pos[1]+self.offset["x"]),
                 y = int(move_event.local_from_pos[0]+self.offset["y"]),
                 func = move_event.func_name,
-                dest_x = int(move_event.local_to_pos[1]+self.offset["x"]), 
-                dest_y = int(move_event.local_to_pos[0]+self.offset["y"]), 
+                dest_x = int(move_event.local_to_pos[1]+self.offset["x"]),
+                dest_y = int(move_event.local_to_pos[0]+self.offset["y"]),
                 dest_map = self.program_name,
                 execution_info = move_event.execution_info,
                 detail = self.convert_to_comment_window_info(move_event.comment_window_info),
@@ -613,29 +534,29 @@ class MapInfo:
         characters.extend(
             CharaReturnData(
                 type = "CHARARETURN",
-                name = "15161" if chara_return.func_name == "main" else "15084", 
-                x = int(chara_return.local_pos[1]+self.offset["x"]), 
+                name = "15161" if chara_return.func_name == "main" else "15084",
+                x = int(chara_return.local_pos[1]+self.offset["x"]),
                 y = int(chara_return.local_pos[0]+self.offset["y"]),
-                dir = 0, 
-                movetype = 1, 
-                message = ("Congraturations !! Here is A Goal !!" if self.is_english else "おめでとうございます!! ここがゴールです!!") if chara_return.func_name == "main" else (f"This is the end of function \"{chara_return.func_name}\" !!" if self.is_english else f"ここが {chara_return.func_name} の終了地点です!!"), 
+                dir = 0,
+                movetype = 1,
+                message = ("Congraturations !! Here is A Goal !!" if self.is_english else "おめでとうございます!! ここがゴールです!!") if chara_return.func_name == "main" else (f"This is the end of function \"{chara_return.func_name}\" !!" if self.is_english else f"ここが {chara_return.func_name} の終了地点です!!"),
                 execution_info = chara_return.execution_info,
                 detail = self.convert_to_comment_window_info(chara_return.comment_window_info),
                 func = chara_return.func_name
-            ) 
+            )
             for chara_return in self.chara_returns
         )
 
         # 状態遷移のチェックキャラクターの情報
         for chara_checkCondition in self.chara_checkConditions:
             color = random.choice(universal_colors) if self.is_universal else random.randint(15102,15160)
-            # y, x 
+            # y, x
             # d, l, r, u = 0, 1, 2, 3
             move_dir_list: list[int] = []
             pos = (int(chara_checkCondition.local_pos[0] + self.offset["y"]), int(chara_checkCondition.local_pos[1] + self.offset["x"]))
-            
+
             max_y, max_x = bit_map.shape
-            # 
+            #
             if max_y > pos[0] + 1 and bit_map[pos[0] + 1, pos[1]] not in [390, 43, 402, 31]:
                 move_dir_list.append(0)
             if pos[1] > 0 and bit_map[pos[0], pos[1] - 1] not in [390, 43, 402, 31]:
@@ -646,19 +567,19 @@ class MapInfo:
                 move_dir_list.append(3)
 
             move_dir = random.choice(move_dir_list)
-            
+
             characters.append(
                 CharaCheckConditionData(
-                    type = "CHARACHECKCONDITION", 
-                    name = str(color), 
-                    x = pos[1], 
-                    y = pos[0], 
-                    dir = chara_checkCondition.dir, 
+                    type = "CHARACHECKCONDITION",
+                    name = str(color),
+                    x = pos[1],
+                    y = pos[0],
+                    dir = chara_checkCondition.dir,
                     moveDir = move_dir,
-                    movetype = 1, 
-                    message = "Condition checked !! Come in !!" if self.is_english else "条件文を確認しました！!　どうぞお通りください！!", 
+                    movetype = 1,
+                    message = "Condition checked !! Come in !!" if self.is_english else "条件文を確認しました！!　どうぞお通りください！!",
                     func = chara_checkCondition.func,
-                    execution_info = chara_checkCondition.execution_info, 
+                    execution_info = chara_checkCondition.execution_info,
                     detail = self.convert_to_comment_window_info(chara_checkCondition.comment_window_info)
                 )
             )
@@ -666,19 +587,16 @@ class MapInfo:
         # 計算式キャラを追加
         characters.extend(
             CharaExpressionData(
-                type = "CHARAEXPRESSION", 
-                name = "15165", 
-                x = int(chara_expression.local_pos[1]+self.offset["x"]), 
-                y = int(chara_expression.local_pos[0]+self.offset["y"]), 
+                type = "CHARAEXPRESSION",
+                name = "15165",
+                x = int(chara_expression.local_pos[1]+self.offset["x"]),
+                y = int(chara_expression.local_pos[0]+self.offset["y"]),
                 dir = 0,
-                movetype = 1, 
-                message = "updated values of items !!" if self.is_english else "変数の値を新しい値で更新できました!!", 
-                func = chara_expression.func, 
+                movetype = 1,
+                message = "updated values of items !!" if self.is_english else "変数の値を新しい値で更新できました!!",
+                func = chara_expression.func,
                 comments = {
-                    firstLine: ExpressionDetail(
-                        expr = self.convert_to_comment_window_info(detail["expr"]), 
-                        execution_info = detail["execution_info"]
-                    )
+                    firstLine: ExpressionDetail(expr = self.convert_to_comment_window_info(detail["expr"]), execution_info = detail["execution_info"])
                     for firstLine, detail in chara_expression.detail_by_line.items()
                 }
             )
@@ -689,9 +607,9 @@ class MapInfo:
         events.extend(
             SDoorData(
                 type = "SDOOR",
-                x = int(door.local_pos[1]+self.offset["x"]), 
-                y = int(door.local_pos[0]+self.offset["y"]), 
-                door_name = door.name, 
+                x = int(door.local_pos[1]+self.offset["x"]),
+                y = int(door.local_pos[0]+self.offset["y"]),
+                door_name = door.name,
                 dir = door.dir
             )
             for door in self.doors
@@ -699,28 +617,28 @@ class MapInfo:
 
         with open(f'{DATA_DIR}/{self.program_name}/{self.program_name}.json', 'w') as f:
             file_content = MapData(
-                row = bit_map.shape[0], 
-                col = bit_map.shape[1], 
-                default = default_mapchip, 
-                floor = floor_mapchip, 
-                map = bit_map.astype(int).tolist(), 
-                characters = characters, 
+                row = bit_map.shape[0],
+                col = bit_map.shape[1],
+                default = default_mapchip,
+                floor = floor_mapchip,
+                map = bit_map.astype(int).tolist(),
+                characters = characters,
                 events = events,
                 execution_lines = self.execution_lines
             )
             self.check_data_format_is_true(file_content)
-            json.dump(file_content, f) 
+            json.dump(file_content, f)
 
         # 変数(ローカル変数, グローバル変数)と、変数以外の処理の計算式の情報
         with open(f'{DATA_DIR}/{self.program_name}/{self.program_name}_expression.json', 'w') as f:
             json.dump(
                 {
-                    "local": self.execution_comment_handler.variable_comments, 
+                    "local": self.execution_comment_handler.variable_comments,
                     "expr": self.execution_comment_handler.create_non_varialble_execution_comments(),
                     # グローバル変数の構造と型 (デバッガ側で、グローバル変数のアイテム情報を作成するのに用いる)
                     "global": gvar_infos
                 }, f
-            ) 
+            )
 
     # jsonファイルに登録する要素の形式がjsonに適したものであるかを確認するためのメソッド
     def check_data_format_is_true(self, obj, path="root"):
@@ -738,10 +656,7 @@ class MapInfo:
     def write_map_init_file(self):
         config = configparser.ConfigParser()
 
-        config['screen'] = {
-            'width': '1024',
-            'height': '768'
-        }
+        config['screen'] = {'width': '1024', 'height': '768'}
 
         config['game'] = {
             'player' : '15070',
@@ -750,10 +665,7 @@ class MapInfo:
             'map' : self.program_name
         }
 
-        config['api'] = {
-            'key': '13f94c514269aa86469bc7642a6387b8',
-            'url': 'se.is.kit.ac.jp'
-        }
+        config['api'] = {'key': '13f94c514269aa86469bc7642a6387b8', 'url': 'se.is.kit.ac.jp'}
 
         file_name = f'{DATA_DIR}/{self.program_name}/{self.program_name}.ini'
         with open(file_name, 'w') as f:
@@ -770,14 +682,14 @@ class MapInfo:
                 next_lines = line_info.next_lines,
                 stdins = sorted(list(line_info.stdins)),
                 start = line_info.start,
-                input = self.input_lines.get(func_name, {}), 
-                file = self.file_lines.get(func_name, {}), 
-                memory = self.memory_lines.get(func_name, {}), 
+                input = self.input_lines.get(func_name, {}),
+                file = self.file_lines.get(func_name, {}),
+                memory = self.memory_lines.get(func_name, {}),
                 string = self.str_lines.get(func_name, {})
             )
             for func_name, line_info in self.line_info_dict.items()
         }
-        
+
         with open(file_name, 'w') as f:
             json.dump(line_info_json, f)
 
@@ -786,8 +698,7 @@ class CustomTile(Tile):
         """Update which tile this one came from."""
         self.came_from = current
         if current.came_from:
-            if ((current.came_from.x == current.x == self.x) 
-                or (current.came_from.y == current.y == self.y)):
+            if ((current.came_from.x == current.x == self.x) or (current.came_from.y == current.y == self.y)):
                 self.distance = current.distance + self.weight
             else:
                 self.distance = current.distance + self.weight + 1
@@ -823,7 +734,7 @@ class CustomAStar(AStar):
             self.close_tile(tile)
         # if we got here, path is blocked :(
         return []
-    
+
     def get_neighbors(self, tile):
         """Return a list of available tiles around a given tile, avoiding contact with walls (1s)."""
         neighbors = []
@@ -847,18 +758,8 @@ class CustomAStar(AStar):
             neighbors.append(CustomTile(nx, ny))
 
         return neighbors
-                                                                                                                                                             
-# 88888888ba  88         88b           d88                          ,ad8888ba,                                                                                         
-# 88      "8b ""   ,d    888b         d888                         d8"'    `"8b                                                           ,d                           
-# 88      ,8P      88    88`8b       d8'88                        d8'                                                                     88                           
-# 88aaaaaa8P' 88 MM88MMM 88 `8b     d8' 88 ,adPPYYba, 8b,dPPYba,  88             ,adPPYba, 8b,dPPYba,   ,adPPYba, 8b,dPPYba, ,adPPYYba, MM88MMM ,adPPYba,  8b,dPPYba,  
-# 88""""""8b, 88   88    88  `8b   d8'  88 ""     `Y8 88P'    "8a 88      88888 a8P_____88 88P'   `"8a a8P_____88 88P'   "Y8 ""     `Y8   88   a8"     "8a 88P'   "Y8  
-# 88      `8b 88   88    88   `8b d8'   88 ,adPPPPP88 88       d8 Y8,        88 8PP""""""" 88       88 8PP""""""" 88         ,adPPPPP88   88   8b       d8 88          
-# 88      a8P 88   88,   88    `888'    88 88,    ,88 88b,   ,a8"  Y8a.    .a88 "8b,   ,aa 88       88 "8b,   ,aa 88         88,    ,88   88,  "8a,   ,a8" 88          
-# 88888888P"  88   "Y888 88     `8'     88 `"8bbdP"Y8 88`YbbdP"'    `"Y88888P"   `"Ybbd8"' 88       88  `"Ybbd8"' 88         `"8bbdP"Y8   "Y888 `"YbbdP"'  88          
-#                                                     88                                                                                                               
-#                                                     88                                                                                                               
-# フローチャートを辿って最終的にマップデータを生成する 
+
+# フローチャートを辿って最終的にマップデータを生成する
 class BitMapGenerator:
     PADDING2 = 4
     PADDING = 2
@@ -866,14 +767,14 @@ class BitMapGenerator:
 
     # 型指定はまた後で行う
     def __init__(
-            self, 
-            program_name: str, 
-            func_info_dict: dict[str, FuncInfo], 
-            gvar_info: list[str], 
-            var_info: dict[str, VarInfo], 
-            expr_node_info: dict[str, ExprNodeInfo], 
-            room_size_info: dict[str, dict[str, int]], 
-            goto_room_list: dict[str, dict[str, GotoRoomInfo]], 
+            self,
+            program_name: str,
+            func_info_dict: dict[str, FuncInfo],
+            gvar_info: list[str],
+            var_info: dict[str, VarInfo],
+            expr_node_info: dict[str, ExprNodeInfo],
+            room_size_info: dict[str, dict[str, int]],
+            goto_room_list: dict[str, dict[str, GotoRoomInfo]],
             execution_info: dict[str, ExecutionInfo],
             line_info_dict: dict[str, LineInfo],
             is_english: bool,
@@ -1001,11 +902,7 @@ class BitMapGenerator:
 
             self.floor_map = bit_map_padded[1:height+1, 1:width+1]
 
-        self.map_info.mapdata_generator(
-            self.get_gvar_infos(), 
-            self.floor_map,
-            wall_chip_type
-        )
+        self.map_info.mapdata_generator(self.get_gvar_infos(), self.floor_map, wall_chip_type)
 
     def get_floor_chipID(self, arr: NDArray[np.int_], wall_chip_type: int):
         floorChipID =  {
@@ -1058,63 +955,12 @@ class BitMapGenerator:
             (0, 0, 0, 0, 1, 1, 1, 1): 46
         }
 
-        # floorGrassChipID =  {
-        #     (0, 0, 0, 0, 0, 0, 0, 0): 113,
-        #     (1, 0, 0, 0, 0, 0, 0, 0): 114,
-        #     (0, 1, 0, 0, 0, 0, 0, 0): 119,
-        #     (1, 1, 0, 0, 0, 0, 0, 0): 120,
-        #     (0, 0, 1, 0, 0, 0, 0, 0): 115,
-        #     (1, 0, 1, 0, 0, 0, 0, 0): 113,
-        #     (0, 1, 1, 0, 0, 0, 0, 0): 121,
-        #     (1, 1, 1, 0, 0, 0, 0, 0): 113,
-        #     (0, 0, 0, 1, 0, 0, 0, 0): 116,
-        #     (1, 0, 0, 1, 0, 0, 0, 0): 117,
-        #     (0, 1, 0, 1, 0, 0, 0, 0): 113,
-        #     (1, 1, 0, 1, 0, 0, 0, 0): 113,
-        #     (0, 0, 1, 1, 0, 0, 0, 0): 118,
-        #     (1, 0, 1, 1, 0, 0, 0, 0): 113,
-        #     (0, 1, 1, 1, 0, 0, 0, 0): 113,
-        #     (1, 1, 1, 1, 0, 0, 0, 0): 113,
-        #     (0, 0, 0, 0, 1, 0, 0, 0): 120,
-        #     (0, 0, 1, 0, 1, 0, 0, 0): 115,
-        #     (0, 0, 0, 1, 1, 0, 0, 0): 116,
-        #     (0, 0, 1, 1, 1, 0, 0, 0): 118,
-        #     (0, 0, 0, 0, 0, 1, 0, 0): 121,
-        #     (1, 0, 0, 0, 0, 1, 0, 0): 114,
-        #     (0, 0, 0, 1, 0, 1, 0, 0): 116,
-        #     (1, 0, 0, 1, 0, 1, 0, 0): 117,
-        #     (0, 0, 0, 0, 1, 1, 0, 0): 113,
-        #     (0, 0, 0, 1, 1, 1, 0, 0): 116,
-        #     (0, 0, 0, 0, 0, 0, 1, 0): 113,
-        #     (1, 0, 0, 0, 0, 0, 1, 0): 114,
-        #     (0, 1, 0, 0, 0, 0, 1, 0): 119,
-        #     (1, 1, 0, 0, 0, 0, 1, 0): 120,
-        #     (0, 0, 0, 0, 1, 0, 1, 0): 113,
-        #     (0, 0, 0, 0, 0, 1, 1, 0): 113,
-        #     (1, 0, 0, 0, 0, 1, 1, 0): 114,
-        #     (0, 0, 0, 0, 1, 1, 1, 0): 113,
-        #     (0, 0, 0, 0, 0, 0, 0, 1): 117,
-        #     (0, 1, 0, 0, 0, 0, 0, 1): 119,
-        #     (0, 0, 1, 0, 0, 0, 0, 1): 115,
-        #     (0, 1, 1, 0, 0, 0, 0, 1): 121,
-        #     (0, 0, 0, 0, 1, 0, 0, 1): 113,
-        #     (0, 0, 1, 0, 1, 0, 0, 1): 115,
-        #     (0, 0, 0, 0, 0, 1, 0, 1): 113,
-        #     (0, 0, 0, 0, 1, 1, 0, 1): 113,
-        #     (0, 0, 0, 0, 0, 0, 1, 1): 113,
-        #     (0, 1, 0, 0, 0, 0, 1, 1): 119,
-        #     (0, 0, 0, 0, 1, 0, 1, 1): 113,
-        #     (0, 0, 0, 0, 0, 1, 1, 1): 113,
-        #     (0, 0, 0, 0, 1, 1, 1, 1): 113
-        # }
-
         floor_chip_list = [floorChipID[tuple(map(int, arr))] + 489, # wall-up
                            343,
                            160,
                            32]
-        
+
         return floor_chip_list[wall_chip_type]
-        # return floorGrassChipID[tuple(map(int, arr))] # stone-grass
 
     def start_tracking(self):
         self.set_next_node_info()
@@ -1122,7 +968,7 @@ class BitMapGenerator:
         self.func_name = "main"
         if (func_info := self.func_info_dict.pop(self.func_name, None)) is None:
             set_sys_exit_error_msg("function \"main\" is not found")
-        
+
         self.track_function_entry(func_info)
 
         self.set_mapchip()
@@ -1141,19 +987,19 @@ class BitMapGenerator:
     def track_function_entry(self, func_info: FuncInfo):
         nodeID = func_info.start_nodeID
         self.create_room(nodeID)
-        
+
         # 関数呼び出しのワープ情報を更新
         # キャラクターではなくなるが、この情報は流用可能
         # ただし、ワープ元の部屋を表すノードは使わない(アイテムに対するワープ情報はアイテムの生成時にくっつける)
         self.map_info.func_warps[self.func_name] = FuncWarpBase(
-            to_pos = self.map_info.set_func_warp_start_pos(nodeID), 
+            to_pos = self.map_info.set_func_warp_start_pos(nodeID),
             args = func_info.args,
             line = func_info.start
         )
 
         for to_nodeID, edgeLabel in self.pop_next_node_info(nodeID):
             self.track_function_body(nodeID, to_nodeID)
-        
+
         for labelName, goto_room in self.goto_room_list[self.func_name].items():
             # gotoラベルの処理は後々考える
             set_sys_exit_error_msg("our game still cannot accept c programs which have goto labels")
@@ -1162,15 +1008,9 @@ class BitMapGenerator:
             from_nodeID_list = goto_room["from_nodeID"]
             for from_nodeID in from_nodeID_list:
                 self.map_info.set_move_event(
-                    from_nodeID, 
-                    to_nodeID, 
-                    self.create_comment_window_info(
-                        detail=[
-                            [f"move to label {labelName}"] 
-                            if self.is_english else 
-                            [f"ラベル: {labelName} に遷移します"]
-                        ]
-                    ),
+                    from_nodeID,
+                    to_nodeID,
+                    self.create_comment_window_info(detail=[[f"move to label {labelName}"] if self.is_english else [f"ラベル: {labelName} に遷移します"]]),
                     self.func_name
                 )
 
@@ -1190,7 +1030,7 @@ class BitMapGenerator:
                 to_nodeID_info = self.pop_next_node_info(nodeID)
 
                 if (expr_node_info := self.get_expr_node_info(nodeID)) is None:
-                    set_sys_exit_error_msg(f"flowchart node of a if statement condition is not found")
+                    set_sys_exit_error_msg("flowchart node of a if statement condition is not found")
 
                 cond_line = expr_node_info["line"]
                 ### ここで、previous_lineとcond_lineをくっつける
@@ -1212,25 +1052,23 @@ class BitMapGenerator:
 
                 if node_shapes[1] not in ("diamond", "doublecircle", "terminator"):
                     set_sys_exit_error_msg("a wrong node for false condition is included")
-                
+
                 to_nodeID = to_nodeID_info[0][0]
                 self.create_room(to_nodeID, crnt_room_nodeID)
 
                 func_reference_group = FuncReferenceGroup(
-                    name = f"{"condition" if self.is_english else "条件"}{self.map_info.execution_info[to_nodeID]["true_condition_index"] + 1}", 
+                    name = f"{"condition" if self.is_english else "条件"}{self.map_info.execution_info[to_nodeID]["true_condition_index"] + 1}",
                     func = expr_node_info["funcs"]
                 ) if len(expr_node_info["funcs"]) else None
 
                 comment_window_info = self.create_comment_window_info(
                     detail = [
-                        [f"{self.get_node_label(nodeID)}", f"of line {cond_line} is true"] 
-                        if self.is_english else 
+                        [f"{self.get_node_label(nodeID)}", f"of line {cond_line} is true"]
+                        if self.is_english else
                         [f"{cond_line}行目の{self.get_node_label(nodeID)}文の", "が真"]
-                    ], 
-                    hover = [
-                        expr_node_info["comments"]
                     ],
-                    func_reference_group = func_reference_group, 
+                    hover = [expr_node_info["comments"]],
+                    func_reference_group = func_reference_group,
                     base_comment_window_info = condition_comment_window_info # 今までのif条件を繋げる
                 )
 
@@ -1240,19 +1078,11 @@ class BitMapGenerator:
                     cond_line,
                     expr_node_info["comments"]
                 )
-                    
-                self.create_path(
-                    crnt_room_nodeID, 
-                    to_nodeID, 
-                    comment_window_info
-                )
+
+                self.create_path(crnt_room_nodeID, to_nodeID, comment_window_info)
 
                 ### ここで(cond_line, True)をprevious_lineとして渡す
-                self.track_function_body(
-                    to_nodeID, 
-                    to_nodeID,
-                    previous_line = (cond_line, int(True))
-                )
+                self.track_function_body(to_nodeID, to_nodeID, previous_line = (cond_line, int(True)))
 
                 to_nodeID = to_nodeID_info[1][0]
 
@@ -1268,17 +1098,15 @@ class BitMapGenerator:
                 # else if の条件への繋がり
                 if node_shapes[1] == "diamond":
                     self.track_function_body(
-                        crnt_room_nodeID, 
-                        to_nodeID, 
+                        crnt_room_nodeID,
+                        to_nodeID,
                         condition_comment_window_info = self.create_comment_window_info(
                             detail = [
-                                [f"{self.get_node_label(nodeID)}", f"of line {cond_line} is false"] 
-                                if self.is_english else 
+                                [f"{self.get_node_label(nodeID)}", f"of line {cond_line} is false"]
+                                if self.is_english else
                                 [f"{cond_line}行目の{self.get_node_label(nodeID)}文の", "が偽"]
-                            ], 
-                            hover = [
-                                expr_node_info["comments"]
                             ],
+                            hover = [expr_node_info["comments"]],
                             func_reference_group = func_reference_group,
                             base_comment_window_info=condition_comment_window_info # 今までのif条件を繋げる (今まで+今回の条件が偽の場合を次のdiamondに渡す)
                         ),
@@ -1287,41 +1115,33 @@ class BitMapGenerator:
                 # else
                 elif node_shapes[1] == "doublecircle":
                     self.create_path(
-                        crnt_room_nodeID, 
-                        to_nodeID, 
+                        crnt_room_nodeID,
+                        to_nodeID,
                         comment_window_info = self.create_comment_window_info(
                             detail=[
-                                [f"{self.get_node_label(nodeID)}", f"of line {cond_line} is false"] 
-                                if self.is_english else 
+                                [f"{self.get_node_label(nodeID)}", f"of line {cond_line} is false"]
+                                if self.is_english else
                                 [f"{cond_line}行目の{self.get_node_label(nodeID)}文の", "が偽"]
-                            ], 
-                            hover=[
-                                expr_node_info["comments"]
                             ],
+                            hover=[expr_node_info["comments"]],
                             func_reference_group=func_reference_group,
                             base_comment_window_info=condition_comment_window_info
                         )
                     )
 
-                    self.track_function_body(
-                        to_nodeID, 
-                        to_nodeID,
-                        previous_line = current_line
-                    )
+                    self.track_function_body(to_nodeID, to_nodeID, previous_line = current_line)
                 # terminator = non else
                 else:
                     self.track_function_body(
-                        crnt_room_nodeID, 
+                        crnt_room_nodeID,
                         to_nodeID,
                         condition_comment_window_info = self.create_comment_window_info(
                             detail = [
-                                [f"{self.get_node_label(nodeID)}", f"of line {expr_node_info["line"]} is false"] 
-                                if self.is_english else 
+                                [f"{self.get_node_label(nodeID)}", f"of line {expr_node_info["line"]} is false"]
+                                if self.is_english else
                                 [f"{expr_node_info["line"]}行目の{self.get_node_label(nodeID)}文の", "が偽"]
-                            ], 
-                            hover = [
-                                expr_node_info["comments"]
                             ],
+                            hover = [expr_node_info["comments"]],
                             func_reference_group=func_reference_group,
                             base_comment_window_info=condition_comment_window_info
                         ),
@@ -1330,30 +1150,26 @@ class BitMapGenerator:
             elif self.get_node_label(nodeID) == 'do':
                 self.create_room(nodeID, crnt_room_nodeID)
 
-                self.create_path(
-                    crnt_room_nodeID, 
-                    nodeID, 
-                    None
-                )
+                self.create_path(crnt_room_nodeID, nodeID, None)
 
                 to_nodeID_info = self.pop_next_node_info(nodeID)
 
                 if (expr_node_info := self.get_expr_node_info(nodeID)) is None:
-                    set_sys_exit_error_msg(f"flowchart node of a do-while statement condition is not found")
+                    set_sys_exit_error_msg("flowchart node of a do-while statement condition is not found")
 
                 ### ここで設定する
                 self.set_next_line(previous_line, expr_node_info["line"])
 
                 if len(to_nodeID_info) == 0:
                     return
-                
+
                 if len(to_nodeID_info) != 2 or (self.get_node_shape(to_nodeID_info[0][0]), self.get_node_shape(to_nodeID_info[1][0])) not in (("circle", "doublecircle"), ("doublecircle", "circle")):
                     set_sys_exit_error_msg("wrong number or type nodes are connected from a do-while condition node")
 
                 crnt_room_nodeID = nodeID
-                
-                func_reference_group = FuncReferenceGroup(   
-                    name = f"do-while condition line of {expr_node_info["line"]}" if self.is_english else f"{expr_node_info["line"]}行目のdo-while条件", 
+
+                func_reference_group = FuncReferenceGroup(
+                    name = f"do-while condition line of {expr_node_info["line"]}" if self.is_english else f"{expr_node_info["line"]}行目のdo-while条件",
                     func = expr_node_info["funcs"]
                 ) if len(expr_node_info["funcs"]) else None
 
@@ -1364,53 +1180,45 @@ class BitMapGenerator:
 
                     if is_true:
                         self.map_info.execution_comment_handler.register_do_while_condition_comment(
-                            self.map_info.execution_info[to_nodeID]["line"], 
+                            self.map_info.execution_info[to_nodeID]["line"],
                             expr_node_info["comments"]
                         )
 
                         self.map_info.set_move_event(
-                            crnt_room_nodeID, 
+                            crnt_room_nodeID,
                             to_nodeID,
                             self.create_comment_window_info(
                                 detail = [
-                                    ["do-while", f"of line {expr_node_info["line"]} is true"] 
-                                    if self.is_english else 
+                                    ["do-while", f"of line {expr_node_info["line"]} is true"]
+                                    if self.is_english else
                                     [f"{expr_node_info["line"]}行目のdo-while文の", "が真"]
-                                ], 
-                                hover = [
-                                    expr_node_info["comments"]
                                 ],
-                                func_reference_group = func_reference_group, 
+                                hover = [expr_node_info["comments"]],
+                                func_reference_group = func_reference_group,
                             ),
                             self.func_name
                         )
                     else: # double circle node (do-while false)
                         self.create_path(
-                            crnt_room_nodeID, 
-                            to_nodeID, 
+                            crnt_room_nodeID,
+                            to_nodeID,
                             self.create_comment_window_info(
                                 detail = [
-                                    ["do-while", f"of line {expr_node_info["line"]} is false"] 
-                                    if self.is_english else 
+                                    ["do-while", f"of line {expr_node_info["line"]} is false"]
+                                    if self.is_english else
                                     [f"{expr_node_info["line"]}行目のdo-while文の", "が偽"]
-                                ], 
-                                hover = [
-                                    expr_node_info["comments"]
                                 ],
+                                hover = [expr_node_info["comments"]],
                                 func_reference_group = func_reference_group,
                             )
                         )
 
                     ### ここで(expr_node_info["line"], is_true)を渡す
-                    self.track_function_body(
-                        to_nodeID, 
-                        to_nodeID,
-                        previous_line = (expr_node_info["line"], int(is_true))
-                    )
+                    self.track_function_body(to_nodeID, to_nodeID, previous_line = (expr_node_info["line"], int(is_true)))
             else: # switch
                 if (switch_expr_node_info := self.get_expr_node_info(nodeID)) is None:
                     set_sys_exit_error_msg("flowchart node of a switch statement condition is not found")
-                
+
                 to_nodeID_info = self.pop_next_node_info(nodeID)
 
                 ### ここでprevious_lineとswitch_expr_node_info["line"]をくっつける
@@ -1487,9 +1295,7 @@ class BitMapGenerator:
                 if len(case_group_list) == 0:
                     set_sys_exit_error_msg("switch statement has to have one or more case labels")
 
-                case_group_list.sort(
-                    key=lambda case_group: self.map_info.execution_info[case_group[0]]["true_case_index"]
-                )
+                case_group_list.sort(key=lambda case_group: self.map_info.execution_info[case_group[0]]["true_case_index"])
 
                 for case_index, (to_nodeID, case_expr_node_info_list, default_line) in enumerate(case_group_list):
                     if case_index != self.map_info.execution_info[to_nodeID]["true_case_index"]:
@@ -1497,7 +1303,7 @@ class BitMapGenerator:
 
                     condition_detail_list = [
                         [f"switch condition of line {switch_expr_node_info["line"]}", "matches"]
-                        if self.is_english else 
+                        if self.is_english else
                         [f"{switch_expr_node_info["line"]}行目のswitch文の", "が"]
                     ]
 
@@ -1505,22 +1311,14 @@ class BitMapGenerator:
 
                     for i, case_expr_node_info in enumerate(case_expr_node_info_list):
                         condition_detail = [
-                            f"case of line {case_expr_node_info["line"]}" 
-                            if self.is_english else 
+                            f"case of line {case_expr_node_info["line"]}"
+                            if self.is_english else
                             f"{case_expr_node_info["line"]}行のcase"
                         ]
                         condition_detail.append(
-                            (
-                                "" 
-                                if self.is_english else 
-                                "に合致する"
-                            )
+                            ("" if self.is_english else "に合致する")
                             if i == final_case_index else
-                            (
-                                "OR" 
-                                if self.is_english else 
-                                "または"
-                            )
+                            ("OR" if self.is_english else "または")
                         )
 
                         condition_detail_list.append(condition_detail)
@@ -1529,8 +1327,8 @@ class BitMapGenerator:
                         if len(condition_detail_list) == 1:
                             condition_detail_list.append(
                                 [
-                                    f"default of line {default_line}\n(unmatches any case labels)" 
-                                    if self.is_english else 
+                                    f"default of line {default_line}\n(unmatches any case labels)"
+                                    if self.is_english else
                                     f"{default_line}行目のdefaultに合致する\n(他のいずれのcaseにも合致しない)"
                                 ]
                             )
@@ -1538,71 +1336,49 @@ class BitMapGenerator:
                             condition_detail_list.append(
                                 [
                                     f"OR ALTENATIVELY, matches default of line {default_line}\n(unmatches any case labels)"
-                                    if self.is_english else 
+                                    if self.is_english else
                                     f"もしくは、{default_line}行目のdefaultに合致する\n(他のいずれのcaseにも合致しない)"
                                 ]
                             )
-                            
-                        self.map_info.execution_comment_handler.register_default_index(
-                            switch_expr_node_info["line"],
-                            case_index,
-                            default_line
-                        )
 
-                    self.map_info.execution_comment_handler.register_case_comment(
-                        switch_expr_node_info["line"], 
-                        case_expr_node_info_list
-                    )
+                        self.map_info.execution_comment_handler.register_default_index(switch_expr_node_info["line"], case_index, default_line)
+
+                    self.map_info.execution_comment_handler.register_case_comment(switch_expr_node_info["line"], case_expr_node_info_list)
 
                     hover = [
-                        switch_expr_node_info["comments"], 
+                        switch_expr_node_info["comments"],
                         *[case_expr_node_info["comments"] for case_expr_node_info in case_expr_node_info_list]
                     ]
 
                     comment_window_info = self.create_comment_window_info(
-                        detail = condition_detail_list, 
+                        detail = condition_detail_list,
                         hover = hover,
                         func_reference_group = func_reference_group
                     )
 
                     self.create_room(to_nodeID, crnt_room_nodeID)
 
-                    self.map_info.set_move_event(
-                        crnt_room_nodeID,
-                        to_nodeID, 
-                        comment_window_info, 
-                        self.func_name, 
-                    )
+                    self.map_info.set_move_event(crnt_room_nodeID, to_nodeID, comment_window_info, self.func_name)
 
                     in_case_nodeID_info = self.pop_next_node_info(to_nodeID)
                     if len(in_case_nodeID_info) != 1:
                         set_sys_exit_error_msg("number of child nodes connected from case node has to be 1")
 
                     ### ここで、(switch_expr_node_info["line"], case_index)を渡す
-                    self.track_function_body(
-                        to_nodeID, 
-                        in_case_nodeID_info[0][0],
-                        previous_line = (switch_expr_node_info["line"], case_index)
-                    )
+                    self.track_function_body(to_nodeID, in_case_nodeID_info[0][0], previous_line = (switch_expr_node_info["line"], case_index))
 
                 if end_nodeID is not None:
                     self.map_info.set_move_event(
-                        crnt_room_nodeID, 
-                        end_nodeID, 
+                        crnt_room_nodeID,
+                        end_nodeID,
                         self.create_comment_window_info(
-                            detail = [
-                                ["switch condition", f"of line {switch_expr_node_info["line"]} is not true for any cases"]
-                            ] 
-                            if self.is_english else 
-                            [
-                                [f"{switch_expr_node_info["line"]}行目のswitch文条件の", "がいずれのcaseにも該当しない"]
-                            ], 
-                            hover = [
-                                switch_expr_node_info["comments"]
-                            ],
+                            detail = [["switch condition", f"of line {switch_expr_node_info["line"]} is not true for any cases"]]
+                            if self.is_english else
+                            [[f"{switch_expr_node_info["line"]}行目のswitch文条件の", "がいずれのcaseにも該当しない"]],
+                            hover = [switch_expr_node_info["comments"]],
                             func_reference_group=func_reference_group,
-                        ), 
-                        self.func_name, 
+                        ),
+                        self.func_name,
                         # どのcaseにも合致しない場合の実行情報はswitchの条件ノードに登録されている
                         warp_nodeID = nodeID
                     )
@@ -1613,11 +1389,7 @@ class BitMapGenerator:
                         set_sys_exit_error_msg("number of child nodes connected from case node has to be 1")
 
                     ### ここで、(switch_expr_node_info["line"], -1)を渡す
-                    self.track_function_body(
-                        end_nodeID, 
-                        in_case_nodeID_info[0][0],
-                        previous_line = (switch_expr_node_info["line"], -1)
-                    )
+                    self.track_function_body(end_nodeID, in_case_nodeID_info[0][0], previous_line = (switch_expr_node_info["line"], -1))
         # if文の終点でワープゾーンを作る
         elif self.get_node_shape(nodeID) == 'terminator':
             to_nodeID_info = self.pop_next_node_info(nodeID)
@@ -1650,22 +1422,11 @@ class BitMapGenerator:
 
                 to_nodeID, _ = if_end_node_info[0]
 
-
-            self.map_info.set_move_event(
-                crnt_room_nodeID, 
-                to_nodeID, 
-                condition_comment_window_info, 
-                self.func_name,
-                warp_nodeID = nodeID
-            )
+            self.map_info.set_move_event(crnt_room_nodeID, to_nodeID, condition_comment_window_info, self.func_name, warp_nodeID = nodeID)
 
             # 次のノードには行くが、到達したノードの部屋に道またはワープゾーンを繋ぐだけにする (len(to_node_info) == 0 でreturnになり、その中身の解析の前に弾かれる)
             ### ここでは、previous_lineを渡す
-            self.track_function_body(
-                to_nodeID, 
-                next_nodeID,
-                previous_line = previous_line
-            )
+            self.track_function_body(to_nodeID, next_nodeID, previous_line = previous_line)
         # while文とfor文は最終ノードからワープで戻る必要があるので、現在の部屋ノードのID(戻り先)を取得する
         elif self.get_node_shape(nodeID) == 'pentagon':
             condition_type = self.get_node_label(nodeID)
@@ -1681,11 +1442,7 @@ class BitMapGenerator:
             self.create_room(nodeID, crnt_room_nodeID)
 
             # while or forの領域に入る (ワープ条件は設定しない)
-            self.create_path(
-                crnt_room_nodeID, 
-                nodeID, 
-                None
-            )
+            self.create_path(crnt_room_nodeID, nodeID, None)
 
             to_nodeID_info = self.pop_next_node_info(nodeID)
 
@@ -1694,7 +1451,7 @@ class BitMapGenerator:
 
             if len(to_nodeID_info) == 0:
                 return
-            
+
             if len(to_nodeID_info) != 2 or (self.get_node_shape(to_nodeID_info[0][0]), self.get_node_shape(to_nodeID_info[1][0])) not in (("circle", "doublecircle"), ("doublecircle", "circle")):
                 set_sys_exit_error_msg(f"wrong number or type nodes are connected from a {condition_type} condition node")
 
@@ -1704,16 +1461,9 @@ class BitMapGenerator:
             ) if len(expr_node_info["funcs"]) else None
 
             if condition_type == "while":
-                self.map_info.execution_comment_handler.register_while_condition_comment(
-                    expr_node_info["line"], 
-                    expr_node_info["comments"]
-                )
+                self.map_info.execution_comment_handler.register_while_condition_comment(expr_node_info["line"], expr_node_info["comments"])
             else: # for
-                self.map_info.execution_comment_handler.register_for_comment(
-                    expr_node_info["line"],
-                    "condition",
-                    expr_node_info["comments"]
-                )
+                self.map_info.execution_comment_handler.register_for_comment(expr_node_info["line"], "condition", expr_node_info["comments"])
 
             # エッジの順番がランダムで想定通りに解析されない可能性があるので入れ替える
             for to_nodeID, edgeLabel in to_nodeID_info:
@@ -1724,29 +1474,19 @@ class BitMapGenerator:
                 is_true = shape == "circle"
 
                 self.create_path(
-                    nodeID, 
-                    to_nodeID, 
+                    nodeID,
+                    to_nodeID,
                     self.create_comment_window_info(
-                        detail = [
-                            [condition_type, f"of line {expr_node_info["line"]} is {"true" if is_true else "false"}"]
-                        ] 
-                        if self.is_english else 
-                        [
-                            [f"{expr_node_info["line"]}行目の{condition_type}文の", f"が{"真" if is_true else "偽"}"]
-                        ], 
-                        hover = [
-                            expr_node_info["comments"]
-                        ],
+                        detail = [[condition_type, f"of line {expr_node_info["line"]} is {"true" if is_true else "false"}"]]
+                        if self.is_english else
+                        [[f"{expr_node_info["line"]}行目の{condition_type}文の", f"が{"真" if is_true else "偽"}"]],
+                        hover = [expr_node_info["comments"]],
                         func_reference_group = func_reference_group,
                     )
                 )
 
                 ### ここで、(expr_node_info["line"], is_true)を渡す
-                self.track_function_body(
-                    to_nodeID, 
-                    to_nodeID,
-                    previous_line = (expr_node_info["line"], int(is_true))
-                )
+                self.track_function_body(to_nodeID, to_nodeID, previous_line = (expr_node_info["line"], int(is_true)))
         # while文とfor文のワープ元である部屋のIDを取得する
         elif self.get_node_shape(nodeID) == 'parallelogram':
             loop_back_line = int(self.get_node_label(nodeID))
@@ -1758,56 +1498,31 @@ class BitMapGenerator:
 
             if len(loopBack_nodeID_info) == 0:
                 return
-            
+
             if len(loopBack_nodeID_info) != 1:
                 set_sys_exit_error_msg("number of nodes connected from a parallelogram node has to be 1")
-            
+
             loopBackID, _ = loopBack_nodeID_info[0]
 
             if self.get_node_shape(loopBackID) != "pentagon":
                 set_sys_exit_error_msg("shape of loopBack node has to be pentagon")
-            if (loopBack_expr_node_info := self.get_expr_node_info(loopBackID)) is None:
+            if self.get_expr_node_info(loopBackID) is None:
                 set_sys_exit_error_msg(f"flowchart node of change expression statement in {self.get_node_label(loopBackID)} is not found")
             if int(self.get_node_label(nodeID)) != loop_back_line:
                 set_sys_exit_error_msg("line of execution looped back is incorrect")
 
             # for(A; B; C) について、Cがある場合　と　それ以外 (forでCがない場合と、whileの場合)で区別する
             if (change_expr_node_info := self.get_expr_node_info(nodeID)) is not None:
-                # comment_window_info = self.create_comment_window_info(
-                #     detail = [
-                #         [f"if next is check of {self.get_node_label(loopBackID)}", f"in line {loop_back_line}"], 
-                #         ["execute", f"of line {loop_back_line}"]
-                #     ]
-                #     if self.is_english else 
-                #     [
-                #         [f"次が{loop_back_line}行目の{self.get_node_label(loopBackID)}文の", "の真偽の確認処理なら"], 
-                #         [f"{loop_back_line}行目の", "を実行して"]
-                #     ], 
-                #     hover = [
-                #         loopBack_expr_node_info["comments"], 
-                #         change_expr_node_info["comments"]
-                #     ],
-                #     func_reference_group = FuncReferenceGroup(
-                #         name = f"update expression of for statement line of {change_expr_node_info["line"]}" if self.is_english else f"{change_expr_node_info["line"]}行目のfor文の更新式",
-                #         func = change_expr_node_info["funcs"]
-                #     ) if len(change_expr_node_info["funcs"]) else None
-                # ) 
                 comment_window_info = self.create_comment_window_info(
-                    detail = [
-                        ["execute", f"of line {loop_back_line}"]
-                    ]
-                    if self.is_english else 
-                    [
-                        [f"{loop_back_line}行目の", "を実行して"]
-                    ], 
-                    hover = [
-                        change_expr_node_info["comments"]
-                    ],
+                    detail = [["execute", f"of line {loop_back_line}"]]
+                    if self.is_english else
+                    [[f"{loop_back_line}行目の", "を実行して"]],
+                    hover = [change_expr_node_info["comments"]],
                     func_reference_group = FuncReferenceGroup(
                         name = f"update expression of for statement line of {change_expr_node_info["line"]}" if self.is_english else f"{change_expr_node_info["line"]}行目のfor文の更新式",
                         func = change_expr_node_info["funcs"]
                     ) if len(change_expr_node_info["funcs"]) else None
-                ) 
+                )
                 self.map_info.execution_comment_handler.register_for_comment(
                     change_expr_node_info["line"],
                     "change",
@@ -1817,9 +1532,9 @@ class BitMapGenerator:
                 comment_window_info = None
 
             self.map_info.set_move_event(
-                crnt_room_nodeID, 
-                loopBackID, 
-                comment_window_info, 
+                crnt_room_nodeID,
+                loopBackID,
+                comment_window_info,
                 self.func_name,
                 nodeID if change_expr_node_info is not None else None
             )
@@ -1838,32 +1553,26 @@ class BitMapGenerator:
                 self.create_comment_window_info(
                     detail = [
                         [f"end function {self.func_name} at line {expr_node_info["line"]} and go back to the caller"]
-                        if self.is_english else 
+                        if self.is_english else
                         [f"{expr_node_info["line"]}行目で関数{self.func_name}を終了し、呼び出し元に戻ります"]
                     ]
-                ) if is_void else 
+                ) if is_void else
                 self.create_comment_window_info(
                     detail = [
                         ["get a return value of", f"line {expr_node_info["line"]}"]
-                        if self.is_english else 
+                        if self.is_english else
                         [f"{expr_node_info["line"]}行目の", "の値を戻り値として取得します"]
-                    ], 
-                    hover = [
-                        expr_node_info["comments"]
                     ],
+                    hover = [expr_node_info["comments"]],
                     func_reference_group = FuncReferenceGroup(
                         name = f"return statement line of {expr_node_info["line"]}" if self.is_english else f"{expr_node_info["line"]}行目のreturn文",
                         func = expr_node_info["funcs"]
                     ) if len(expr_node_info["funcs"]) else None
                 ),
-                self.func_name, 
+                self.func_name,
             )
 
-            self.map_info.execution_comment_handler.register_return_comment(
-                expr_node_info["line"],
-                expr_node_info["comments"],
-                is_void
-            )
+            self.map_info.execution_comment_handler.register_return_comment(expr_node_info["line"], expr_node_info["comments"], is_void)
 
             ### ここで、previous_lineとexpr_node_info["line"]をくっつける
             self.set_next_line(previous_line, expr_node_info["line"])
@@ -1882,13 +1591,9 @@ class BitMapGenerator:
 
             # 変数用に部屋を作る必要があるなら作る
             if nodeID in self.map_info.room_info:
-                self.create_path(
-                    crnt_room_nodeID, 
-                    nodeID, 
-                    None
-                )
+                self.create_path(crnt_room_nodeID, nodeID, None)
                 crnt_room_nodeID = nodeID
-                
+
             self.map_info.set_treasure(crnt_room_nodeID, self.get_node_label(nodeID), var_info, self.func_name)
             self.map_info.execution_comment_handler.register_variable_comment(var_info)
 
@@ -1897,11 +1602,7 @@ class BitMapGenerator:
                 set_sys_exit_error_msg("only one node has to be connected from a variable-declaration node")
 
             ### ここでvar_info["start"]を渡す
-            self.track_function_body(
-                crnt_room_nodeID, 
-                next_nodeID_info[0][0],
-                previous_line = var_info["start"]
-            )
+            self.track_function_body(crnt_room_nodeID, next_nodeID_info[0][0], previous_line = var_info["start"])
         # for文の初期値で変数の初期化がある場合はアイテムを作る
         elif self.get_node_shape(nodeID) == 'invhouse':
             to_nodeID_info = self.pop_next_node_info(nodeID)
@@ -1923,28 +1624,18 @@ class BitMapGenerator:
                 )
 
                 comment_window_info = self.create_comment_window_info(
-                    detail = [
-                        [f"if next is initializer of for statement", f"in line {initializer_expr_node_info["line"]}"]
-                    ]
-                    if self.is_english else 
-                    [
-                        [f"次が{initializer_expr_node_info["line"]}行目のfor文の初期化処理", "なら"]
-                    ], 
-                    hover = [
-                        initializer_expr_node_info["comments"]
-                    ],
+                    detail = [["if next is initializer of for statement", f"in line {initializer_expr_node_info["line"]}"]]
+                    if self.is_english else
+                    [[f"次が{initializer_expr_node_info["line"]}行目のfor文の初期化処理", "なら"]],
+                    hover = [initializer_expr_node_info["comments"]],
                     func_reference_group = FuncReferenceGroup(
                         name = f"initializer for statement line of {initializer_expr_node_info["line"]}" if self.is_english else f"{initializer_expr_node_info["line"]}行目のfor文の初期化",
                         func = initializer_expr_node_info["funcs"]
                     ) if len(initializer_expr_node_info["funcs"]) else None
                 )
 
-                self.create_path(
-                    crnt_room_nodeID, 
-                    nodeID,
-                    comment_window_info
-                )
-                
+                self.create_path(crnt_room_nodeID, nodeID, comment_window_info)
+
                 crnt_room_nodeID = nodeID
 
                 if len(to_nodeID_info) != 1:
@@ -1969,12 +1660,8 @@ class BitMapGenerator:
                     else:
                         set_sys_exit_error_msg("shape of nodes connected from a for-initializer node have to be 'signature' or 'pentagon")
 
-                self.create_path(
-                    crnt_room_nodeID, 
-                    nodeID,
-                    None
-                )
-                
+                self.create_path(crnt_room_nodeID, nodeID, None)
+
                 crnt_room_nodeID = nodeID
 
                 if var_decl_nodeID is not None:
@@ -1984,7 +1671,7 @@ class BitMapGenerator:
                     while True:
                         if (var_info := self.var_info.get(to_nodeID)) is None:
                             set_sys_exit_error_msg("var_info of a variable declaration of for initializer is not found")
-                        if (var_expr_node_info := self.get_expr_node_info(to_nodeID)) is None:
+                        if self.get_expr_node_info(to_nodeID) is None:
                             set_sys_exit_error_msg("expr node info in scalar varialbe is not found")
                         # ここに関数の呼び出しのコメントが含まれている場合を考える必要がある
                         self.map_info.set_treasure(crnt_room_nodeID, self.get_node_label(to_nodeID), var_info, self.func_name)
@@ -2001,18 +1688,15 @@ class BitMapGenerator:
                             set_sys_exit_error_msg("error in shape of node \"signature\"")
 
                     if len(var_info_list):
-                        self.map_info.execution_comment_handler.register_for_var_initializer_comment(
-                            int(self.get_node_label(nodeID)),
-                            var_info_list
-                        )
-                
+                        self.map_info.execution_comment_handler.register_for_var_initializer_comment(int(self.get_node_label(nodeID)), var_info_list)
+
             # for文の条件文に当たるノードが無いのはおかしい
             if next_nodeID is None or self.get_node_label(next_nodeID) != "for":
                 set_sys_exit_error_msg("next node of a for initializer node is not found")
 
             ### ここではprevious_lineを渡さない
             self.track_function_body(crnt_room_nodeID, next_nodeID)
-        # break, continue 
+        # break, continue
         # 現在は、hexagonノードから部屋を生成していないが、break文またはcontinue文は複数のノードから到達する可能性
         # があるので、hexagonノードの部屋を生成し、そこへは条件なしのwarp_zoneで遷移するようにする
         elif self.get_node_shape(nodeID) == 'hexagon':
@@ -2021,13 +1705,7 @@ class BitMapGenerator:
                 set_sys_exit_error_msg("an execution information of a line breaker is not found")
 
             self.create_room(nodeID, crnt_room_nodeID)
-            self.map_info.set_move_event(
-                crnt_room_nodeID, 
-                nodeID, 
-                None,
-                self.func_name,
-                warp_nodeID = ""
-            )
+            self.map_info.set_move_event(crnt_room_nodeID, nodeID, None, self.func_name, warp_nodeID = "")
             crnt_room_nodeID = nodeID
             next_nodeID_info = self.pop_next_node_info(nodeID)
 
@@ -2051,7 +1729,7 @@ class BitMapGenerator:
                         set_sys_exit_error_msg("there is a loopBackID at a parallelogram node")
                     if len(loopBack_nodeID_info) != 1:
                         set_sys_exit_error_msg("number of nodes connected from a parallelogram node has to be 1")
-                    
+
                     loopBackID, _ = loopBack_nodeID_info[0]
 
                     if self.get_node_shape(loopBackID) != "pentagon":
@@ -2065,15 +1743,11 @@ class BitMapGenerator:
                         set_sys_exit_error_msg("there has not be comment_window_info here")
 
                     self.map_info.set_move_event(
-                        crnt_room_nodeID, 
-                        loopBackID, 
+                        crnt_room_nodeID,
+                        loopBackID,
                         self.create_comment_window_info(
-                            detail = [
-                                ["exit from the current loop statement by continue"] 
-                                if self.is_english else 
-                                ["continueで現在のループから脱出します"]
-                            ]
-                        ), 
+                            detail = [["exit from the current loop statement by continue"] if self.is_english else ["continueで現在のループから脱出します"]]
+                        ),
                         self.func_name
                     )
 
@@ -2082,44 +1756,32 @@ class BitMapGenerator:
                 elif self.get_node_shape(next_nodeID) == 'diamond':
                     self.create_room(next_nodeID, crnt_room_nodeID)
                     if (expr_node_info := self.get_expr_node_info(next_nodeID)) is None:
-                        set_sys_exit_error_msg(f"flowchart node of change expression statement in do-while statement is not found")
+                        set_sys_exit_error_msg("flowchart node of change expression statement in do-while statement is not found")
 
                     if condition_comment_window_info is not None:
                         set_sys_exit_error_msg("there has not be comment_window_info here")
 
                     self.map_info.set_move_event(
-                        crnt_room_nodeID, 
-                        next_nodeID, 
+                        crnt_room_nodeID,
+                        next_nodeID,
                         self.create_comment_window_info(
-                            detail = [
-                                ["exit from the current loop statement by continue"] 
-                                if self.is_english else 
-                                ["continueで現在のループから脱出します"]
-                            ]
-                        ), 
+                            detail = [["exit from the current loop statement by continue"] if self.is_english else ["continueで現在のループから脱出します"]]
+                        ),
                         self.func_name
                     )
                 else:
                     set_sys_exit_error_msg("impossible node is found")
 
-                self.map_info.execution_comment_handler.register_control_flow_comment(
-                    execution_info
-                )
+                self.map_info.execution_comment_handler.register_control_flow_comment(execution_info)
             # break文の場合
             elif self.get_node_label(nodeID) == "break":
                 self.create_room(next_nodeID, crnt_room_nodeID)
 
                 self.map_info.set_move_event(
-                    crnt_room_nodeID, 
+                    crnt_room_nodeID,
                     next_nodeID,
                     self.create_comment_window_info(
-                        detail = [
-                            [
-                                "exit from the current loop statement by break" 
-                                if self.is_english else 
-                                "breakにより現在のループから脱出します"
-                            ]
-                        ]
+                        detail = [["exit from the current loop statement by break" if self.is_english else "breakにより現在のループから脱出します"]]
                     ),
                     self.func_name,
                     warp_nodeID = nodeID
@@ -2130,11 +1792,7 @@ class BitMapGenerator:
                 set_sys_exit_error_msg("unknown node is found")
 
             ### execution_info["line"]を渡す
-            self.track_function_body(
-                next_nodeID, 
-                next_nodeID,
-                previous_line = execution_info["line"]
-            )
+            self.track_function_body(next_nodeID, next_nodeID, previous_line = execution_info["line"])
         # do while構文の最初の1回
         elif self.get_node_shape(nodeID) == 'invtrapezium':
             line = int(self.get_node_label(nodeID))
@@ -2146,30 +1804,26 @@ class BitMapGenerator:
 
             if len(true_nodeID_info) == 0:
                 return
-            
+
             if len(true_nodeID_info) != 1:
                 set_sys_exit_error_msg("number of child nodes of do-while entry node has to be 1")
-            
+
             trueNodeID, _ = true_nodeID_info[0]
-            
+
             # do-whileの条件真の部屋を作る
             self.create_room(trueNodeID, crnt_room_nodeID)
             self.map_info.set_move_event(
-                crnt_room_nodeID, 
+                crnt_room_nodeID,
                 trueNodeID,
                 self.create_comment_window_info(
-                    detail = [
-                        [f"the first do-while loop begins from line {line}"] 
-                        if self.is_english else 
-                        [f"{line}行目からdo-while文を始めます"]
-                    ]
+                    detail = [[f"the first do-while loop begins from line {line}"] if self.is_english else [f"{line}行目からdo-while文を始めます"]]
                 ),
                 self.func_name,
                 warp_nodeID = nodeID
             )
 
             self.map_info.execution_comment_handler.register_do_while_condition_comment(line, [])
-            
+
             nodeID = trueNodeID
             crnt_room_nodeID = trueNodeID
 
@@ -2178,11 +1832,7 @@ class BitMapGenerator:
                 set_sys_exit_error_msg("only one node has to be connected from a do-while-entry node")
 
             ### lineをprevious_lineとして渡す
-            self.track_function_body(
-                crnt_room_nodeID, 
-                next_nodeID_info[0][0],
-                previous_line = line
-            )
+            self.track_function_body(crnt_room_nodeID, next_nodeID_info[0][0], previous_line = line)
         # switch構文の途中のcaseまたは末尾に接続する
         elif self.get_node_shape(nodeID) == 'invtriangle':
             case_expr_node_info_list = []
@@ -2206,13 +1856,7 @@ class BitMapGenerator:
             if to_nodeID != crnt_room_nodeID:
                 self.create_room(to_nodeID, crnt_room_nodeID)
                 # breakなしで次のcase群に入る(fall-through)場合、その移動にswitchの判定を付けないように実行情報を参照させない
-                self.map_info.set_move_event(
-                    crnt_room_nodeID,
-                    to_nodeID, 
-                    None, 
-                    self.func_name,
-                    warp_nodeID = ""
-                )
+                self.map_info.set_move_event(crnt_room_nodeID, to_nodeID, None, self.func_name, warp_nodeID = "")
 
             # switchの終端ノードは各グループのbreakから、caseノードはfall-throughとswitchの両方から到達するので、
             # ポップせずに毎回次の処理へ繋ぐ (次の処理側で2回目以降は行番の接続だけ行われる)
@@ -2221,20 +1865,12 @@ class BitMapGenerator:
                 return
 
             ### previous_lineをそのまま渡す
-            self.track_function_body(
-                to_nodeID, 
-                next_nodeID_info[0][0],
-                previous_line = previous_line
-            )
+            self.track_function_body(to_nodeID, next_nodeID_info[0][0], previous_line = previous_line)
         # 計算式が単独で出た場合は、その部屋にキャラクターを配置する (計算内容は lineをキーとする辞書として追加していく)
         elif self.get_node_shape(nodeID) == 'rect':
             self.create_room(nodeID, crnt_room_nodeID)
             if nodeID in self.map_info.room_info:
-                self.create_path(
-                    crnt_room_nodeID, 
-                    nodeID, 
-                    None
-                )
+                self.create_path(crnt_room_nodeID, nodeID, None)
                 crnt_room_nodeID = nodeID
 
             if (execution_info := self.map_info.execution_info.get(nodeID)) is None:
@@ -2251,32 +1887,23 @@ class BitMapGenerator:
             # 既に登録されている計算式なら解析することなく戻る
             if expr_line in self.map_info.execution_comment_handler.expression_comments:
                 return
-            
-            self.map_info.execution_comment_handler.register_expression_comment(
-                expr_line, 
-                expr_node_info["comments"]
-            )
+
+            self.map_info.execution_comment_handler.register_expression_comment(expr_line, expr_node_info["comments"])
 
             self.map_info.add_expression_2_chara_expression(
-                crnt_room_nodeID, 
+                crnt_room_nodeID,
                 TempExpressionDetail(
                     expr = self.create_comment_window_info(
-                        detail = [
-                            ["execute", f"of line {expr_line}"] 
-                            if self.is_english else 
-                            [f"{expr_line}行目の", "を実行します"]
-                        ], 
-                        hover = [
-                            expr_node_info["comments"]
-                        ],
+                        detail = [["execute", f"of line {expr_line}"] if self.is_english else [f"{expr_line}行目の", "を実行します"]],
+                        hover = [expr_node_info["comments"]],
                         func_reference_group = FuncReferenceGroup(
                             name = f"expression line of {expr_line}" if self.is_english else f"{expr_line}行目の計算式",
                             func = expr_node_info["funcs"]
                         ) if len(expr_node_info["funcs"]) else None
                     ),
                     execution_info = execution_info
-                ), 
-                expr_line, 
+                ),
+                expr_line,
                 self.func_name
             )
 
@@ -2285,33 +1912,25 @@ class BitMapGenerator:
                 set_sys_exit_error_msg("only one node has to be connected from an expression node")
 
             ### expr_lineを登録する
-            self.track_function_body(
-                crnt_room_nodeID, 
-                next_nodeID_info[0][0],
-                previous_line = expr_line
-            )
+            self.track_function_body(crnt_room_nodeID, next_nodeID_info[0][0], previous_line = expr_line)
         # ○または◎ノードが来る。previous_lineをnext_lineに繋げるために、pop_next_node_infoしない
         else:
             for to_nodeID, edgeLabel in self.nextNodeInfo.get(nodeID, []):
                 ### previous_lineをそのまま渡す
-                self.track_function_body(
-                    crnt_room_nodeID, 
-                    to_nodeID,
-                    previous_line = previous_line
-                )
+                self.track_function_body(crnt_room_nodeID, to_nodeID, previous_line = previous_line)
 
     # ノードの形を確認する
     def get_node_shape(self, nodeID: str) -> str:
         #IDが重複する場合にも対応しているのでリストを得る。ゆえに、リストの最初の要素を取得する。
         attrs = self.graph.get_node(nodeID)[0].obj_dict['attributes']
         return attrs['shape']
-    
+
     # ノード内のラベルを確認する
     def get_node_label(self, nodeID: str) -> str:
         #IDが重複する場合にも対応しているのでリストを得る。ゆえに、リストの最初の要素を取得する。
         attrs = self.graph.get_node(nodeID)[0].obj_dict['attributes']
         return attrs['label']
-    
+
     # pop_next_node_info用にノード情報を格納する
     def set_next_node_info(self):
         for edge in self.graph.get_edges():
@@ -2325,7 +1944,7 @@ class BitMapGenerator:
     # 再び辿るとまずいノードはpopする
     def pop_next_node_info(self, nodeID: str):
         return self.nextNodeInfo.pop(nodeID, [])
-    
+
     # 計算式, 変数の参照リスト、関数の参照リスト、計算式のコメントリスト、計算式の行数を取得
     # 型はExprNodeInfo
     def get_expr_node_info(self, nodeID: str) -> ExprNodeInfo | None:
@@ -2341,7 +1960,7 @@ class BitMapGenerator:
     def create_room(self, nodeID: str, prev_room_nodeID: str | None = None):
         if (size := self.room_size_info[self.func_name].pop(nodeID, None)) is None:
             return
-        
+
         height = random.randint(4, size-4)
         width = size - height
         map_height, map_width = self.floor_map.shape
@@ -2357,7 +1976,7 @@ class BitMapGenerator:
             direction = None
 
         self.map_info.room_info[nodeID] = RoomInfo(
-            room_size = self.find_room_area((height, width), (map_height, map_width), kernel, (prev_room_nodeID, direction) if direction else None), 
+            room_size = self.find_room_area((height, width), (map_height, map_width), kernel, (prev_room_nodeID, direction) if direction else None),
             direction = direction or random.choice(['left', 'up', 'right'])
         )
 
@@ -2373,7 +1992,7 @@ class BitMapGenerator:
         else:
             new_map[:map_size[0], :map_size[1]] = original
         return new_map
-        
+
     def find_room_area(self, room_size: tuple[int, int], map_size: tuple[int, int], kernel: NDArray[np.float64], prev_room_info: tuple[str, str] | None, add_size: dict = {"x": 0, "y": 0}):
         candidate_squares: list[tuple[int, int]] = []
         convolved = ndimage.convolve(self.floor_map, kernel, mode='constant', cval=0)
@@ -2402,48 +2021,18 @@ class BitMapGenerator:
                 if 1 <= y < map_size[0]
                 and 1 <= x < map_size[1]
                 and convolved[y, x] == (room_size[0] + self.PADDING2) * (room_size[1] + self.PADDING2)
-                and np.all(
-                    self.floor_map[
-                        y-self.PADDING:y+room_size[0]+self.PADDING,
-                        x-self.PADDING:x+room_size[1]+self.PADDING
-                    ] == 1
-                )
+                and np.all(self.floor_map[y-self.PADDING:y+room_size[0]+self.PADDING, x-self.PADDING:x+room_size[1]+self.PADDING] == 1)
             )
         else:
             candidate_squares.extend(
                 (y,x)
                 for y in range(1, map_size[0]-room_size[0]-self.PADDING2)
                 for x in range(1, map_size[1]-room_size[1]-self.PADDING2)
-                if convolved[y,x] == (room_size[0]+self.PADDING2)*(room_size[1]+self.PADDING2) 
-                and np.all(
-                    self.floor_map[
-                        y-self.PADDING:y+room_size[0]+self.PADDING, 
-                        x-self.PADDING:x+room_size[1]+self.PADDING
-                    ] == 1
-                )
+                if convolved[y,x] == (room_size[0]+self.PADDING2)*(room_size[1]+self.PADDING2)
+                and np.all(self.floor_map[y-self.PADDING:y+room_size[0]+self.PADDING, x-self.PADDING:x+room_size[1]+self.PADDING] == 1)
             )
-        
+
         if candidate_squares:
-            # region choose room pos with weight
-            # # 重みづけをする (部屋の位置のランダム性は増すが、道が長くなる可能性がある)
-            # if prev_room_info is None:
-            #     # fallback: 均等重み
-            #     w = list(range(len(candidate_squares), 0, -1))
-            # elif prev_room_info[1] == "left":
-            #     # x が大きい方が優先されるように
-            #     w = [x for (_, x) in candidate_squares]
-            # elif prev_room_info[1] == "up":
-            #     # y が大きい方が優先されるように
-            #     w = [y for (y, _) in candidate_squares]
-            # else:
-            #     # x が小さい方が優先されるように
-            #     w = [1 / (x + 1) for (_, x) in candidate_squares]
-            # # 正規化して選択（数値のスケールが大きくても安定する）
-            # wsum = sum(w)
-            # w = [wi / wsum for wi in w]
-            # y, x = random.choices(candidate_squares, weights=w)[0]
-            # endregion 
-            
             # directionに応じて重みを変える
             if prev_room_info is None:
                 y, x = random.choice(candidate_squares)
@@ -2503,36 +2092,36 @@ class BitMapGenerator:
         if dir == 'u':
             y = ry - 1
             for x in range(rx, rx + rwidth):
-                if (0 <= y < y_max and 0 <= x < x_max and self.floor_map[y, x] != 0 and 
-                    0 <= x-1 and self.map_info.event_map[y, x-1] == 0 and 
-                    0 <= y-1 and self.map_info.event_map[y-1, x] == 0 and 
+                if (0 <= y < y_max and 0 <= x < x_max and self.floor_map[y, x] != 0 and
+                    0 <= x-1 and self.map_info.event_map[y, x-1] == 0 and
+                    0 <= y-1 and self.map_info.event_map[y-1, x] == 0 and
                     x+1 < x_max and self.map_info.event_map[y, x+1] == 0):
                     candidates.append((y, x))
         # bottom edge (y = ry + height)
         elif dir == 'd':
             y = ry + rheight
             for x in range(rx, rx + rwidth):
-                if (0 <= y < y_max and 0 <= x < x_max and self.floor_map[y, x] != 0 and 
-                    0 <= x-1 and self.map_info.event_map[y, x-1] == 0 and 
-                    y+1 < y_max and self.map_info.event_map[y+1, x] == 0 and 
+                if (0 <= y < y_max and 0 <= x < x_max and self.floor_map[y, x] != 0 and
+                    0 <= x-1 and self.map_info.event_map[y, x-1] == 0 and
+                    y+1 < y_max and self.map_info.event_map[y+1, x] == 0 and
                     x+1 < x_max and self.map_info.event_map[y, x+1] == 0):
                     candidates.append((y, x))
         # left edge (x = rx - 1)
         elif dir == 'l':
             x = rx - 1
             for y in range(ry, ry + rheight):
-                if (0 <= y < y_max and 0 <= x < x_max and self.floor_map[y, x] != 0 and 
-                    0 <= y-1 and self.map_info.event_map[y-1, x] == 0 and 
-                    0 <= x-1 and self.map_info.event_map[y, x-1] == 0 and 
+                if (0 <= y < y_max and 0 <= x < x_max and self.floor_map[y, x] != 0 and
+                    0 <= y-1 and self.map_info.event_map[y-1, x] == 0 and
+                    0 <= x-1 and self.map_info.event_map[y, x-1] == 0 and
                     y+1 < y_max and self.map_info.event_map[y+1, x] == 0):
                     candidates.append((y, x))
         # right edge (x = rx + width)
         elif dir == 'r':
             x = rx + rwidth
             for y in range(ry, ry + rheight):
-                if (0 <= y < y_max and 0 <= x < x_max and self.floor_map[y, x] != 0 and 
-                    0 <= y-1 and self.map_info.event_map[y-1, x] == 0 and 
-                    x+1 < x_max and self.map_info.event_map[y, x+1] == 0 and 
+                if (0 <= y < y_max and 0 <= x < x_max and self.floor_map[y, x] != 0 and
+                    0 <= y-1 and self.map_info.event_map[y-1, x] == 0 and
+                    x+1 < x_max and self.map_info.event_map[y, x+1] == 0 and
                     y+1 < y_max and self.map_info.event_map[y+1, x] == 0):
                     candidates.append((y, x))
 
@@ -2540,7 +2129,7 @@ class BitMapGenerator:
             return None
 
         return random.choice(candidates)
-        
+
     def get_edge_point(self, start, goal):
         # start, goalはローカル座標
         h, w = self.floor_map.shape
@@ -2589,7 +2178,7 @@ class BitMapGenerator:
                 else:
                     start_edge_point = self.random_edge_point('u', start, w, h)
                     dir = 3
-        
+
         if start_edge_point is not None:
             if dir == 0:
                 goal_edge_point = self.random_edge_point('u', goal, w, h)
@@ -2599,26 +2188,18 @@ class BitMapGenerator:
                 goal_edge_point = self.random_edge_point('l', goal, w, h)
             else: # dir == 3
                 goal_edge_point = self.random_edge_point('d', goal, w, h)
-        
+
         return start_edge_point, goal_edge_point, dir
-        
+
     def create_path(self, start_nodeID: str, goal_nodeID: str, comment_window_info: TempCommentWindowInfo | None):
-        start, goal, dir = self.get_edge_point(
-            self.map_info.room_info[start_nodeID]["room_size"], 
-            self.map_info.room_info[goal_nodeID]["room_size"]
-        )
+        start, goal, dir = self.get_edge_point(self.map_info.room_info[start_nodeID]["room_size"], self.map_info.room_info[goal_nodeID]["room_size"])
 
         if start is None or goal is None:
-            self.map_info.set_move_event(
-                start_nodeID, 
-                goal_nodeID, 
-                comment_window_info, 
-                self.func_name
-            ) 
+            self.map_info.set_move_event(start_nodeID, goal_nodeID, comment_window_info, self.func_name)
             return
 
         check_map: NDArray[np.float64] = 1 - self.only_room_map
-        
+
         if dir == 0: # d
             sny = start[0] + 1
             snx = start[1]
@@ -2631,7 +2212,7 @@ class BitMapGenerator:
             gnx = goal[1] - 1
         elif dir == 2: # l
             sny = start[0]
-            snx = start[1] - 1            
+            snx = start[1] - 1
             gny = goal[0]
             gnx = goal[1] + 1
         else: # u
@@ -2665,12 +2246,7 @@ class BitMapGenerator:
                 break
 
         if len(path_coordinates) == 0 or (len(path_coordinates) in (1, 2) and comment_window_info is not None):
-            self.map_info.set_move_event(
-                start_nodeID, 
-                goal_nodeID, 
-                comment_window_info, 
-                self.func_name
-            )
+            self.map_info.set_move_event(start_nodeID, goal_nodeID, comment_window_info, self.func_name)
             return
 
         for path_coordinate in path_coordinates:
@@ -2679,20 +2255,17 @@ class BitMapGenerator:
 
         if comment_window_info is None:
             return
-        
+
         if (execution_info := self.map_info.execution_info.get(goal_nodeID, None)) is None:
             set_sys_exit_error_msg("execution info on path_coordinates is not found")
         if execution_info["type"] == "expression":
             set_sys_exit_error_msg("a unit of door and condition-check character cannot be produced if type of execution info is \"expression\"")
-        
-        self.map_info.set_door(path_coordinates[0], dir, comment_window_info)     
+
+        self.map_info.set_door(path_coordinates[0], dir, comment_window_info)
 
         y, x = path_coordinates[-1]
         py, px = path_coordinates[-2]
-        door_direction = (
-            py - y, 
-            px - x
-        )
+        door_direction = (py - y, px - x)
 
         if door_direction == (1,0): # 下向き d (キャラクターが向いている方向)
             dir = 0
@@ -2709,21 +2282,17 @@ class BitMapGenerator:
     def create_comment_window_info(self, detail: list[list[str]] | None = None, hover: list[list[Comment]] | None = None, func_reference_group: FuncReferenceGroup | None = None, base_comment_window_info: TempCommentWindowInfo | None = None) -> TempCommentWindowInfo:
         if base_comment_window_info:
             comment_window_info = TempCommentWindowInfo(
-                detail = base_comment_window_info["detail"] + (detail or []), 
+                detail = base_comment_window_info["detail"] + (detail or []),
                 hover = base_comment_window_info["hover"]+ (hover or []),
                 func_groups = [*base_comment_window_info["func_groups"], func_reference_group]
             )
         else:
-            comment_window_info = TempCommentWindowInfo(
-                detail = detail or [], 
-                hover = hover or [],
-                func_groups = [func_reference_group]
-            )
+            comment_window_info = TempCommentWindowInfo(detail = detail or [], hover = hover or [], func_groups = [func_reference_group])
 
         # デバッグ用に要素の中身が正しいか確認する
         if any(len(c) == 0 for c in comment_window_info["detail"]):
             set_sys_exit_error_msg("each list in detail must have one or more elements")
-        
+
         if sum(len(c)-1 for c in comment_window_info["detail"]) != len(comment_window_info["hover"]):
             set_sys_exit_error_msg("number of elements in detail and ones in hover do not match")
 

@@ -8,12 +8,6 @@ class CommentWindowInfo(TypedDict):
     hover: list[list[ExprDescription]]
     func_groups: list[FuncWarpGroup | None]
 
-# typeは型情報, lineは引数の宣言位置
-class ArgInfo(TypedDict):
-    name: str
-    type: str
-    line: int
-
 ''' 
 nameは関数の名前, x,yはワープ先の位置, argsは引数の名前をキー、その引数の情報を値とする辞書, lineは遷移元の行番, 
 childrenは当関数に内包されている関数の数 (例: func1(func2+func3, func4)の場合は、引数に使われているfunc2~func4の総数の3になる) 
@@ -196,11 +190,6 @@ class ArgumentItemInfo(TypedDict):
     name: str
     line: int
     declared_value: VariableValueWComment
-
-class FunctionReturnInfo(TypedDict):
-    func_name: str
-    index: int
-    return_value: str
 
 class AnalyzedComments(TypedDict):
     type: Literal["if", "while", "do_while", "for", "for_initializer", "for_change", "switch", "continue", "break", "expression", "return"]
