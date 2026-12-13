@@ -4025,13 +4025,6 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                         for var_removed in self.vars_tracker.vars_removed
                     ]
                     self.vars_tracker.vars_removed = set()
-
-                if "func_skip" in send_event and "skipped_function_list" not in send_event:
-                    send_event["removed"] = [
-                        VariableDeclarationInfo(name = previous_value_key[0], line = previous_value_key[1])
-                        for previous_value_key in self.vars_tracker.previous_values[-1].keys()
-                        if previous_value_key not in self.vars_tracker.vars_declared[-1]
-                    ]
             elif send_event["status"] == "ng":
                 self.events_history.pop(-1)
 
