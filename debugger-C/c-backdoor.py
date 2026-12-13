@@ -1773,7 +1773,13 @@ class DoWhileStatusHandler(DynamicNonVarStatusHandler):
 
 
 class ForStatusHandler(DynamicNonVarStatusHandler):
-    def __init__(self, line: int, expr: ForComment, is_english: bool):
+    def __init__(
+        self,
+        line: int,
+        expr: ForComment,
+        is_english: bool,
+        create_dynamic_var_node: Callable[[VarNode, dict[str, SideEffectValue]], DynamicVarNode]
+    ):
         super().__init__(line, is_english)
 
         # 初期化式・条件式・更新式で共通の副作用値 (繰り返しで戻ってくる毎に、その再解析の前に初期化される)
@@ -1783,8 +1789,19 @@ class ForStatusHandler(DynamicNonVarStatusHandler):
             dynamic_expr = DynamicCommentHandler(comments = initializer, side_effect_values = self.side_effect_values),
         ) if (initializer := expr.get("initializer", None)) is not None else None
 
-        #     for var_info in var_initializer
-        self.required_var_list: list[tuple[str, int]] | None = None
+        # 初期化式で宣言される変数 (宣言順)。初期化の結果を条件式に引き継ぐため、副作用値を条件式と共有する
+        self.var_initializer: list[ForVarInitializerStatus] = [
+            ForVarInitializerStatus(
+                var_info = var_info,
+                dynamic_var_node = create_dynamic_var_node(var_info["var_node"], self.side_effect_values),
+                is_acquired = False
+            )
+            for var_info in expr.get("var_initializer", [])
+        ]
+        # アイテム(初期化式で宣言される変数)の取得を間違えた回数 (ヒントを出すために数える)
+        self.var_acquisition_error_count = 0
+        # 直近の更新式による、初期化式で宣言された変数の更新後の値と部分計算のコメント ((変数名, 宣言行) → (値, コメント))
+        self.declared_var_change_results: dict[tuple[str, int], tuple[str, str | None]] = {}
 
         self.condition = ForConditionStatus(
             expr = expr["condition"],
@@ -1809,7 +1826,7 @@ class ForStatusHandler(DynamicNonVarStatusHandler):
         if self.is_first_arrival:
             # 初期化部があるならその解析を行う
             if self.initializer is not None:
-                if self.required_var_list is not None:
+                if len(self.var_initializer):
                     sys.exit("variable initializer cannot be mixed with normal initializer")
 
                 dynamic_comment_handler = self.initializer["dynamic_expr"]
@@ -1819,9 +1836,7 @@ class ForStatusHandler(DynamicNonVarStatusHandler):
                 for value in self.initializer["dynamic_expr"].side_effect_values.values():
                     value["current_value_str"] = value["result_value_str"]
                     value["result_value_str"] = None
-            elif self.required_var_list is not None:
-                if self.initializer is not None:
-                    sys.exit("normal initializer cannot be mixed with variable initializer")
+            elif not self.analyze_var_initializer(frame):
                 return
 
             if (dynamic_comment_handler := self.condition["dynamic_expr"]):
@@ -1835,7 +1850,7 @@ class ForStatusHandler(DynamicNonVarStatusHandler):
 
             self.is_first_arrival = False
         else:
-            if self.initializer is not None or self.required_var_list is not None:
+            if self.initializer is not None or self.is_waiting_for_var_acquisition():
                 sys.exit("initializer or var_initializer have to be already done")
 
             if self.change is not None:
@@ -1851,6 +1866,8 @@ class ForStatusHandler(DynamicNonVarStatusHandler):
                     value["current_value_str"] = value["result_value_str"]
                     value["result_value_str"] = None
 
+                self.record_declared_var_change_results(frame)
+
             if (dynamic_comment_handler := self.condition["dynamic_expr"]):
                 if dynamic_comment_handler.set_expr_comments(frame):
                     return
@@ -1859,8 +1876,80 @@ class ForStatusHandler(DynamicNonVarStatusHandler):
             else:
                 self.condition["result"] = True
 
+    # 初期化式で宣言される変数の初期値を解析し、その値を条件式の解析に引き継ぐ (関数の解析待ちで中断した場合はFalse)
+    # 最初の到達時は初期化前に止まっていて変数は不定値を持つので、初期値を副作用値として登録しないと条件式を不定値で解析してしまう
+    def analyze_var_initializer(self, frame: lldb.SBFrame) -> bool:
+        for var_status in self.var_initializer:
+            var_node = var_status["dynamic_var_node"]
+            if var_node["is_analysis_completed"]:
+                continue
+
+            if (dynamic_comment_handler := var_node["comments"]) is not None:
+                if dynamic_comment_handler.set_expr_comments(frame):
+                    return False
+
+                # 前の変数の初期化で確定済みの値(result_value_strがNone)まで上書きしないように、本初期化式で変わった値だけを確定する
+                for value in self.side_effect_values.values():
+                    if value["result_value_str"] is not None:
+                        value["current_value_str"] = value["result_value_str"]
+                        value["result_value_str"] = None
+
+                if var_node["initialized"] and (initial_value := dynamic_comment_handler.get_result_by_id()) is not None:
+                    self.register_initial_value(frame, var_status["var_info"], initial_value)
+
+            var_node["is_analysis_completed"] = True
+
+        return True
+
+    # 初期化式で宣言される変数のアドレス (side_effect_valuesのキー) を取得する (for文の行で止まっている間はスコープ内にある)
+    def get_declared_var_side_effect_key(self, frame: lldb.SBFrame, var_info: VarInfo) -> str:
+        name, line = var_info["var_node"]["name"], var_info["start"]
+        # 外側の同名の変数と区別するため、宣言行も照合する
+        for var in frame.GetVariables(False, True, False, True):
+            if get_sb_value_name(var) != name or int(var.GetDeclaration().GetLine()) != line:
+                continue
+
+            if (load_address := var.GetLoadAddress()) == lldb.LLDB_INVALID_ADDRESS:
+                sys.exit(f"address of variable {name} declared in for statement initializer of line {line} is not found")
+
+            return hex(load_address)
+
+        sys.exit(f"variable {name} declared in for statement initializer of line {line} is not found in the current scope")
+
+    def register_initial_value(self, frame: lldb.SBFrame, var_info: VarInfo, initial_value: str):
+        key = self.get_declared_var_side_effect_key(frame, var_info)
+        self.side_effect_values[key] = SideEffectValue(current_value_str = initial_value, result_value_str = None, comment = None)
+
+    # 更新式で値が変わる、初期化式で宣言された変数の更新後の値とその部分計算のコメントを記録する
+    # ループを抜ける場合、更新式の実行後には変数がスコープ外になってLLDBの追跡で値の変化を検知できないので、スコープ内にある実行前に求めておく
+    def record_declared_var_change_results(self, frame: lldb.SBFrame):
+        self.declared_var_change_results = {}
+
+        for var_status in self.var_initializer:
+            var_info = var_status["var_info"]
+            if (side_effect_value := self.side_effect_values.get(self.get_declared_var_side_effect_key(frame, var_info))) is None:
+                continue
+
+            # 副作用値は "1 + 1" のような計算式の文字列なので、変数の型に変換して評価する
+            if (value := evaluate_expression(frame, f"({var_info["var_node"]["type"]})({side_effect_value["current_value_str"]})")) is None:
+                sys.exit(f"value of variable {var_info["var_node"]["name"]} after the change expression of for statement in line {self.line} cannot be evaluated")
+
+            self.declared_var_change_results[(var_info["var_node"]["name"], var_info["start"])] = (value, side_effect_value["comment"])
+
+    def is_waiting_for_var_acquisition(self) -> bool:
+        return any(not var_status["is_acquired"] for var_status in self.var_initializer)
+
+    def get_var_to_acquire(self) -> ForVarInitializerStatus | None:
+        return next((var_status for var_status in self.var_initializer if not var_status["is_acquired"]), None)
+
+    def get_declared_var_keys(self) -> list[tuple[str, int]]:
+        return [(var_status["var_info"]["var_node"]["name"], var_status["var_info"]["start"]) for var_status in self.var_initializer]
+
     def get_next_function(self) -> tuple[DynamicCommentHandler, int]:
-        if self.initializer is not None:
+        if (var_status := self.get_var_to_acquire()) is not None:
+            if (dynamic_comment_handler := var_status["dynamic_var_node"]["comments"]) is None:
+                return None
+        elif self.initializer is not None:
             dynamic_comment_handler = self.initializer["dynamic_expr"]
         elif self.change is not None and self.change["dynamic_expr"] is not None:
             dynamic_comment_handler = self.change["dynamic_expr"]
@@ -1874,8 +1963,15 @@ class ForStatusHandler(DynamicNonVarStatusHandler):
     def get_side_effect_values(self):
         return self.side_effect_values
 
+    def get_skipped_functions_of_var(self, var_status: ForVarInitializerStatus) -> list[list[str]]:
+        if (dynamic_comment_handler := var_status["dynamic_var_node"]["comments"]) is None:
+            return [[]]
+        return [dynamic_comment_handler.skipped_function_list]
+
     def get_skipped_functions(self):
-        if self.initializer is not None:
+        if (var_status := self.get_var_to_acquire()) is not None:
+            return self.get_skipped_functions_of_var(var_status)
+        elif self.initializer is not None:
             return [self.initializer["dynamic_expr"].skipped_function_list]
         elif self.change is not None and self.change["dynamic_expr"] is not None:
             return [self.change["dynamic_expr"].skipped_function_list]
@@ -1886,7 +1982,7 @@ class ForStatusHandler(DynamicNonVarStatusHandler):
 
     def check_status(self, send_event: Debugger2GameEvent, execution_info: ForExecutionInfo):
         if execution_info["type"] == "for":
-            if self.initializer is not None or self.required_var_list is not None:
+            if self.initializer is not None or self.is_waiting_for_var_acquisition():
                 return "incorrect"
 
             if self.change is not None and self.change["dynamic_expr"] is not None:
@@ -1952,6 +2048,15 @@ class ForStatusHandler(DynamicNonVarStatusHandler):
             self.initializer = None
             return "progress"
 
+        # スキップ中はアイテムを取得させないので、関数の解析待ちでなければ取得済みとみなす (スキップ中の通常の変数宣言と同様)
+        if (var_status := self.get_var_to_acquire()) is not None:
+            if (dynamic_comment_handler := var_status["dynamic_var_node"]["comments"]) is not None and dynamic_comment_handler.current_function_comment is not None:
+                return "next_function"
+
+            for var_status in self.var_initializer:
+                var_status["is_acquired"] = True
+            return "progress"
+
         if self.change and (dynamic_comment_handler := self.change["dynamic_expr"]) is not None:
             if dynamic_comment_handler.current_function_comment is not None:
                 return "next_function"
@@ -1973,8 +2078,9 @@ class ForStatusHandler(DynamicNonVarStatusHandler):
                 line = self.line,
                 comments = [ExecutionAndResult(execution = self.initializer["dynamic_expr"].get_str_of_analyzed_comments(False), result = None)]
             )
-        elif self.required_var_list is not None:
-            sys.exit("var initializer of for statement cannot be analyzed")
+        # アイテム取得待ちの間の誤ったアクションには、check_item_eventが(通常の変数宣言と同様に)解説なしでngを送る
+        elif self.is_waiting_for_var_acquisition():
+            return None
 
         if self.change and (dynamic_comment_handler := self.change["dynamic_expr"]) is not None:
             return AnalyzedComments(
@@ -2003,6 +2109,11 @@ class ForStatusHandler(DynamicNonVarStatusHandler):
 class ForInitializerStatus(TypedDict):
     expr: list[Comment]
     dynamic_expr: DynamicCommentHandler
+
+class ForVarInitializerStatus(TypedDict):
+    var_info: VarInfo
+    dynamic_var_node: DynamicVarNode
+    is_acquired: bool
 
 class ForConditionStatus(TypedDict):
     expr: list[Comment]
@@ -2914,15 +3025,18 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 sys.exit(f"value of variable part {[var_name[0], *value_path]} declared in line {var_name[1]} is not found")
             return previous_value.value
 
-        def get_declared_var_value_w_comment(self, var: tuple[str, int], var_node: DynamicVarNode):
-            var_previous_value = self.previous_values[-1].get(var)
+        # frame_depth: 現在止まっている関数から、変数を宣言する関数までのフレームの深さ
+        # (同じ行の自作関数の解析待ちで、LLDBが呼び出し先の関数で止まっている場合は1)
+        def get_declared_var_value_w_comment(self, var: tuple[str, int], var_node: DynamicVarNode, frame_depth: int = 0):
+            var_previous_value = self.previous_values[-1 - frame_depth].get(var)
             return self.get_declared_var_value_w_comment_by_part(var_node, var_previous_value)
 
-        def get_declared_var_value_w_comment_by_part(self, var_node: DynamicVarNode | None, previous_value: VarPreviousValue):
+        def get_declared_var_value_w_comment_by_part(self, var_node: DynamicVarNode | None, previous_value: VarPreviousValue | None):
             dynamic_comment_handler = var_node["comments"] if var_node else None
 
+            # for文の条件が最初から偽の場合などは、取得時に変数がスコープ外で、previous_valueがない
             if dynamic_comment_handler:
-                value = dynamic_comment_handler.get_result_by_id() or previous_value.value
+                value = dynamic_comment_handler.get_result_by_id() or (previous_value.value if previous_value else None)
             else:
                 value = previous_value.value if previous_value else None
 
@@ -2935,7 +3049,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 children = {
                     name: self.get_declared_var_value_w_comment_by_part(child_var_node_dict.get(name), child_previous_value)
                     for name, child_previous_value in previous_value.children.items()
-                },
+                } if previous_value else {},
                 initialized = var_node["initialized"] if var_node else True,
             )
 
@@ -2963,8 +3077,8 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 initialized = var_node["initialized"] if var_node else True
             )
 
-        def set_variable_declared(self, name: tuple[str, int], variableValue_w_comment):
-            self.vars_declared[-1][name] = variableValue_w_comment
+        def set_variable_declared(self, name: tuple[str, int], variableValue_w_comment, frame_depth: int = 0):
+            self.vars_declared[-1 - frame_depth][name] = variableValue_w_comment
 
     class DebugManager():
         def __init__(self):
@@ -3212,7 +3326,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 )
                 self.append_line_loop("do_while", line)
             elif expr["type"] == "for":
-                expr_status_handler = ForStatusHandler(line, expr, self.is_english)
+                expr_status_handler = ForStatusHandler(line, expr, self.is_english, self.vars_tracker.transform_2_dynamic_var_node)
                 self.append_line_loop("for", line)
             elif expr["type"] == "switch":
                 expr_status_handler = SwitchStatusHandler(line, expr, self.is_english)
@@ -3396,6 +3510,40 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                     sys.exit(f"next line of line {line} with condition {condition} is not found")
                 return skipped_start_line
 
+        # 解析中の行の関数(変数を宣言する関数)が、LLDBが止まっている関数から何フレーム外側にあるかを取得する
+        # 同じ行の後の変数の初期化式の自作関数が解析待ちの場合、LLDBはその関数の中で止まっているので1になる
+        # (呼び出し先の関数に宣言すると、その関数から戻った時に宣言が破棄されてしまう)
+        def get_declaring_frame_depth(self) -> int:
+            return max(0, self.next_frame_num - self.frame_num)
+
+        # アイテム取得のイベントが、取得すべき変数 var (変数名, 宣言行) に対するものかを確かめる
+        # 異なる場合はngを送信してFalseを返す (error_countはそれまでに間違えた回数で、複数回間違えたらヒントを出す)
+        def check_item_event(self, event: Game2DebuggerEvent, var: tuple[str, int], line_number: int, error_count: int) -> bool:
+            is_hint = error_count + 1 >= 3
+
+            if (item := event.get("item", None)) is None:
+                message = (
+                    ("HINT: Get a correct item !!" if self.is_english else "アイテムを取得してください !!")
+                    if is_hint else
+                    ("You did a different action !!" if self.is_english else "異なる行動をしようとしています !!")
+                )
+            # 変数宣言の処理の行番は完全一致ではなくbetweenで確認する
+            elif (var_to_get := (item["name"], item["line"])) != var or line_number < event["start"] or event["end"] < line_number:
+                message = (
+                    (f"HINT: Get item {var[0]} !!" if self.is_english else f"ヒント: アイテム {var[0]} を取得してください!!")
+                    if is_hint else
+                    (
+                        f"You are trying to get a different item {var_to_get[0]} !!"
+                        if self.is_english else
+                        f"異なるアイテム {var_to_get[0]} を取得しようとしています!!"
+                    )
+                )
+            else:
+                return True
+
+            self.event_sender(Debugger2GameEvent(message = message, status = "ng"))
+            return False
+
         def vars_checker(self, line_number: int, is_for_false: bool = False, is_skipped_var_check: bool = False):
             if self.is_end:
                 return
@@ -3410,6 +3558,9 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                     if (dynamic_variable_info["dynamic_var_node"]["name"], line_number) not in self.vars_tracker.vars_declared[-1]
                 ]
 
+            # 本行で宣言される変数 (宣言前の不定値からの変化は値の変化として送らない)
+            line_declared_var_keys = {(dynamic_variable_info["dynamic_var_node"]["name"], line_number) for dynamic_variable_info in declared_vars}
+
             # 変数は順番に取得させる
             while len(declared_vars):
                 dynamic_variable_info = declared_vars.pop(0)
@@ -3420,51 +3571,8 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                     if (event := self.event_receiver()) is None:
                         continue
 
-                    if (item := event.get("item", None)) is None:
+                    if not self.check_item_event(event, var, line_number, error_count):
                         error_count += 1
-                        self.event_sender(
-                            Debugger2GameEvent(
-                                message = ("HINT: Get a correct item !!" if self.is_english else "アイテムを取得してください !!")
-                                if error_count >= 3 else
-                                ("You did a different action !!" if self.is_english else "異なる行動をしようとしています !!"),
-                                status = "ng"
-                            )
-                        )
-                        continue
-
-                    var_to_get = (item["name"], item["line"])
-                    if var_to_get != var:
-                        error_count += 1
-                        # 複数回入力を間違えたらヒントをあげる
-                        self.event_sender(
-                            Debugger2GameEvent(
-                                message = (f"HINT: Get item {var[0]} !!" if self.is_english else f"ヒント: アイテム {var[0]} を取得してください!!")
-                                if error_count >= 3 else
-                                (
-                                    f"You are trying to get a different item {var_to_get[0]} !!"
-                                    if self.is_english else
-                                    f"異なるアイテム {var_to_get[0]} を取得しようとしています!!"
-                                ),
-                                status = "ng"
-                            )
-                        )
-                        continue
-
-                    # 変数宣言の処理の行番は完全一致ではなくbetweenで確認する(条件分岐は引き続き完全一致で?)
-                    if line_number < event["start"] or event["end"] < line_number:
-                        error_count += 1
-                        self.event_sender(
-                            Debugger2GameEvent(
-                                message = (f"HINT: Get item {var[0]} !!" if self.is_english else f"ヒント: アイテム {var[0]} を取得してください!!")
-                                if error_count >= 3 else
-                                (
-                                    f"You are trying to get a different item {var_to_get[0]} !!"
-                                    if self.is_english else
-                                    f"異なるアイテム {var_to_get[0]} を取得しようとしています!!"
-                                ),
-                                status = "ng"
-                            )
-                        )
                         continue
 
                     # current_comment is None = 未処理の関数がない = アイテムを正しく取得できた → 次の変数に移る
@@ -3477,10 +3585,11 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                     # 関数後はまた解析する
                     self.vars_tracker.analyze_var_nodes(str(var[1]), self.frame)
 
-                variableValue_w_comment = self.vars_tracker.get_declared_var_value_w_comment(var, dynamic_variable_info["dynamic_var_node"])
+                frame_depth = self.get_declaring_frame_depth()
+                variableValue_w_comment = self.vars_tracker.get_declared_var_value_w_comment(var, dynamic_variable_info["dynamic_var_node"], frame_depth)
 
                 # 取得した変数を宣言済リストに登録する
-                self.vars_tracker.set_variable_declared(var, variableValue_w_comment)
+                self.vars_tracker.set_variable_declared(var, variableValue_w_comment, frame_depth)
 
                 # 全ての宣言が完了した/完了していないに関わらずこの4つは共通しているので先に取得しておく
                 send_event = Debugger2GameEvent(
@@ -3496,14 +3605,16 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                     continue
 
                 # 全ての宣言が完了している場合
-                # vars_changedとvarsTrackerの共通項とdeclared_varsの差項を、値が変化した変数として検知する
+                # vars_changedとvarsTrackerの共通項と本行で宣言した変数の差項を、値が変化した変数として検知する
                 # vars_changedにもkeysを使って宣言済みかつ値が変わった変数を取得できる
+                # 本行で宣言した変数は、同じ行の関数の呼び出し前に初期化されていても呼び出し後の追跡でまとめて変化として検知され、
+                # 関数の呼び出しによる変化とみなされてしまうので、ここでも除く
                 comment_by_call = self.merge_vars_changed_by_call()
                 send_event["vars_w_value_changed"] = self.get_vars_w_value_changed(
                     [
                         varname
                         for varname in self.vars_tracker.vars_changed.keys()
-                        if (varname in self.vars_tracker.vars_declared[-1] or varname in self.vars_tracker.global_var_nodes) and varname not in declared_vars
+                        if (varname in self.vars_tracker.vars_declared[-1] or varname in self.vars_tracker.global_var_nodes) and varname not in line_declared_var_keys
                     ],
                     dynamic_variable_info["side_effect_values"],
                     comment_by_call
@@ -3522,7 +3633,12 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
         # 変数宣言以外の計算式の解析
         def analyze_non_var_expr_comments(self, is_end: bool = False):
             if (previous_expr_status_handler := self.get_expr_status_handler(False)):
-                if isinstance(previous_expr_status_handler, ForStatusHandler) and not previous_expr_status_handler.condition["is_check_completed"]:
+                # 条件式の結果が未確定 = 初期化式・条件式の自作関数の解析待ちなので、その関数に遷移するために進める
+                if (
+                    isinstance(previous_expr_status_handler, ForStatusHandler)
+                    and not previous_expr_status_handler.condition["is_check_completed"]
+                    and previous_expr_status_handler.condition["result"] is not None
+                ):
                     return "not_next_line"
 
             #     return None
@@ -3615,6 +3731,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                             self.pop_expr_status_handler(False)
                             self.set_next_line(send_event, (self.line_number, int(False)))
                             self.remove_line_loop(self.line_number)
+                            self.remove_for_declared_vars(current_expr_status_handler, send_event)
                     elif execution_info["type"] == "for_initializer":
                         get_line = False
                     else: # "for_change"
@@ -3674,6 +3791,9 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 )
                 send_event["vars_w_value_unchanged"] = self.get_vars_w_value_unchanged()
 
+                if isinstance(current_expr_status_handler, ForStatusHandler) and execution_info["type"] == "for_change":
+                    send_event["vars_w_value_changed"].extend(self.get_out_of_scope_for_var_changes(current_expr_status_handler))
+
             send_event["skipped_function_list"] = current_expr_status_handler.get_skipped_functions()
 
             self.event_sender(send_event, get_line = get_line)
@@ -3682,6 +3802,91 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 raise ProgramFinished()
 
             return "correct"
+
+        # for文の初期化式で宣言される変数のアイテム取得を確認する (ngの送信はcheck_item_eventが行う)
+        def check_for_var_initializer(self, current_expr_status_handler: ForStatusHandler, event: Game2DebuggerEvent) -> Literal["correct", "incorrect", "after_function"]:
+            if (var_status := current_expr_status_handler.get_var_to_acquire()) is None:
+                sys.exit(f"no variable to acquire is found in for statement initializer of line {current_expr_status_handler.line}")
+
+            var_info = var_status["var_info"]
+            var = (var_info["var_node"]["name"], var_info["start"])
+
+            if not self.check_item_event(event, var, current_expr_status_handler.line, current_expr_status_handler.var_acquisition_error_count):
+                current_expr_status_handler.var_acquisition_error_count += 1
+                return "incorrect"
+
+            dynamic_var_node = var_status["dynamic_var_node"]
+            dynamic_comment_handler = dynamic_var_node["comments"]
+
+            # 初期化式の自作関数が未解析なら、通常の変数宣言と同様にその関数を解析させ、戻った後に再びアイテムを取得させる
+            if dynamic_comment_handler is not None and dynamic_comment_handler.current_function_comment is not None:
+                self.analyze_next_function(current_expr_status_handler)
+                return "after_function"
+
+            current_expr_status_handler.var_acquisition_error_count = 0
+            var_status["is_acquired"] = True
+
+            frame_depth = self.get_declaring_frame_depth()
+            variableValue_w_comment = self.vars_tracker.get_declared_var_value_w_comment(var, dynamic_var_node, frame_depth)
+            self.vars_tracker.set_variable_declared(var, variableValue_w_comment, frame_depth)
+
+            send_event = Debugger2GameEvent(
+                message = f"You got item {var[0]} !!" if self.is_english else f"アイテム {var[0]} を正確に取得できました!!",
+                status = "ok",
+                item = DeclaredVariableInfo(declared_value = variableValue_w_comment, name = var[0], line = var[1]),
+                skipped_function_list = current_expr_status_handler.get_skipped_functions_of_var(var_status)
+            )
+
+            # 全ての宣言が完了したら、通常の変数宣言と同様に値が変わった(宣言済みの)変数を送る
+            if not current_expr_status_handler.is_waiting_for_var_acquisition():
+                declared_var_keys = current_expr_status_handler.get_declared_var_keys()
+                comment_by_call = self.merge_vars_changed_by_call()
+                send_event["vars_w_value_changed"] = self.get_vars_w_value_changed(
+                    [
+                        varname
+                        for varname in self.vars_tracker.vars_changed.keys()
+                        if (varname in self.vars_tracker.vars_declared[-1] or varname in self.vars_tracker.global_var_nodes) and varname not in declared_var_keys
+                    ],
+                    current_expr_status_handler.get_side_effect_values(),
+                    comment_by_call
+                )
+                send_event["vars_w_value_unchanged"] = self.get_vars_w_value_unchanged()
+
+            # 次は同じ行の条件式の確認になるので、行番は送らない
+            self.event_sender(send_event, get_line = False)
+
+            return "correct"
+
+        # ループを抜ける時の更新式で、スコープ外になって追跡できなくなった初期化式の変数の値の変化を、記録しておいた更新後の値で作る
+        # (この後の条件式の確認でアイテムは取り除かれるが、それまでは更新後の値を表示する)
+        def get_out_of_scope_for_var_changes(self, for_status_handler: ForStatusHandler) -> list[VariablePartWithValue]:
+            return [
+                VariablePartWithValue(item = VariableDeclarationInfo(name = name, line = line), path = [], value = value, comment = comment)
+                for name, line, value, comment in self.get_out_of_scope_for_var_change_results(for_status_handler)
+            ]
+
+        # 最後の更新式で値が変わった初期化式の変数のうち、ループを抜けてスコープ外になったものの (変数名, 宣言行, 値, 部分計算のコメント)
+        def get_out_of_scope_for_var_change_results(self, for_status_handler: ForStatusHandler) -> list[tuple[str, int, str, str | None]]:
+            return [
+                (name, line, value, comment)
+                for (name, line), (value, comment) in for_status_handler.declared_var_change_results.items()
+                if not self.vars_tracker.is_tracked_var((name, line))
+            ]
+
+        # for文を抜けたら、初期化式で宣言した変数をスコープ外として取り除く
+        # (LLDBの追跡でもスコープ外として検知されるが、条件が最初から偽の場合は追跡より後に宣言済みになるので、ここで確実に取り除く)
+        def remove_for_declared_vars(self, for_status_handler: ForStatusHandler, send_event: Debugger2GameEvent):
+            if len(declared_var_keys := for_status_handler.get_declared_var_keys()) == 0:
+                return
+
+            # 宣言前にスコープを外れた変数(条件が最初から偽の場合)は、追跡の記録が残ったままだと毎ステップ取り除かれた変数として検知され、
+            # 入れ子のfor文で再び宣言した後に誤って取り除かれてしまうので、記録も消す
+            for var_key in declared_var_keys:
+                self.vars_tracker.vars_declared[-1].pop(var_key, None)
+                self.vars_tracker.previous_values[-1].pop(var_key, None)
+                self.vars_tracker.vars_removed.discard(var_key)
+
+            send_event["removed"] = [VariableDeclarationInfo(name = name, line = line) for name, line in declared_var_keys]
 
         def analyze_next_function(self, expression_info_being_analyzed: DynamicNonVarStatusHandler | DynamicVarInfo):
             if isinstance(expression_info_being_analyzed, DynamicNonVarStatusHandler):
@@ -3889,7 +4094,14 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 if (event := self.event_receiver()) is None:
                     return CONTINUE
 
-                if (execution_info := event.get("execution_info")) is not None:
+                # for文の初期化式で宣言される変数は、条件式の確認の前にアイテムとして取得させる
+                if isinstance(current_expr_status_handler, ForStatusHandler) and current_expr_status_handler.is_waiting_for_var_acquisition():
+                    if self.check_for_var_initializer(current_expr_status_handler, event) == "incorrect":
+                        return CONTINUE
+                    # 次も同じ行の処理(残りのアイテムの取得か条件式の確認)なので進めない
+                    # (関数の解析待ちの場合は、ここで進めると関数の中に入ってしまう)
+                    return PROGRESS
+                elif (execution_info := event.get("execution_info")) is not None:
                     # ここで何が返されるかによって次のアクションに向かうか、今のアクションを解析するか、間違ったアクションをしたのかを解析する
                     if current_expr_status_handler.line != execution_info["line"] or (result := self.check_expr_status(current_expr_status_handler, execution_info)) == "incorrect":
                         self.event_sender(
@@ -3929,14 +4141,6 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             if line_number_to_back != self.line_number:
                 self.vars_checker(self.line_number)
 
-            # region for_statement var_initializer
-            #     return PROGRESS
-
-            #     return PROGRESS
-
-            #     return PROGRESS
-
-            # endregion
             return PROGRESS
 
         def event_receiver(self):
@@ -4191,6 +4395,13 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
                 send_event["message"] = self.prepend_std_function_notifications(send_event["message"])
                 send_event["items"] = self.vars_tracker.get_value()
+
+                # for文の条件が偽になって抜けた場合、初期化式で宣言した変数はスコープ外になっていて追跡できないので、最後の更新式の値を送る
+                if isinstance(current_expr_status_handler, ForStatusHandler):
+                    send_event["items"].extend(
+                        VariableInfo(name = name, line = line, variable_value = VariableValue(value = value, children = {}))
+                        for name, line, value, _ in self.get_out_of_scope_for_var_change_results(current_expr_status_handler)
+                    )
 
                 self.event_sender(send_event, get_line = False)
 

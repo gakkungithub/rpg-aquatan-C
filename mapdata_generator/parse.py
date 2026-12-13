@@ -2150,13 +2150,22 @@ class AST2Flowchart:
                 if self.get_cursor_extent_start(cr).line != for_header_separators[0].line:
                     set_sys_exit_error_msg("for initializer in the same line of the first semi colon", "for文の初期化式は、1つ目のセミコロン ; と同じ行に書いてください")
 
-                # もしかしたら変数の値の変更が2つ以上ある場合に対応できていない可能性がある。もしそうなら後で修正する
+                # 初期化式での変数宣言は、invhouseノードから宣言順にsignatureノードを連ねる (条件式へのエッジはinvhouseノードから張る)
                 if cr.kind == ci.CursorKind.DECL_STMT:
-                    set_sys_exit_error_msg("this game does not allow that variable initializers in for statement initializer now", "本ゲームでは、for文の初期化式で変数を宣言することはできません")
-                    var_cr_list = self.get_child_cursor_list(cr)
+                    var_cr_list = self.get_child_cursor_list(cr, (1, None))
                     init_nodeID = self.create_node(str(self.get_cursor_line(cursor)), 'invhouse')
                     var_nodeID = init_nodeID
                     for var_cr in var_cr_list:
+                        self.check_cursor_error(var_cr)
+                        # 初期化の結果を条件式の解析に引き継ぐのはスカラー変数(ポインタを含む)のみ対応している
+                        if self.get_cursor_type(var_cr).get_canonical().kind in (
+                            ci.TypeKind.CONSTANTARRAY, ci.TypeKind.INCOMPLETEARRAY, ci.TypeKind.VARIABLEARRAY,
+                            ci.TypeKind.DEPENDENTSIZEDARRAY, ci.TypeKind.RECORD
+                        ):
+                            set_sys_exit_error_msg(
+                                "only scalar variables can be declared in for statement initializer",
+                                "for文の初期化式で宣言できるのは、配列や構造体ではない変数のみです"
+                            )
                         var_nodeID = self.parse_var_decl(var_cr, var_nodeID, "")
                 else:
                     init_nodeID = self.get_expr(cr, shape='invhouse', label = str(self.get_cursor_line(cursor)))

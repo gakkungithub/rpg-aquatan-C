@@ -1649,7 +1649,6 @@ class BitMapGenerator:
                 var_decl_nodeID: str | None = None
                 for to_nodeID, _ in to_nodeID_info:
                     if self.get_node_shape(to_nodeID) == 'signature':
-                        set_sys_exit_error_msg("this game does not allow variable initializers in for statement initializer", "本ゲームでは、for文の初期化式で変数を宣言することはできません")
                         if var_decl_nodeID is not None:
                             set_sys_exit_error_msg("number of signature nodes which are connected from a for-initializer node has to be 1")
                         var_decl_nodeID = to_nodeID
@@ -1671,13 +1670,11 @@ class BitMapGenerator:
                     while True:
                         if (var_info := self.var_info.get(to_nodeID)) is None:
                             set_sys_exit_error_msg("var_info of a variable declaration of for initializer is not found")
-                        if self.get_expr_node_info(to_nodeID) is None:
-                            set_sys_exit_error_msg("expr node info in scalar varialbe is not found")
-                        # ここに関数の呼び出しのコメントが含まれている場合を考える必要がある
+                        # 宣言はサーバ側でfor文の処理として扱うので、通常の変数宣言(local)には登録しない
                         self.map_info.set_treasure(crnt_room_nodeID, self.get_node_label(to_nodeID), var_info, self.func_name)
                         var_info_list.append(var_info)
 
-                        var_nodeID_info = self.pop_next_node_info(nodeID)
+                        var_nodeID_info = self.pop_next_node_info(to_nodeID)
                         if len(var_nodeID_info) == 0:
                             break
                         if len(var_nodeID_info) != 1:

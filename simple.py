@@ -365,6 +365,10 @@ def main():
                 MSGWND.set(*(("Your HP ran off,,, \nGAME OVER !!", (["Go back to the Stage-Select Menu"], 'finished')) if ISENGLISH else
                              ("プレイヤーのライフが尽きました、、、\nGAME OVER !!", (["ステージ選択画面に戻る"], 'finished'))))
 
+            if len(PLAYER.sender.removed_items):
+                fieldmap.restore_treasures(PLAYER.sender.removed_items)
+                PLAYER.sender.removed_items = []
+
             # メッセージウィンドウ表示中は更新を中止
             if not MSGWND.is_visible:
                 fieldmap.update()
@@ -959,6 +963,17 @@ class Map:
         """eventを削除する"""
         self.events.remove(event)
 
+    def restore_treasures(self, removed_items: list[tuple[str, int]]):
+        """スコープから外れて取り除かれたアイテムの宝箱を再び置く (入れ子のfor文の初期化式の変数など、再び宣言される変数を取得できるようにする)"""
+        for data in self.treasure_data:
+            if (data["name"], data["start"]) not in removed_items:
+                continue
+            if PLAYER.find_item_belong_to_player(data["name"], data["start"]) is not None:
+                continue
+            if any(isinstance(event, Treasure) and (event.name, event.start) == (data["name"], data["start"]) for event in self.events):
+                continue
+            self.events.append(Treasure((int(data["x"]), int(data["y"])), data["name"], data["start"], data["end"], data["func"], data["func_groups"], self.name.lower()))
+
     def load_map_data(self, name: str):
         """json形式のマップ・イベントを読み込む"""
         file = os.path.join(BASE_DIR, "mapdata", name.lower(), name.lower() + ".json")
@@ -993,6 +1008,7 @@ class Map:
         self.charas = []
 
         mapname = self.name.lower()
+        self.treasure_data = [data for data in json_data["events"] if data["type"] == "TREASURE"]
         for data in json_data["characters"]:
             pos, direction, movetype, message = (int(data["x"]), int(data["y"])), int(data["dir"]), int(data["movetype"]), data["message"]
             if data["type"] == "CHARAEXPRESSION":  # 計算式のチェックを行うキャラクター
@@ -4468,6 +4484,8 @@ class ProgramCodeWindow(ScrollableWindow):
 class EventSender:
     def __init__(self, programCodeWindow: ProgramCodeWindow, host='localhost', port=9999, timeout=20.0, wait_timeout=10.0):
         self.programCodeWindow = programCodeWindow
+        # スコープから外れて取り除かれたアイテム (メインループでその宝箱をマップに戻す)
+        self.removed_items: list[tuple[str, int]] = []
         start = time.time()
         last_error = None
         while time.time() - start < wait_timeout:
@@ -4542,7 +4560,8 @@ class EventSender:
                     self.programCodeWindow.update_code_line(msg["line"])
 
                 for item in msg.get("removed", []):
-                    PLAYER.itembag.remove(item["name"], item["line"])
+                    if PLAYER.itembag.remove(item["name"], item["line"]) is not None:
+                        self.removed_items.append((item["name"], item["line"]))
 
                 if "vars_w_value_changed" in msg:
                     PLAYER.remove_all_itemvalue_comment()
