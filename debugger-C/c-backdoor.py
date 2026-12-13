@@ -13,7 +13,7 @@ import tempfile
 import re
 import random
 from typing import TypedDict, Protocol
-from collections.abc import Sequence, Callable
+from collections.abc import Sequence, Callable, Iterable
 
 sys.path.append(os.path.dirname(os.path.dirname(__file__)))
 from rpg_aquatan_utils.types.expr_descriptions import *
@@ -334,6 +334,8 @@ class StandardFunctionIO(Protocol):
     is_english: bool
     # scanfで読み取られずに標準入力に残っている文字列
     stdin_buffer: str
+    # ループ・関数のスキップを実行中か (ゲームはスキップの完了を待っているので、通常の応答を個別に送れない)
+    is_skipping: bool
 
     def event_receiver(self) -> Game2DebuggerEvent | None: ...
     def event_sender(self, send_event: Debugger2GameEvent, get_line: bool = True) -> None: ...
@@ -345,6 +347,8 @@ class StandardFunctionIO(Protocol):
     # 行の実行後に(変数の値とともに)ゲームへ送信するメッセージを登録する
     def add_std_function_notification(self, message: str) -> None: ...
     def flush_std_function_notifications(self) -> None: ...
+    # スキップ中にscanfへ到達したとき、入力を求めるメッセージをゲームへ送信する
+    def send_stdin_request_in_skip(self, scanf_format: str) -> None: ...
     # 関数呼び出しが行の最後の命令で、呼び出し後に次の行へ到達したことを通知する
     def mark_line_completed_by_std_function_call(self) -> None: ...
 
@@ -991,8 +995,11 @@ class DynamicCommentHandler:
 
     # scanfが読み取れる入力がそろうまで、ゲームから標準入力を受け取ってプログラムの標準入力に渡す
     def receive_scanf_input(self, io: StandardFunctionIO, scanf_format: str, frame: lldb.SBFrame) -> tuple[Literal["ok", "mismatch"], list[str], dict]:
-        # 前のscanfの入力に対する応答がまだ送信されていない場合、ゲームはその応答を待っているので、入力を待つ前に送信する
-        io.flush_std_function_notifications()
+        if io.is_skipping:
+            io.send_stdin_request_in_skip(scanf_format)
+        else:
+            # 前のscanfの入力に対する応答がまだ送信されていない場合、ゲームはその応答を待っているので、入力を待つ前に送信する
+            io.flush_std_function_notifications()
 
         process = get_process_from_thread(get_thread(frame))
         error_count = 0
@@ -2988,6 +2995,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             self.str_info_to_send: list[StrcpyInfo] = []
             # 行の実行後に送信する、標準ライブラリ関数の実行結果のメッセージ
             self.std_function_notifications: list[str] = []
+            self.is_skipping = False
             self.is_line_completed_by_std_function_call = False
             self.skipped_var_declaration_lines: list[str] = []
             self.expr_status_handler_dict_by_frame: list[dict[int, DynamicNonVarStatusHandler]] = [{}]
@@ -3068,11 +3076,32 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
         # 標準ライブラリ関数の実行結果(scanfの入力結果など)を、その時点の変数の値とともに送信する
         def flush_std_function_notifications(self) -> None:
+            # スキップ中はゲームがスキップの完了を待っているので送信せず、次の入力要求かスキップ完了のメッセージにまとめる
+            if self.is_skipping:
+                return
+
             while len(self.std_function_notifications):
                 self.event_sender(
                     Debugger2GameEvent(message = self.std_function_notifications.pop(0), status = "ok", items = self.vars_tracker.get_value()),
                     False
                 )
+
+        def send_stdin_request_in_skip(self, scanf_format: str) -> None:
+            message = self.prepend_std_function_notifications(
+                f"input values in the format ({scanf_format}) for scanf !!\nskip resumes after input"
+                if self.is_english else
+                f"scanfへの値をフォーマット({scanf_format})\nに沿って入力してください!!\f入力が完了するとスキップを再開します"
+            )
+            self.event_sender(
+                Debugger2GameEvent(message = message, status = "stdin_request", items = self.vars_tracker.get_value()),
+                False
+            )
+
+        # スキップ中に溜まった標準ライブラリ関数の実行結果のメッセージを、送信するメッセージの前に付ける
+        def prepend_std_function_notifications(self, message: str) -> str:
+            notifications = self.std_function_notifications
+            self.std_function_notifications = []
+            return "\f".join([*notifications, message])
 
         def mark_line_completed_by_std_function_call(self) -> None:
             self.is_line_completed_by_std_function_call = True
@@ -3674,13 +3703,17 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             if self.func_crnt_name != current_function_comment["func_name"]:
                 sys.exit(f"function which is currently handled by current comment does not match self.func_crnt_name {self.func_crnt_name}")
 
+            skip_question = (
+                f"Will you skip function \"{self.func_crnt_name}\" ?"
+                if self.is_english else
+                f"遷移先の関数 {self.func_crnt_name} の処理をスキップしますか?"
+            )
+            if self.has_stdin_in_function(self.func_crnt_name, set()):
+                skip_question = f"{self.get_stdin_notice_before_skip()}\f{skip_question}"
+
             self.event_sender(
                 Debugger2GameEvent(
-                    message = (
-                        f"Will you skip function \"{self.func_crnt_name}\" ?"
-                        if self.is_english else
-                        f"遷移先の関数 {self.func_crnt_name} の処理をスキップしますか?"
-                    ),
+                    message = skip_question,
                     status = "ok",
                     func_skip_index = index,
                     skipped_function_list = skipped_function_list
@@ -3702,35 +3735,42 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                     return_value = None
                     # 呼び出し先のreturnを経て関数を抜けたか (この時点ではまだ呼び出し行に戻ってきていない)
                     is_returned = False
-                    while True:
-                        self.step_conditionally()
+                    was_skipping = self.is_skipping
+                    self.is_skipping = True
+                    try:
+                        while True:
+                            self.step_conditionally()
 
-                        if back_line_number == self.line_number and back_frame_num == self.frame_num:
-                            self.remove_line_loop_of_frame_by_return()
-                            break
-
-                        if (current_expr_status_handler := self.get_expr_status_handler(False)) is None:
-                            continue
-
-                        if (result := current_expr_status_handler.check_expr_automatically()) == "end":
-                            if isinstance(current_expr_status_handler, ReturnStatusHandler):
-                                self.pop_top_expr_status_handler_dict()
-                                return_value = current_expr_status_handler.result
+                            if back_line_number == self.line_number and back_frame_num == self.frame_num:
                                 self.remove_line_loop_of_frame_by_return()
-                                is_returned = True
                                 break
 
-                            if isinstance(current_expr_status_handler,(WhileStatusHandler, DoWhileStatusHandler, ForStatusHandler)):
-                                self.remove_line_loop(current_expr_status_handler.line)
-                            self.pop_expr_status_handler(False)
-                        elif result == "next_function":
-                            current_comment_w_index = current_expr_status_handler.get_next_function()
-                            current_comment_w_index[0].set_function_comment(self.analyze_next_function_in_skip())
+                            if (current_expr_status_handler := self.get_expr_status_handler(False)) is None:
+                                continue
+
+                            if (result := current_expr_status_handler.check_expr_automatically()) == "end":
+                                if isinstance(current_expr_status_handler, ReturnStatusHandler):
+                                    self.pop_top_expr_status_handler_dict()
+                                    return_value = current_expr_status_handler.result
+                                    self.remove_line_loop_of_frame_by_return()
+                                    is_returned = True
+                                    break
+
+                                if isinstance(current_expr_status_handler,(WhileStatusHandler, DoWhileStatusHandler, ForStatusHandler)):
+                                    self.remove_line_loop(current_expr_status_handler.line)
+                                self.pop_expr_status_handler(False)
+                            elif result == "next_function":
+                                current_comment_w_index = current_expr_status_handler.get_next_function()
+                                current_comment_w_index[0].set_function_comment(self.analyze_next_function_in_skip())
+                    finally:
+                        self.is_skipping = was_skipping
 
                     current_comment_handler.set_function_comment(return_value)
                     self.event_sender(
                         Debugger2GameEvent(
-                            message = "function skip is completed" if self.is_english else "スキップが完了しました",
+                            message = self.prepend_std_function_notifications(
+                                "function skip is completed" if self.is_english else "スキップが完了しました"
+                            ),
                             status = "ok",
                             items = self.vars_tracker.get_value(),
                             func = self.func_crnt_name,
@@ -3959,7 +3999,8 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 self.rollback_index = None
 
             # 正しいアクションを実行した時のみ送信するメッセージに情報を追加していく
-            if send_event["status"] == "ok" or send_event["status"] == "rollback_success":
+            # stdin_requestでは、scanf直前のprintfなどの出力をプレイヤーが確認できるように標準出力なども送る
+            if send_event["status"] in ("ok", "rollback_success", "stdin_request"):
                 # 標準
                 send_event["std"] = self.std_messages
 
@@ -4035,6 +4076,53 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             # ループ情報はループ文を含む関数のフレームまでしか作られないので、ループ文のない関数から呼ばれた関数では存在しないこともある
             del self.line_loop_dict_by_frame[self.frame_num-2:]
 
+        # region スキップ範囲にscanfがあるかの判定 (スキップ前にプレイヤーへ入力が必要なことを予告するため)
+        def has_stdin_in_lines(self, func_name: str, lines: Iterable[int], visited_funcs: set[str]) -> bool:
+            if (line_info := self.line_data.get(func_name)) is None:
+                return False
+
+            lines = set(lines)
+            if lines & set(line_info["stdins"]):
+                return True
+
+            # 範囲内で呼び出される自作関数の中にscanfがあるかも調べる
+            for line in lines:
+                for line_expr_info in (self.exprs_by_line.get(str(line)), self.vars_tracker.declared_variables_by_line.get(str(line))):
+                    for callee in self.collect_custom_function_names(line_expr_info):
+                        if callee not in visited_funcs and self.has_stdin_in_function(callee, visited_funcs):
+                            return True
+
+            return False
+
+        def has_stdin_in_function(self, func_name: str, visited_funcs: set[str]) -> bool:
+            visited_funcs.add(func_name)
+            # 関数ポインタ経由の呼び出しなど、func_nameが関数定義でない場合はline_dataに存在しない
+            if (line_info := self.line_data.get(func_name)) is None:
+                return False
+            # linesには変数宣言の行が含まれないので、宣言の初期化式での呼び出しも調べられるように関数の行範囲全体を見る
+            last_line = max([line_info["start"], *line_info["lines"], *map(int, line_info["next_lines"].keys())])
+            return self.has_stdin_in_lines(func_name, range(line_info["start"], last_line + 1), visited_funcs)
+
+        def collect_custom_function_names(self, data) -> set[str]:
+            names: set[str] = set()
+            if isinstance(data, dict):
+                if data.get("is_custom") is True and isinstance(func_name := data.get("func_name"), str):
+                    names.add(func_name)
+                for value in data.values():
+                    names |= self.collect_custom_function_names(value)
+            elif isinstance(data, list):
+                for value in data:
+                    names |= self.collect_custom_function_names(value)
+            return names
+
+        def get_stdin_notice_before_skip(self) -> str:
+            return (
+                "This part has scanf, so you will be asked\nto input values during the skip !!"
+                if self.is_english else
+                "この処理にはscanfがあるため、\nスキップの途中で値の入力を求められます!!"
+            )
+        # endregion
+
         def check_loop_statement_skip(self, send_event: Debugger2GameEvent, current_expr_status_handler: DynamicNonVarStatusHandler):
             if (loop_line_info := self.line_loop_dict_by_frame[self.frame_num-2].get(current_expr_status_handler.line)
                 if len(self.line_loop_dict_by_frame) > self.frame_num - 2 else None) is None:
@@ -4045,6 +4133,8 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 if self.is_english else
                 f"{loop_line_info["top_edge"]}から{loop_line_info["bottom_edge"]}行の{loop_line_info["type"]}文の処理をスキップしますか?"
             )
+            if self.has_stdin_in_lines(self.func_name, range(loop_line_info["top_edge"], loop_line_info["bottom_edge"] + 1), set()):
+                send_event["message"] = f"{self.get_stdin_notice_before_skip()}\f{send_event["message"]}"
             send_event["skipped_function_list"] = current_expr_status_handler.get_skipped_functions()
             send_event["loop_skip"] = True
 
@@ -4061,32 +4151,52 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             if is_skip:
                 send_event = Debugger2GameEvent(message = "loop skip is completed" if self.is_english else "スキップが完了しました", status = "ok")
 
-                while True:
-                    self.step_conditionally()
+                was_skipping = self.is_skipping
+                self.is_skipping = True
+                try:
+                    while True:
+                        self.step_conditionally()
 
-                    if self.line_data.get(self.func_name, None) and self.line_number in self.line_data[self.func_name]["lines"]:
-                        if (result := current_expr_status_handler.check_expr_automatically()) == "end":
-                            if isinstance(current_expr_status_handler, ControlFlowStatusHandler) and current_expr_status_handler.type == "break":
-                                # マップにて、該当するbreakのワープゾーンまで遷移させるために、current_expr_status_handler.lineをsend_eventに登録する
-                                send_event["break_line_after_loop_skip"] = current_expr_status_handler.line
-                                send_event["line"] = current_expr_status_handler.line
-                                break
-                            elif isinstance(current_expr_status_handler, (WhileStatusHandler, DoWhileStatusHandler, ForStatusHandler)):
-                                # スキップ開始行に戻っているならスキップは終了目前であるため、スキップ終了の手続きを開始する
-                                if current_expr_status_handler.line == line_number_to_back:
-                                    send_event["line"] = line_number_to_back
+                        # ループ本体の行の処理ハンドラは、関数スキップと同様に完了したら破棄して次の繰り返しで作り直す
+                        # (残したままだと前回の解析結果が再利用され、scanfなどの標準ライブラリ関数が解析されずに実行されてしまう)
+                        if (
+                            (line_expr_status_handler := self.get_expr_status_handler(False)) is not None
+                            and line_expr_status_handler is not current_expr_status_handler
+                        ):
+                            if (line_result := line_expr_status_handler.check_expr_automatically()) == "end":
+                                if isinstance(line_expr_status_handler, (WhileStatusHandler, DoWhileStatusHandler, ForStatusHandler)):
+                                    self.remove_line_loop(line_expr_status_handler.line)
+                                self.pop_expr_status_handler(False)
+                            elif line_result == "next_function":
+                                line_comment_w_index = line_expr_status_handler.get_next_function()
+                                line_comment_w_index[0].set_function_comment(self.analyze_next_function_in_skip())
+
+                        if self.line_data.get(self.func_name, None) and self.line_number in self.line_data[self.func_name]["lines"]:
+                            if (result := current_expr_status_handler.check_expr_automatically()) == "end":
+                                if isinstance(current_expr_status_handler, ControlFlowStatusHandler) and current_expr_status_handler.type == "break":
+                                    # マップにて、該当するbreakのワープゾーンまで遷移させるために、current_expr_status_handler.lineをsend_eventに登録する
+                                    send_event["break_line_after_loop_skip"] = current_expr_status_handler.line
+                                    send_event["line"] = current_expr_status_handler.line
                                     break
-                            elif isinstance(current_expr_status_handler, ReturnStatusHandler):
-                                # マップにて、該当するreturnのキャラまで遷移させるために、current_expr_status_handler.lineをsend_eventに登録する
-                                send_event["return_line_after_loop_skip"] = current_expr_status_handler.line
-                                send_event["line"] = current_expr_status_handler.line
-                                break
+                                elif isinstance(current_expr_status_handler, (WhileStatusHandler, DoWhileStatusHandler, ForStatusHandler)):
+                                    # スキップ開始行に戻っているならスキップは終了目前であるため、スキップ終了の手続きを開始する
+                                    if current_expr_status_handler.line == line_number_to_back:
+                                        send_event["line"] = line_number_to_back
+                                        break
+                                elif isinstance(current_expr_status_handler, ReturnStatusHandler):
+                                    # マップにて、該当するreturnのキャラまで遷移させるために、current_expr_status_handler.lineをsend_eventに登録する
+                                    send_event["return_line_after_loop_skip"] = current_expr_status_handler.line
+                                    send_event["line"] = current_expr_status_handler.line
+                                    break
 
-                            self.pop_expr_status_handler(False)
-                        elif result == "next_function":
-                            current_comment_w_index = current_expr_status_handler.get_next_function()
-                            current_comment_w_index[0].set_function_comment(self.analyze_next_function_in_skip())
+                                self.pop_expr_status_handler(False)
+                            elif result == "next_function":
+                                current_comment_w_index = current_expr_status_handler.get_next_function()
+                                current_comment_w_index[0].set_function_comment(self.analyze_next_function_in_skip())
+                finally:
+                    self.is_skipping = was_skipping
 
+                send_event["message"] = self.prepend_std_function_notifications(send_event["message"])
                 send_event["items"] = self.vars_tracker.get_value()
 
                 self.event_sender(send_event, get_line = False)

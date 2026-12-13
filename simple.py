@@ -405,7 +405,10 @@ def main():
                         if cmd == "":
                             continue
                         elif cmd == "rollback":
-                            if len(PCODEWND.history) > 1:
+                            # 中断中のスキップの途中の状態はゲーム側の履歴と対応しないので、入力を済ませてスキップを完了させる
+                            if MSGWND.pending_skip_type is not None:
+                                MSGWND.set("Input values for scanf by stdin command before rollback !!" if ISENGLISH else "巻き戻しの前に、stdinコマンドで\nscanfへの値を入力してください!!")
+                            elif len(PCODEWND.history) > 1:
                                 sender.send_event(Game2DebuggerEvent(rollback_request = True))
                                 sender.receive_json()
                             else:
@@ -436,12 +439,16 @@ def main():
                             try:
                                 sender.send_event(Game2DebuggerEvent(stdin = f"{parameter}\n"))
                                 stdin_result = sender.receive_json()
-                                if stdin_result["status"] == "ok":
-                                    # 今回更新した変数以外の計算コメントは全て消去する
-                                    PLAYER.remove_all_itemvalue_comment()
-                                    PLAYER.update_item_values(stdin_result["items"])
+                                if MSGWND.pending_skip_type is not None:
+                                    # スキップ中のscanfへの入力なら、応答はスキップの完了か次の入力要求になる
+                                    MSGWND.handle_skip_result(MSGWND.pending_skip_type, stdin_result, fieldmap, is_resumed = True)
+                                else:
+                                    if stdin_result["status"] == "ok":
+                                        # 今回更新した変数以外の計算コメントは全て消去する
+                                        PLAYER.remove_all_itemvalue_comment()
+                                        PLAYER.update_item_values(stdin_result["items"])
 
-                                MSGWND.set(stdin_result['message'])
+                                    MSGWND.set(stdin_result['message'])
                             except (IndexError, ValueError):
                                 MSGWND.set("ERROR...")
                         elif cmd == "jump":
@@ -2001,6 +2008,8 @@ class MessageWindow(Window):
         self.choice_messages: list[str] = []
         self.choice_type: str = ""
         self.selecting_choice_index: int = 0
+        # スキップ中にscanfへの入力を求められ、入力待ちで中断しているスキップの種類
+        self.pending_skip_type: Literal["loop_skip", "func_skip"] | None = None
 
         self.new_std_messages: list[str] = []
         self.file_message = ""
@@ -2144,6 +2153,84 @@ class MessageWindow(Window):
         self.selecting_choice_index = (self.selecting_choice_index + dir) % len(self.choice_messages)
         SMANAGER.play_se("select_menu_cursor")
 
+    def handle_skip_result(self, skip_type: Literal["loop_skip", "func_skip"], skip_result: Debugger2GameEvent, fieldmap: Map, is_resumed: bool = False):
+        """
+        スキップ要求、またはスキップ中のscanfへの入力に対する応答を処理する
+        stdin_requestなら、stdinコマンドで入力されるまでスキップを中断する
+        """
+        if skip_result["status"] == "stdin_request":
+            self.pending_skip_type = skip_type
+            self.set(skip_result["message"])
+            PLAYER.remove_all_itemvalue_comment()
+            PLAYER.update_item_values(skip_result["items"])
+            return
+
+        # 入力がscanfのフォーマットに合わなかった場合など (スキップは中断したまま)
+        if skip_result["status"] == "ng":
+            self.set(skip_result["message"])
+            return
+
+        self.pending_skip_type = None
+        if is_resumed:
+            DIMWND.show(200, "skip")
+
+        if skip_type == "loop_skip":
+            self.apply_loop_skip_result(skip_result, fieldmap)
+        else:
+            self.apply_func_skip_result(skip_result)
+
+    def apply_loop_skip_result(self, skip_result: Debugger2GameEvent, fieldmap: Map):
+        # スキップした先がbreak文だった場合 ( = breakでループを抜ける場合 )
+        if (break_line_after_loop_skip := skip_result.get("break_line_after_loop_skip")) is not None:
+            if "return_line_after_loop_skip" in skip_result:
+                sys.exit("only one information for line after loop-skip")
+
+            self.sender.programCodeWindow.linenum = break_line_after_loop_skip
+            for event in fieldmap.events:
+                if isinstance(event, MoveEvent) and event.execution_info and event.execution_info["line"] == break_line_after_loop_skip:
+                    fieldmap.warp_player(fieldmap.name, *event.pos())
+                    skip_result['message'] += f'\fmoved to break statement of line {break_line_after_loop_skip} !!' if ISENGLISH else f'\f{break_line_after_loop_skip}行のbreak前まで遷移しました!!'
+                    break
+        elif (return_line_after_loop_skip := skip_result.get("return_line_after_loop_skip")) is not None:
+            self.sender.programCodeWindow.linenum = return_line_after_loop_skip
+            for chara in fieldmap.charas:
+                if isinstance(chara, CharaReturn) and chara.execution_info["line"] == return_line_after_loop_skip:
+                    x, y = chara.pos()
+                    warp_pos = [(x + dx, y + dy) for dx, dy in [(1, 0), (-1, 0), (0, 1), (0, -1)] if fieldmap.is_movable(x + dx, y + dy)]
+                    if len(warp_pos) == 0:
+                        sys.exit("warp position is not found")
+
+                    fieldmap.warp_player(fieldmap.name, *random.choice(warp_pos))
+                    skip_result['message'] += f'\fmoved to return statement of line {return_line_after_loop_skip} !!' if ISENGLISH else f'\f{return_line_after_loop_skip}行のreturn前まで遷移しました!!'
+                    break
+        else:
+            line = skip_result["line"]
+            for event in fieldmap.events:
+                if isinstance(event, MoveEvent) and (execution_info := event.execution_info) and execution_info["line"] == line and execution_info.get("condition") is False:
+                    fieldmap.warp_player(fieldmap.name, *event.pos())
+                    break
+            else:
+                for chara in fieldmap.charas:
+                    if isinstance(chara, CharaCheckCondition) and chara.execution_info["line"] == line and chara.execution_info.get("condition") is False:
+                        dx, dy = DIRECTION_DELTA[chara.direction]
+                        fieldmap.warp_player(fieldmap.name, chara.x + dx, chara.y + dy)
+                        execution_info = chara.execution_info
+                        break
+                else:
+                    execution_info = None
+            if execution_info is not None:
+                skip_result['message'] += f'\fmoved to end of the {execution_info["type"]} statement line {line} !!' if ISENGLISH else f'\f{line}行の{execution_info["type"]}文の終了直前まで遷移しました!!'
+
+        self.set(skip_result['message'])
+        PLAYER.remove_all_itemvalue_comment()
+        PLAYER.update_item_values(skip_result["items"])
+
+    def apply_func_skip_result(self, skip_result: Debugger2GameEvent):
+        self.set(skip_result['message'])
+        PLAYER.remove_all_itemvalue_comment()
+        PLAYER.update_item_values(skip_result["items"])
+        PLAYER.append_analyzed_func_state(skip_result["return_value"])
+
     def next(self, fieldmap: Map):
         # メッセージを先に進める。ただし、選択メッセージの場合、全てのメッセージが表示されるまで次には行けないようにする (暴発阻止のため)
         if self.choice_messages and self.hide_flag:
@@ -2151,52 +2238,7 @@ class MessageWindow(Window):
                 if self.choice_messages[self.selecting_choice_index] in ("はい", "Yes"):
                     DIMWND.show(200, "skip")
                     self.sender.send_event(Game2DebuggerEvent(skip = True))
-                    skip_result = self.sender.receive_json()
-
-                    # スキップした先がbreak文だった場合 ( = breakでループを抜ける場合 )
-                    if (break_line_after_loop_skip := skip_result.get("break_line_after_loop_skip")) is not None:
-                        if "return_line_after_loop_skip" in skip_result:
-                            sys.exit("only one information for line after loop-skip")
-
-                        self.sender.programCodeWindow.linenum = break_line_after_loop_skip
-                        for event in fieldmap.events:
-                            if isinstance(event, MoveEvent) and event.execution_info and event.execution_info["line"] == break_line_after_loop_skip:
-                                fieldmap.warp_player(fieldmap.name, *event.pos())
-                                skip_result['message'] += f'\fmoved to break statement of line {break_line_after_loop_skip} !!' if ISENGLISH else f'\f{break_line_after_loop_skip}行のbreak前まで遷移しました!!'
-                                break
-                    elif (return_line_after_loop_skip := skip_result.get("return_line_after_loop_skip")) is not None:
-                        self.sender.programCodeWindow.linenum = return_line_after_loop_skip
-                        for chara in fieldmap.charas:
-                            if isinstance(chara, CharaReturn) and chara.execution_info["line"] == return_line_after_loop_skip:
-                                x, y = chara.pos()
-                                warp_pos = [(x + dx, y + dy) for dx, dy in [(1, 0), (-1, 0), (0, 1), (0, -1)] if fieldmap.is_movable(x + dx, y + dy)]
-                                if len(warp_pos) == 0:
-                                    sys.exit("warp position is not found")
-
-                                fieldmap.warp_player(fieldmap.name, *random.choice(warp_pos))
-                                skip_result['message'] += f'\fmoved to return statement of line {return_line_after_loop_skip} !!' if ISENGLISH else f'\f{return_line_after_loop_skip}行のreturn前まで遷移しました!!'
-                                break
-                    else:
-                        line = skip_result["line"]
-                        for event in fieldmap.events:
-                            if isinstance(event, MoveEvent) and (execution_info := event.execution_info) and execution_info["line"] == line and execution_info.get("condition") is False:
-                                fieldmap.warp_player(fieldmap.name, *event.pos())
-                                break
-                        else:
-                            for chara in fieldmap.charas:
-                                if isinstance(chara, CharaCheckCondition) and chara.execution_info["line"] == line and chara.execution_info.get("condition") is False:
-                                    dx, dy = DIRECTION_DELTA[chara.direction]
-                                    fieldmap.warp_player(fieldmap.name, chara.x + dx, chara.y + dy)
-                                    execution_info = chara.execution_info
-                                    break
-                            else:
-                                execution_info = None
-                        if execution_info is not None:
-                            skip_result['message'] += f'\fmoved to end of the {execution_info["type"]} statement line {line} !!' if ISENGLISH else f'\f{line}行の{execution_info["type"]}文の終了直前まで遷移しました!!'
-
-                    self.set(skip_result['message'])
-                    PLAYER.remove_all_itemvalue_comment()
-                    PLAYER.update_item_values(skip_result["items"])
+                    self.handle_skip_result("loop_skip", self.sender.receive_json(), fieldmap)
                 else:
                     self.sender.send_event(Game2DebuggerEvent(skip = False))
                     skip_result = self.sender.receive_json()
@@ -2207,11 +2249,7 @@ class MessageWindow(Window):
                 if self.choice_messages[self.selecting_choice_index] in ("はい", "Yes"):
                     self.sender.send_event(Game2DebuggerEvent(skip = True))
                     DIMWND.show(200, "skip")
-                    skip_result = self.sender.receive_json()
-                    self.set(skip_result['message'])
-                    PLAYER.remove_all_itemvalue_comment()
-                    PLAYER.update_item_values(skip_result["items"])
-                    PLAYER.append_analyzed_func_state(skip_result["return_value"])
+                    self.handle_skip_result("func_skip", self.sender.receive_json(), fieldmap)
                 else:
                     if len(PLAYER.checking_func) == 0:
                         sys.exit("checking func info is not found")
@@ -4344,7 +4382,8 @@ class EventSender:
                 if msg["status"] == "rollback_fail":
                     return msg
 
-                if msg["status"] == "ok" and not "first_func" in msg:
+                # stdin_requestもゲーム側の履歴に加え、サーバ側のevents_historyとの対応を保つ (スキップ中のstdinイベントも記録されるため)
+                if msg["status"] in ("ok", "stdin_request") and not "first_func" in msg:
                     self.programCodeWindow.history.append(
                         ProgramHistory(
                             message = msg["message"],
@@ -4360,7 +4399,8 @@ class EventSender:
                         )
                     )
 
-                    if "loop_skip" in msg or "func_skip" in msg:
+                    # スキップ中の状態には巻き戻せないようにする
+                    if "loop_skip" in msg or "func_skip" in msg or msg["status"] == "stdin_request":
                         self.programCodeWindow.history_index_not_allowed_chosen_list.append(len(self.programCodeWindow.history))
 
                     PLAYER.toggle_analyzed_comments(False, msg.get("analyzed_comments"))
