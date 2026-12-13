@@ -1,6 +1,7 @@
 import argparse
 from parse import AST2Flowchart
 from generate_bit_map import BitMapGenerator
+from rpg_aquatan_utils.types.map_data_generator import set_error_msg_language
 
 parser = argparse.ArgumentParser()
 parser.add_argument('-p', required=True)
@@ -14,6 +15,8 @@ program_name: str = args.p
 c_files: list[str] = args.c
 is_english: bool = args.e
 is_universal: bool = args.u
+
+set_error_msg_language(is_english)
 
 ast_to_flowchart = AST2Flowchart(program_name, c_files, is_english)
 

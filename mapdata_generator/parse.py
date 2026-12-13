@@ -167,7 +167,7 @@ class ExprInfo:
     # 自作関数
     def append_custom_func_reference(self, func_name: str, custom_func_count_in_args: int, comment: FunctionComment, execution_condition: dict[int, bool], return_type: str):
         if self.has_standard_func_reference:
-            set_sys_exit_error_msg("standard functions and custom functions cannot be mixed up in our game system")
+            set_sys_exit_error_msg("standard functions and custom functions cannot be mixed up in our game system", "本ゲームでは、標準関数と自作関数を1つの式の中で混ぜて使うことはできません")
 
         self.func_references.append(FuncReference(name = func_name, children = custom_func_count_in_args))
         # 自作関数のカウントを1追加する
@@ -177,7 +177,7 @@ class ExprInfo:
     # 標準ライブラリ関数
     def set_standard_func_reference(self, func_name: str, comment: FunctionComment, execution_condition: dict[int, bool], return_type: str, **kwargs):
         if self.has_standard_func_reference:
-            set_sys_exit_error_msg("an expression process cannot contain two or more standard functions")
+            set_sys_exit_error_msg("an expression process cannot contain two or more standard functions", "本ゲームでは、1つの式の中で標準関数を2つ以上使うことはできません")
 
         '''
         関数の結果はfunc_referencesに記録されている情報から取得でき、その結果をexpr_descriptionに反映する必要
@@ -227,11 +227,11 @@ class ExprInfo:
     def get_unary_operator_description(self, operator_spell: str, operand_expr: ExprDescriptionPart, is_front: bool) -> list[ExprDescriptionPart]:
         if is_front:
             if operator_spell not in unary_front_operator_descriptions:
-                set_sys_exit_error_msg(f"unary front operator {operator_spell} is not accepted by our game")
+                set_sys_exit_error_msg(f"unary front operator {operator_spell} is not accepted by our game", f"前置の単項演算子 {operator_spell} は本ゲームでは使用できません")
             return unary_front_operator_descriptions_en[operator_spell](operand_expr) if self.is_english else unary_front_operator_descriptions[operator_spell](operand_expr)
         else:
             if operator_spell not in unary_back_operator_descriptions:
-                set_sys_exit_error_msg(f"unary back operator {operator_spell} is not accepted by our game")
+                set_sys_exit_error_msg(f"unary back operator {operator_spell} is not accepted by our game", f"後置の単項演算子 {operator_spell} は本ゲームでは使用できません")
             return unary_back_operator_descriptions_en[operator_spell](operand_expr) if self.is_english else unary_back_operator_descriptions[operator_spell](operand_expr)
 
     def get_sizeof_operator_description(self, type_name: str) -> ExprDescriptionPart:
@@ -261,12 +261,12 @@ class ExprInfo:
 
     def get_binary_operator_description(self, operator_spell: str, left_expr: ExprDescriptionPart, right_expr: ExprDescriptionPart) -> list[ExprDescriptionPart]:
         if operator_spell not in binary_operator_descriptions:
-            set_sys_exit_error_msg(f"binary operator {operator_spell} is not accepted by our game")
+            set_sys_exit_error_msg(f"binary operator {operator_spell} is not accepted by our game", f"二項演算子 {operator_spell} は本ゲームでは使用できません")
         return binary_operator_descriptions_en[operator_spell](left_expr,right_expr) if self.is_english else binary_operator_descriptions[operator_spell](left_expr,right_expr)
 
     def get_compound_assignment_operator_description(self, operator_spell: str, left_expr: ExprDescriptionPart, right_expr: ExprDescriptionPart) -> list[ExprDescriptionPart]:
         if operator_spell not in compound_assignment_operator_descriptions:
-            set_sys_exit_error_msg(f"compound assignment operator {operator_spell} is not accepted by our game")
+            set_sys_exit_error_msg(f"compound assignment operator {operator_spell} is not accepted by our game", f"複合代入演算子 {operator_spell} は本ゲームでは使用できません")
         return compound_assignment_operator_descriptions_en[operator_spell](left_expr,right_expr) if self.is_english else compound_assignment_operator_descriptions[operator_spell](left_expr,right_expr)
 
 
@@ -444,7 +444,7 @@ class AST2Flowchart:
                 file.name == diag.location.file.name and
                 self.get_cursor_offset(cursor) >= diag.location.offset - 1):
                 print(f"{diag.spelling}")
-                set_sys_exit_error_msg("error in a given C program")
+                set_sys_exit_error_msg("error in a given C program", "Cプログラムにエラーがあります")
         return True
 
     def register_execution_info(self, nodeID: str, execution_info: ExecutionInfo):
@@ -458,7 +458,7 @@ class AST2Flowchart:
             self.diag_list.append(diag)
             print(f"{diag.spelling}, {diag.location.offset}")
             if any(x in diag.spelling for x in ["expected '}'", "expected ';'"]):
-                set_sys_exit_error_msg("error in a given C program")
+                set_sys_exit_error_msg("error in a given C program", "Cプログラムにエラーがあります")
 
         for cr in tu.cursor.get_children():
             if cr.kind == ci.CursorKind.MACRO_INSTANTIATION:
@@ -523,7 +523,7 @@ class AST2Flowchart:
                 # void *などのポインタ型はvoidではないので、戻り値の型の種類で判定する
                 self.scanning_func_is_void = cursor.result_type.get_canonical().kind == ci.TypeKind.VOID
                 if func_name == "main" and self.scanning_func_is_void:
-                    set_sys_exit_error_msg("main function has to return int")
+                    set_sys_exit_error_msg("main function has to return int", "main関数の戻り値の型はintにしてください")
 
                 self.func_info_dict[func_name] = FuncInfo(nodeID)
                 self.line_info_dict[func_name] = LineInfo()
@@ -561,7 +561,7 @@ class AST2Flowchart:
                 # void関数なら閉じ波括弧の行でLLDBが止まるので、そこにreturnキャラを置く
                 # 閉じ波括弧が他の処理と同じ行にあると、LLDBはその行で1回しか止まらないため、関数の終了を区別できない
                 if len(stmts := self.get_child_cursor_list(cr)) and self.get_cursor_extent_end(stmts[-1]).line == end_line:
-                    set_sys_exit_error_msg(f"closing brace of void function {func_name} has to be on its own line")
+                    set_sys_exit_error_msg(f"closing brace of void function {func_name} has to be on its own line", f"void関数 {func_name} の閉じ波括弧 }} は、他の処理と別の行に単独で書いてください")
 
                 self.func_info_dict[self.scanning_func].set_start(end_line)
                 self.line_info_dict[self.scanning_func].set_start(end_line)
@@ -672,7 +672,7 @@ class AST2Flowchart:
             return None
         elif cr.kind == ci.CursorKind.GOTO_STMT:
             # goto文は優先度が低い上に本システムでの分析が難しいので今は許可しない
-            set_sys_exit_error_msg("our game does not accept goto statement now")
+            set_sys_exit_error_msg("our game does not accept goto statement now", "本ゲームでは、goto文は使用できません")
 
             # 最初行番を変更
             self.line_info_dict[self.scanning_func].set_start(self.get_cursor_line(cr))
@@ -693,7 +693,7 @@ class AST2Flowchart:
             return None
         elif cr.kind == ci.CursorKind.LABEL_STMT:
             # goto文は優先度が低い上に本システムでの分析が難しいので今は許可しない
-            set_sys_exit_error_msg("our game does not accept goto label now")
+            set_sys_exit_error_msg("our game does not accept goto label now", "本ゲームでは、gotoラベルは使用できません")
 
             # 最初行番を変更?
             self.line_info_dict[self.scanning_func].set_start(self.get_cursor_line(cr))
@@ -718,7 +718,7 @@ class AST2Flowchart:
             # 最初行番を変更
             # 今は複数行を許さないようにする
             if self.get_cursor_extent_start(cr).line != self.get_cursor_extent_end(cr).line:
-                set_sys_exit_error_msg("return statement has to be in one line")
+                set_sys_exit_error_msg("return statement has to be in one line", "return文は1行で書いてください")
 
             self.line_info_dict[self.scanning_func].set_start(self.get_cursor_line(cr))
             self.func_info_dict[self.scanning_func].set_start(self.get_cursor_line(cr))
@@ -727,18 +727,18 @@ class AST2Flowchart:
             # 値を返さないreturn;はvoid関数でのみ許可する
             if len(children) == 0:
                 if not self.scanning_func_is_void:
-                    set_sys_exit_error_msg(f"return statement of non-void function {self.scanning_func} has to return a value")
+                    set_sys_exit_error_msg(f"return statement of non-void function {self.scanning_func} has to return a value", f"戻り値のある関数 {self.scanning_func} のreturn文では、値を返してください")
                 self.create_void_return_node(nodeID, self.get_cursor_line(cr), edgeName)
                 return None
 
             if self.scanning_func_is_void:
-                set_sys_exit_error_msg(f"return statement of void function {self.scanning_func} cannot return a value")
+                set_sys_exit_error_msg(f"return statement of void function {self.scanning_func} cannot return a value", f"void関数 {self.scanning_func} のreturn文では、値を返すことはできません")
 
             value_cursor = children[0]
             return_nodeID = self.get_expr(value_cursor, shape='lpromoter', label=f"{self.get_cursor_line(cr)}")
 
             if len(self.expr_node_info[f'"{return_nodeID}"']["funcs"]) and "children" not in self.expr_node_info[f'"{return_nodeID}"']["funcs"][0]:
-                set_sys_exit_error_msg("this game does not allow that return statement includes standard functions")
+                set_sys_exit_error_msg("this game does not allow that return statement includes standard functions", "本ゲームでは、return文の中で標準関数を使うことはできません")
 
             self.line_info_dict[self.scanning_func].set_return(self.get_cursor_line(cr))
             self.line_info_dict[self.scanning_func].set_execution_line(self.get_cursor_line(cr))
@@ -815,7 +815,7 @@ class AST2Flowchart:
         elif var_type.kind in (ci.TypeKind.CONSTANTARRAY, ci.TypeKind.INCOMPLETEARRAY, ci.TypeKind.VARIABLEARRAY, ci.TypeKind.DEPENDENTSIZEDARRAY):
             # 現在のシステムでは定数長配列だけを扱う (配列長などに関してプログラムが複雑になるため)
             if var_type.kind != ci.TypeKind.CONSTANTARRAY:
-                set_sys_exit_error_msg("our game system only allows constant array (e.g. a[3])")
+                set_sys_exit_error_msg("our game system only allows constant array (e.g. a[3])", "本ゲームでは、配列の要素数は定数で指定してください (例: a[3])")
 
             # 次の階層の型を取得する
             elem_type = var_type.get_array_element_type()
@@ -880,7 +880,7 @@ class AST2Flowchart:
                     set_sys_exit_error_msg("Unexpected child cursor of enum declaration (other than ENUM_CONSTANT_DECL)")
 
                 if not isinstance(value_cursor.enum_value, int):
-                    set_sys_exit_error_msg("enum value has to be integer")
+                    set_sys_exit_error_msg("enum value has to be integer", "列挙型 (enum) の値は整数にしてください")
 
                 values[self.get_cursor_spelling(value_cursor)] = value_cursor.enum_value
 
@@ -943,7 +943,7 @@ class AST2Flowchart:
             return self.get_var_type_info(named_type)
         # その他
         else:
-            set_sys_exit_error_msg(f"{self.get_type_spelling(var_type)} is not allowed in this game")
+            set_sys_exit_error_msg(f"{self.get_type_spelling(var_type)} is not allowed in this game", f"{self.get_type_spelling(var_type)} 型は本ゲームでは使用できません")
 
     def create_var_node(self, name: str, type_info: TypeInfo) -> VarNode:
         """
@@ -1006,7 +1006,7 @@ class AST2Flowchart:
         # 配列の場合
         if var_type.kind in (ci.TypeKind.CONSTANTARRAY, ci.TypeKind.INCOMPLETEARRAY, ci.TypeKind.VARIABLEARRAY, ci.TypeKind.DEPENDENTSIZEDARRAY):
             if var_type.kind != ci.TypeKind.CONSTANTARRAY:
-                set_sys_exit_error_msg("our system cannot receive variable-size array")
+                set_sys_exit_error_msg("our system cannot receive variable-size array", "本ゲームでは、可変長配列は使用できません")
 
             tokens = list(cursor.get_tokens())
             type_info_for_array = type_info
@@ -1145,11 +1145,11 @@ class AST2Flowchart:
                         struct_expr_info = ExprInfo(self.is_english)
                         self.parse_expr_to_id(struct_cursors[-1], struct_expr_info, {})
                         if struct_expr_info.has_standard_func_reference:
-                            set_sys_exit_error_msg("this game does not allow that a struct part expression includes standarad functions")
+                            set_sys_exit_error_msg("this game does not allow that a struct part expression includes standarad functions", "本ゲームでは、構造体の要素の式の中で標準関数を使うことはできません")
                         var_node["comments"] = struct_expr_info.expr_descriptions
             elif record_kind == ci.CursorKind.UNION_DECL:
                 # 共用体 (まだ未実装)
-                set_sys_exit_error_msg("our game cannot analyze union type variable yet")
+                set_sys_exit_error_msg("our game cannot analyze union type variable yet", "本ゲームでは、共用体 (union) 型の変数はまだ使用できません")
             else:
                 # struct, union以外typekindでRECORDを持つことはないが、念のため
                 set_sys_exit_error_msg("error in AST cursor of RECORD")
@@ -1265,7 +1265,7 @@ class AST2Flowchart:
             self.parse_expr_to_id(cursor, expr_info, {}, var_info_for_func = var_info_for_func)
 
             if expr_info.has_standard_func_reference and self.get_cursor_extent_start(cursor).line != self.get_cursor_extent_end(cursor).line:
-                set_sys_exit_error_msg("expression includes standarad functions has to be in a line")
+                set_sys_exit_error_msg("expression includes standarad functions has to be in a line", "標準関数を含む式は1行で書いてください")
 
             node["comments"] = expr_info.expr_descriptions
             node["initialized"] = True
@@ -1340,7 +1340,7 @@ class AST2Flowchart:
 
         self.parse_expr_to_id(cursor, expr_info, {}, var_info_for_func = {})
         if expr_info.has_standard_func_reference and self.get_cursor_extent_start(cursor).line != self.get_cursor_extent_end(cursor).line:
-            set_sys_exit_error_msg("expression includes standarad functions has to be in a line")
+            set_sys_exit_error_msg("expression includes standarad functions has to be in a line", "標準関数を含む式は1行で書いてください")
 
         self.expr_node_info[f'"{expr_nodeID}"'] = ExprNodeInfo(
             funcs = expr_info.func_references,
@@ -1410,7 +1410,7 @@ class AST2Flowchart:
             inside_paren_cursor = children[0]
             inside_expr_description = self.parse_expr(inside_paren_cursor, expr_info, execution_condition)
             if expr_info.has_standard_func_reference:
-                set_sys_exit_error_msg("this game does not allow standard function in paren expression")
+                set_sys_exit_error_msg("this game does not allow standard function in paren expression", "本ゲームでは、( ) で囲まれた式の中で標準関数を使うことはできません")
 
             expr_description = expr_info.append_expr_description(
                 description=[TextPart(text= "primarily calculate part closed with parens ( and )" if self.is_english else "( ) で囲まれている部分は先に計算します")],
@@ -1452,7 +1452,7 @@ class AST2Flowchart:
             parent_cursor = array_children_cursors[0]
             parent_expr = self.parse_expr(parent_cursor, expr_info, execution_condition)
             if expr_info.has_standard_func_reference:
-                set_sys_exit_error_msg("this game does not allow standard function in part of array variables")
+                set_sys_exit_error_msg("this game does not allow standard function in part of array variables", "本ゲームでは、配列の要素を指定する式の中で標準関数を使うことはできません")
 
             if "category" not in parent_expr or parent_expr["category"] == "array":
                 set_sys_exit_error_msg("error in array parent")
@@ -1484,7 +1484,7 @@ class AST2Flowchart:
                 set_sys_exit_error_msg("error in struct reference")
 
             if expr_info.has_standard_func_reference:
-                set_sys_exit_error_msg("this game does not allow standard function in part of struct variable")
+                set_sys_exit_error_msg("this game does not allow standard function in part of struct variable", "本ゲームでは、構造体の要素を指定する式の中で標準関数を使うことはできません")
 
             expr_description = StructVariablePart(
                 parent = parent_expr,
@@ -1526,7 +1526,7 @@ class AST2Flowchart:
             operand_expr = self.parse_expr_to_id(operand_cursor, expr_info, execution_condition)
 
             if expr_info.has_standard_func_reference:
-                set_sys_exit_error_msg("this game does not allow standard function in unary operator expression")
+                set_sys_exit_error_msg("this game does not allow standard function in unary operator expression", "本ゲームでは、単項演算子の式の中で標準関数を使うことはできません")
 
             expr = (
                 [
@@ -1557,7 +1557,7 @@ class AST2Flowchart:
                     expr_type = expr_type
                 )
             else:
-                set_sys_exit_error_msg("C unique unary expr operators other than sizeof are not accepted by our game")
+                set_sys_exit_error_msg("C unique unary expr operators other than sizeof are not accepted by our game", "本ゲームでは、sizeof 以外のC言語特有の単項演算子は使用できません")
         # 二項条件式 (a + b など)
         elif cursor.kind == ci.CursorKind.BINARY_OPERATOR:
             expr_crs: list[ci.Cursor] = self.get_child_cursor_list(cursor, 2)
@@ -1574,7 +1574,7 @@ class AST2Flowchart:
                 set_sys_exit_error_msg("binary operator is not found")
 
             if expr_info.has_standard_func_reference:
-                set_sys_exit_error_msg("this game does not allow that a standard function is mixed with binary operator expression")
+                set_sys_exit_error_msg("this game does not allow that a standard function is mixed with binary operator expression", "本ゲームでは、二項演算子の式の中で標準関数を使うことはできません")
 
             var_info_for_func = {}
 
@@ -1657,7 +1657,7 @@ class AST2Flowchart:
             expr_description = expr_info.append_expr_description(description, expr, execution_condition, expr_type)
 
             if expr_info.has_standard_func_reference:
-                set_sys_exit_error_msg("this game does not allow standard function in compound assignment expression")
+                set_sys_exit_error_msg("this game does not allow standard function in compound assignment expression", "本ゲームでは、複合代入演算子の式の中で標準関数を使うことはできません")
         # 三項条件式(c ? a : b) (ここはmallocやrealloc、fopenを許さない)
         elif cursor.kind == ci.CursorKind.CONDITIONAL_OPERATOR:
             expr_crs = self.get_child_cursor_list(cursor, 3)
@@ -1679,13 +1679,13 @@ class AST2Flowchart:
             expr_description = expr_info.append_expr_description(description, expr, execution_condition, expr_type)
 
             if expr_info.has_standard_func_reference:
-                set_sys_exit_error_msg("this game does not allow standard function in conditional operator expression")
+                set_sys_exit_error_msg("this game does not allow standard function in conditional operator expression", "本ゲームでは、条件演算子 (? :) の式の中で標準関数を使うことはできません")
         # キャスト型
         elif cursor.kind == ci.CursorKind.CSTYLE_CAST_EXPR:
             children = self.get_child_cursor_list(cursor, 1)
 
             if expr_info.has_standard_func_reference:
-                set_sys_exit_error_msg("this game does not allow that standard function is mixed with cast expression")
+                set_sys_exit_error_msg("this game does not allow that standard function is mixed with cast expression", "本ゲームでは、キャストの式の中で標準関数を使うことはできません")
 
             cr = children[0]
             casted_expr = self.parse_expr(cr, expr_info, execution_condition, var_info_for_func = var_info_for_func)
@@ -1729,7 +1729,7 @@ class AST2Flowchart:
             arg_expr_info.id = expr_info.id
             arg_expr_description = self.parse_expr_to_text_or_id(arg_cursor, arg_expr_info, execution_condition)
             if arg_expr_info.has_standard_func_reference:
-                set_sys_exit_error_msg("any functions cannot contain standard functions in our game system")
+                set_sys_exit_error_msg("any functions cannot contain standard functions in our game system", "本ゲームでは、関数の引数の中で標準関数を使うことはできません")
 
             arg_expr_description_list.append(arg_expr_description)
 
@@ -1750,7 +1750,7 @@ class AST2Flowchart:
             # # 標準関数の引数に自作関数が含まれている場合はそのカウントを追加する(この標準関数が特定の自作関数の引数に含まれている場合に自作関数カウントを使えるようにするために登録する)
             # しかし、今は本プログラムの複雑性より、標準関数内に自作関数が含まれている場合はエラーを出して終了する
             if custom_func_count_in_args:
-                set_sys_exit_error_msg("any standard functions cannot contain custom functions in our game system")
+                set_sys_exit_error_msg("any standard functions cannot contain custom functions in our game system", "本ゲームでは、標準関数の引数の中で自作関数を使うことはできません")
 
             if var_info_for_func is None:
                 var_info_for_func = {}
@@ -1758,10 +1758,10 @@ class AST2Flowchart:
             # 標準関数は特別な形でfunc_referencesに登録する
             if func_name == "strcpy":
                 if len(arg_expr_description_list) != 2:
-                    set_sys_exit_error_msg("number of arguments in strcpy has to be 2")
+                    set_sys_exit_error_msg("number of arguments in strcpy has to be 2", "strcpy の引数は2つにしてください")
 
                 if var_info_for_func:
-                    set_sys_exit_error_msg(f"strcpy cannot have {var_info_for_func.keys()} for args")
+                    set_sys_exit_error_msg(f"strcpy cannot have {var_info_for_func.keys()} for args", "本ゲームでは、strcpy の戻り値を変数に代入することはできません")
 
                 var_info_for_func = {"destination": arg_expr_description_list[0], "original": arg_expr_description_list[1]}
 
@@ -1776,7 +1776,7 @@ class AST2Flowchart:
                 )
             elif func_name == "scanf":
                 if var_info_for_func:
-                    set_sys_exit_error_msg(f"scanf cannot have {var_info_for_func.keys()} for args")
+                    set_sys_exit_error_msg(f"scanf cannot have {var_info_for_func.keys()} for args", "本ゲームでは、scanf の戻り値を変数に代入することはできません")
 
                 var_info_for_func = {"format": [self.get_token_spelling(t) for t in children[1].get_tokens()][0]}
 
@@ -1793,7 +1793,7 @@ class AST2Flowchart:
                 self.line_info_dict[self.scanning_func].set_stdin(self.get_cursor_line(cursor))
             elif func_name == "fopen":
                 if not var_info_for_func:
-                    set_sys_exit_error_msg("fopen cannot be used not for varialbe value assignment")
+                    set_sys_exit_error_msg("fopen cannot be used not for varialbe value assignment", "fopen は変数への代入でのみ使用できます (例: fp = fopen(...))")
 
                 var_info_for_func = {**var_info_for_func, "filename": [self.get_token_spelling(t) for t in children[1].get_tokens()][0]}
 
@@ -1808,7 +1808,7 @@ class AST2Flowchart:
                 )
             elif func_name == "fclose":
                 if var_info_for_func:
-                    set_sys_exit_error_msg(f"fclose cannot have {var_info_for_func.keys()} for args")
+                    set_sys_exit_error_msg(f"fclose cannot have {var_info_for_func.keys()} for args", "本ゲームでは、fclose の戻り値を変数に代入することはできません")
                 var_info_for_func = {"varname": arg_expr_description_list[0]}
 
                 comment = FunctionComment(
@@ -1822,7 +1822,7 @@ class AST2Flowchart:
                 )
             elif func_name == "malloc":
                 if not var_info_for_func:
-                    set_sys_exit_error_msg("malloc cannot be used not for varialbe value assignment")
+                    set_sys_exit_error_msg("malloc cannot be used not for varialbe value assignment", "malloc は変数への代入でのみ使用できます (例: p = malloc(...))")
 
                 var_info_for_func = {**var_info_for_func, "size": "".join([self.get_token_spelling(t) for t in children[1].get_tokens()])}
 
@@ -1837,7 +1837,7 @@ class AST2Flowchart:
                 )
             elif func_name == "realloc":
                 if not var_info_for_func:
-                    set_sys_exit_error_msg("realloc cannot be used not for varialbe value assignment")
+                    set_sys_exit_error_msg("realloc cannot be used not for varialbe value assignment", "realloc は変数への代入でのみ使用できます (例: p = realloc(...))")
                 var_info_for_func = {
                     **var_info_for_func,
                     "size": "".join([self.get_token_spelling(t) for t in children[2].get_tokens()]),
@@ -1854,7 +1854,7 @@ class AST2Flowchart:
                 )
             elif func_name == "free":
                 if var_info_for_func:
-                    set_sys_exit_error_msg(f"free cannot have {var_info_for_func.keys()} for args")
+                    set_sys_exit_error_msg(f"free cannot have {var_info_for_func.keys()} for args", "本ゲームでは、free の戻り値を変数に代入することはできません")
                 var_info_for_func = {"varname": arg_expr_description_list[0]}
 
                 comment = FunctionComment(
@@ -1868,7 +1868,7 @@ class AST2Flowchart:
                 )
             elif func_name in ("setvbuf", "printf", "fprintf", "fgets", "fscanf"):
                 if var_info_for_func:
-                    set_sys_exit_error_msg(f"{func_name} cannot have {var_info_for_func.keys()} for args")
+                    set_sys_exit_error_msg(f"{func_name} cannot have {var_info_for_func.keys()} for args", f"本ゲームでは、{func_name} の戻り値を変数に代入することはできません")
 
                 comment = FunctionComment(
                     func_name=func_name,
@@ -1880,7 +1880,7 @@ class AST2Flowchart:
                     expr = arg_expr_description_list
                 )
             else:
-                set_sys_exit_error_msg(f"standard function \"{func_name}\" cannot be analyzed by our system")
+                set_sys_exit_error_msg(f"standard function \"{func_name}\" cannot be analyzed by our system", f"標準関数 {func_name} は本ゲームでは使用できません")
 
             return expr_info.set_standard_func_reference(func_name, comment, execution_condition, return_type, **var_info_for_func)
 
@@ -1930,7 +1930,7 @@ class AST2Flowchart:
         cond_cursor = children[0]
 
         if self.get_cursor_extent_start(cond_cursor).line != self.get_cursor_extent_end(cond_cursor).line:
-            set_sys_exit_error_msg("condition expression has to be in one line")
+            set_sys_exit_error_msg("condition expression has to be in one line", "if文の条件式は1行で書いてください")
 
         cond_nodeID = self.get_expr(cond_cursor, shape='diamond', label='if')
 
@@ -1938,7 +1938,7 @@ class AST2Flowchart:
         # if文に定数条件を使うことは無い(あまり意味がない)のでこの場合はset_sys_exit_error_msg()で除外する
         cond_expr_node_info = self.expr_node_info[f'"{cond_nodeID}"']
         if not self.has_var_reference(cond_expr_node_info["comments"]) and len(cond_expr_node_info["funcs"]) == 0:
-            set_sys_exit_error_msg("static condition cannot be set to if condition")
+            set_sys_exit_error_msg("static condition cannot be set to if condition", "if文の条件に定数だけの式は使用できません")
 
         self.create_edge(nodeID, cond_nodeID, edgeName)
 
@@ -2017,7 +2017,7 @@ class AST2Flowchart:
         cond_cursor = children[0]
 
         if self.get_cursor_extent_start(cond_cursor).line != self.get_cursor_extent_end(cond_cursor).line:
-            set_sys_exit_error_msg("condition expression has to be in one line")
+            set_sys_exit_error_msg("condition expression has to be in one line", "while文の条件式は1行で書いてください")
 
         self.line_info_dict[self.scanning_func].set_loop_start_and_goal(self.get_cursor_extent_start(cursor).line, self.get_cursor_extent_end(cursor).line)
 
@@ -2086,7 +2086,7 @@ class AST2Flowchart:
 
         comp_stmt_cursor, cond_cursor = children
         if self.get_cursor_extent_start(cond_cursor).line != self.get_cursor_extent_end(cond_cursor).line:
-            set_sys_exit_error_msg("condition expression has to be in one line")
+            set_sys_exit_error_msg("condition expression has to be in one line", "do-while文の条件式は1行で書いてください")
 
         self.line_info_dict[self.scanning_func].set_execution_line(self.get_cursor_extent_start(cursor).line)
         self.register_execution_info(init_nodeID, create_do_while_execution_info(self.get_cursor_extent_start(cursor).line, None))
@@ -2140,7 +2140,7 @@ class AST2Flowchart:
             set_sys_exit_error_msg("for header has to have 2 separators")
 
         if for_header_separators[0].line != for_header_separators[1].line:
-            set_sys_exit_error_msg("for header's 2 separators have to be in a line")
+            set_sys_exit_error_msg("for header's 2 separators have to be in a line", "for文の ( ) の中の2つのセミコロン ; は同じ行に書いてください")
 
         self.line_info_dict[self.scanning_func].set_loop_start_and_goal(self.get_cursor_extent_start(cursor).line, self.get_cursor_extent_end(cursor).line)
         for cr in expr_cursors:
@@ -2148,11 +2148,11 @@ class AST2Flowchart:
 
             if self.get_cursor_offset(cr) < for_header_separators[0].offset:
                 if self.get_cursor_extent_start(cr).line != for_header_separators[0].line:
-                    set_sys_exit_error_msg("for initializer in the same line of the first semi colon")
+                    set_sys_exit_error_msg("for initializer in the same line of the first semi colon", "for文の初期化式は、1つ目のセミコロン ; と同じ行に書いてください")
 
                 # もしかしたら変数の値の変更が2つ以上ある場合に対応できていない可能性がある。もしそうなら後で修正する
                 if cr.kind == ci.CursorKind.DECL_STMT:
-                    set_sys_exit_error_msg("this game does not allow that variable initializers in for statement initializer now")
+                    set_sys_exit_error_msg("this game does not allow that variable initializers in for statement initializer now", "本ゲームでは、for文の初期化式で変数を宣言することはできません")
                     var_cr_list = self.get_child_cursor_list(cr)
                     init_nodeID = self.create_node(str(self.get_cursor_line(cursor)), 'invhouse')
                     var_nodeID = init_nodeID
@@ -2174,14 +2174,14 @@ class AST2Flowchart:
                     edgeName = ""
             elif for_header_separators[1].offset < self.get_cursor_offset(cr):
                 if self.get_cursor_extent_end(cr).line != for_header_separators[1].line:
-                    set_sys_exit_error_msg("for initializer in the same line of the first semi colon")
+                    set_sys_exit_error_msg("for initializer in the same line of the first semi colon", "for文の初期化式は、1つ目のセミコロン ; と同じ行に書いてください")
 
                 change_expr_cursor = cr
             else:
                 set_sys_exit_error_msg("error in analyzing contents inside parens of for statement")
 
             if self.get_cursor_line(cursor) != self.get_cursor_extent_end(cr).line:
-                set_sys_exit_error_msg("for statement initializer, condition, change expression have to be in one line")
+                set_sys_exit_error_msg("for statement initializer, condition, change expression have to be in one line", "for文の初期化式・条件式・変化式は1行で書いてください")
 
         if cond_nodeID is None:
             cond_nodeID = self.create_node("for", 'pentagon')
@@ -2214,7 +2214,7 @@ class AST2Flowchart:
             change_nodeID = self.get_expr(change_expr_cursor, shape='parallelogram', label=str(self.get_cursor_line(cursor)))
             # 更新式に関数がある場合は処理が複雑になるので今は対応させない
             if len(self.expr_node_info[f'"{change_nodeID}"']["funcs"]):
-                set_sys_exit_error_msg("functions are not allowed in a change expression of a for statement")
+                set_sys_exit_error_msg("functions are not allowed in a change expression of a for statement", "本ゲームでは、for文の変化式の中で関数を使うことはできません")
 
             self.register_execution_info(change_nodeID, create_for_change_execution_info(self.get_cursor_line(cursor)))
         else:
@@ -2243,7 +2243,7 @@ class AST2Flowchart:
         cond_cursor, comp_exec_cursor = children
 
         if self.get_cursor_extent_start(cond_cursor).line != self.get_cursor_extent_end(cond_cursor).line:
-            set_sys_exit_error_msg("condition expression has to be in one line")
+            set_sys_exit_error_msg("condition expression has to be in one line", "switch文の条件式は1行で書いてください")
 
         # switchもbreakで脱出する枠組みの対象となるのでその情報を登録しておく
         self.line_info_dict[self.scanning_func].set_loop_start_and_goal(self.get_cursor_line(cond_cursor), self.get_cursor_extent_end(cursor).line)
@@ -2328,7 +2328,7 @@ class AST2Flowchart:
 
                 for case_cursor, case_value_cursor in case_cursor_list:
                     if case_value_cursor and self.get_cursor_line(case_cursor) != self.get_cursor_extent_end(case_value_cursor).line:
-                        set_sys_exit_error_msg("case expression has to be in one line")
+                        set_sys_exit_error_msg("case expression has to be in one line", "case の式は1行で書いてください")
 
                     if case_value_cursor:
                         case_nodeID = self.get_expr(case_value_cursor, shape='invtriangle', label='case')
@@ -2367,7 +2367,7 @@ class AST2Flowchart:
                     set_sys_exit_error_msg("number of child cursors of case cursor has to be 2")
                 case_value_cursor, stmt_cursor = children
                 if self.get_cursor_extent_start(comp_exec_cursor).line != self.get_cursor_extent_end(case_value_cursor).line:
-                    set_sys_exit_error_msg("case expression has to be in one line")
+                    set_sys_exit_error_msg("case expression has to be in one line", "case の式は1行で書いてください")
                 case_nodeID = self.get_expr(case_value_cursor, shape='invtriangle')
             else: # ci.CursorKind.DEFAULT_STMT
                 if len(children) != 1:

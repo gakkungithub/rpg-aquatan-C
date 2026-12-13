@@ -967,7 +967,7 @@ class BitMapGenerator:
 
         self.func_name = "main"
         if (func_info := self.func_info_dict.pop(self.func_name, None)) is None:
-            set_sys_exit_error_msg("function \"main\" is not found")
+            set_sys_exit_error_msg("function \"main\" is not found", "main関数が見つかりません")
 
         self.track_function_entry(func_info)
 
@@ -1002,7 +1002,7 @@ class BitMapGenerator:
 
         for labelName, goto_room in self.goto_room_list[self.func_name].items():
             # gotoラベルの処理は後々考える
-            set_sys_exit_error_msg("our game still cannot accept c programs which have goto labels")
+            set_sys_exit_error_msg("our game still cannot accept c programs which have goto labels", "本ゲームでは、gotoラベルを含むCプログラムはまだ使用できません")
 
             to_nodeID = goto_room["to_nodeID"]
             from_nodeID_list = goto_room["from_nodeID"]
@@ -1542,7 +1542,7 @@ class BitMapGenerator:
         elif self.get_node_shape(nodeID) == 'lpromoter':
             if (expr_node_info := self.get_expr_node_info(nodeID)) is None:
                 # 戻り値がある関数で、return文を通らずに関数の最後まで到達する経路がある場合 (void関数の終了には空の計算式が登録されている)
-                set_sys_exit_error_msg(f"function {self.func_name} has to end with return statement")
+                set_sys_exit_error_msg(f"function {self.func_name} has to end with return statement", f"関数 {self.func_name} は、どの経路を通ってもreturn文で終わるようにしてください")
 
             # void関数の終了 (閉じ波括弧またはreturn;) は戻り値の計算式を持たない
             is_void = len(expr_node_info["comments"]) == 0
@@ -1649,7 +1649,7 @@ class BitMapGenerator:
                 var_decl_nodeID: str | None = None
                 for to_nodeID, _ in to_nodeID_info:
                     if self.get_node_shape(to_nodeID) == 'signature':
-                        set_sys_exit_error_msg("this game does not allow variable initializers in for statement initializer")
+                        set_sys_exit_error_msg("this game does not allow variable initializers in for statement initializer", "本ゲームでは、for文の初期化式で変数を宣言することはできません")
                         if var_decl_nodeID is not None:
                             set_sys_exit_error_msg("number of signature nodes which are connected from a for-initializer node has to be 1")
                         var_decl_nodeID = to_nodeID
