@@ -203,15 +203,7 @@ def main():
                         if button_name in ("bgm slider", "se slider"):
                             SBWND.sm_window.drag_knob(button_name, event.pos[0])
                         else:
-                            dx = - (event.pos[0] - sbw_scroll_mouse_pos[0])
-                            if 0 <= SBWND.scrollX + dx <= SBWND.maxScrollX:
-                                SBWND.scrollX += dx
-                            elif SBWND.scrollX + dx < 0:
-                                SBWND.scrollX = 0
-                            else:
-                                SBWND.scrollX = SBWND.maxScrollX
-                            if dx != 0:
-                                SBWND.load_sb()
+                            SBWND.stage_window.scroll(event.pos[0] - sbw_scroll_mouse_pos[0])
                             sbw_scroll_mouse_pos = event.pos
 
                     SBWND.draw(screen)
@@ -576,21 +568,21 @@ def main():
                     if event.type == pygame.MOUSEMOTION:
                         if programCodeWindow_scroll_mouse_pos:
                             dx, dy = event.pos[0] - programCodeWindow_scroll_mouse_pos[0], event.pos[1] - programCodeWindow_scroll_mouse_pos[1]
-                            PCODEWND.offset_y = scroll_offset(PCODEWND.offset_y, dy, PCODEWND.rect.height, PCODEWND.maxY)
-                            PCODEWND.offset_x = scroll_offset(PCODEWND.offset_x, dx, PCODEWND.rect.width, PCODEWND.local_right_edge_x)
+                            PCODEWND.offset_y = scroll_offset(PCODEWND.offset_y, dy, PCODEWND.view_height, PCODEWND.maxY)
+                            PCODEWND.offset_x = scroll_offset(PCODEWND.offset_x, dx, PCODEWND.view_width, PCODEWND.local_right_edge_x)
                             programCodeWindow_scroll_mouse_pos = event.pos
                         elif itemWindow_scroll_mouse_pos:
                             dx, dy = event.pos[0] - itemWindow_scroll_mouse_pos[0], event.pos[1] - itemWindow_scroll_mouse_pos[1]
-                            ITEMWND.offset_y = scroll_offset(ITEMWND.offset_y, dy, ITEMWND.rect.height, ITEMWND.local_bottom_edge_y)
-                            ITEMWND.offset_x = scroll_offset(ITEMWND.offset_x, dx, ITEMWND.rect.width, ITEMWND.local_right_edge_x)
+                            ITEMWND.offset_y = scroll_offset(ITEMWND.offset_y, dy, ITEMWND.view_height, ITEMWND.local_bottom_edge_y)
+                            ITEMWND.offset_x = scroll_offset(ITEMWND.offset_x, dx, ITEMWND.view_width, ITEMWND.local_right_edge_x)
                             itemWindow_scroll_mouse_pos = event.pos
                         elif controllerGuideWindow_scroll_mouse_pos:
                             dy = event.pos[1] - controllerGuideWindow_scroll_mouse_pos[1]
-                            CTRLGWND.offset_y = scroll_offset(CTRLGWND.offset_y, dy, CTRLGWND.rect.height, CTRLGWND.local_bottom_edge_y)
+                            CTRLGWND.offset_y = scroll_offset(CTRLGWND.offset_y, dy, CTRLGWND.view_height, CTRLGWND.local_bottom_edge_y)
                             controllerGuideWindow_scroll_mouse_pos = event.pos
                         elif logWindow_scroll_mouse_pos:
                             dy = event.pos[1] - logWindow_scroll_mouse_pos[1]
-                            LOGWND.offset_y = scroll_offset(LOGWND.offset_y, dy, LOGWND.rect.height, LOGWND.local_bottom_edge_y)
+                            LOGWND.offset_y = scroll_offset(LOGWND.offset_y, dy, LOGWND.view_height, LOGWND.local_bottom_edge_y)
                             logWindow_scroll_mouse_pos = event.pos
                         elif codeElementWindow_scroll_mouse_pos:
                             dy = event.pos[1] - codeElementWindow_scroll_mouse_pos[1]
@@ -1843,6 +1835,7 @@ class Player(Character):
 class Window:
     """ウィンドウの基本クラス"""
     EDGE_WIDTH = 4  # 白枠の幅
+    DRAW_BORDER = True  # 白枠を描くか (描かない場合も EDGE_WIDTH 分の余白は残す)
 
     def __init__(self, rect: pygame.Rect, font_size: int):
         self.width = rect[2]
@@ -1864,7 +1857,8 @@ class Window:
             return
         if bg:
             self.surface.fill(Color(0, 0, 0, 150))
-            pygame.draw.rect(self.surface, pygame.Color(255,255,255,255), self.rect, self.EDGE_WIDTH)
+            if self.DRAW_BORDER:
+                pygame.draw.rect(self.surface, pygame.Color(255,255,255,255), self.rect, self.EDGE_WIDTH)
         else:
             self.surface.fill(Color(0, 0, 0, 0))
 
@@ -1886,7 +1880,15 @@ class ScrollableWindow(Window):
     STRING_COLOR = Color(255, 255, 255, 255)
     TITLE_COLOR = Color(100, 248, 248, 255)
     TITLE_FONT_SIZE = 20
-    KNOB_SIZE = 8
+    BG_COLOR = Color(0, 0, 0, 150)  # Window.draw の背景色と同じ
+    SCROLLBAR_COLOR = Color(255, 255, 255, 255)
+    SCROLLBAR_TRACK_COLOR = Color(255, 255, 255, 60)
+    # スクロールバー用に枠の内側へ確保する余白の幅 (バー本体はこの中に両側1pxずつ空けて描く)
+    SCROLLBAR_GUTTER = 10
+    MIN_KNOB_LENGTH = 16
+    # スクロールする方向。スクロールしない方向にはスクロールバー用の余白を確保しない
+    SCROLL_X = True
+    SCROLL_Y = True
 
     def __init__(self, rect: pygame.Rect, font_size: int):
         Window.__init__(self, rect, font_size)
@@ -1895,6 +1897,16 @@ class ScrollableWindow(Window):
         self.offset_y = 10
         self.local_right_edge_x = 0
         self.local_bottom_edge_y = 0
+
+    @property
+    def view_width(self) -> int:
+        """縦スクロールバーの余白を除いた、内容を表示できる幅"""
+        return self.rect.width - (self.EDGE_WIDTH + self.SCROLLBAR_GUTTER if self.SCROLL_Y else 0)
+
+    @property
+    def view_height(self) -> int:
+        """横スクロールバーの余白を除いた、内容を表示できる高さ"""
+        return self.rect.height - (self.EDGE_WIDTH + self.SCROLLBAR_GUTTER if self.SCROLL_X else 0)
 
     # offset_x, yにローカル座標x, yを加えて、文字列を出力する座標を取得する。
     def draw_string(self, x: int, y: int, string: str, color: pygame.Color | None = None):
@@ -1909,45 +1921,70 @@ class ScrollableWindow(Window):
     # スクロールウィンドウの共通部分を描画する
     def draw_base(self, title: str, max_height: int | None = None, max_width: int|None=None):
         # まずはタイトル
-        self.font.size = self.TITLE_FONT_SIZE
-        surf, _ = self.font.render(title, self.TITLE_COLOR)
-        self.surface.blit(surf, (10, 10))
-        self.font.size = self.font_size
+        if title:
+            self.font.size = self.TITLE_FONT_SIZE
+            surf, _ = self.font.render(title, self.TITLE_COLOR)
+            self.surface.blit(surf, (10, 10))
+            self.font.size = self.font_size
 
-        # もし、枠に収まり切らない場合は、'▼'のような、「スクロール可能」マークを表示させる
-        if self.offset_x + self.local_right_edge_x > self.rect[2]:
-            surf, _ = self.font.render('▶', self.STRING_COLOR)
-            self.surface.blit(surf, (self.width-16-self.font_size, self.height-16))
-        if self.offset_x < 10:
-            surf, _ = self.font.render('◀', self.STRING_COLOR)
-            self.surface.blit(surf, (10, self.height-16))
-        if self.rect[2] - self.local_right_edge_x < self.offset_x < 10:
-            pygame.draw.circle(
-                self.surface,
-                self.STRING_COLOR,
-                (
-                    self.font_size*2 + (self.width-self.font_size*6) * (10 - self.offset_x) / -(self.width - (max_width or self.local_right_edge_x)),
-                    self.height-self.font_size
-                ),
-                self.KNOB_SIZE
-            )
+        # 内容がスクロールバーに重ならないよう、余白にはみ出た内容を背景色で塗り直してからバーを描く
+        edge = self.EDGE_WIDTH
+        if self.SCROLL_Y:
+            self.surface.fill(self.BG_COLOR, pygame.Rect(self.view_width, edge, self.width - edge - self.view_width, self.height - edge * 2))
+        if self.SCROLL_X:
+            self.surface.fill(self.BG_COLOR, pygame.Rect(edge, self.view_height, self.width - edge * 2, self.height - edge - self.view_height))
 
-        if self.offset_y + self.local_bottom_edge_y > self.rect[3]:
-            surf, _ = self.font.render('▼', self.STRING_COLOR)
-            self.surface.blit(surf, (self.width-16, self.height-16))
-        if self.offset_y < 10:
-            surf, _ = self.font.render('▲', self.STRING_COLOR)
-            self.surface.blit(surf, (self.width-16, 10))
-        if self.rect[3] - self.local_bottom_edge_y < self.offset_y < 10:
-            pygame.draw.circle(
-                self.surface,
-                self.STRING_COLOR,
-                (
-                    self.width-self.font_size,
-                    self.font_size*2 + (self.height-self.font_size*6) * (10-self.offset_y) / -(self.height-(max_height or self.local_bottom_edge_y))
-                ),
-                self.KNOB_SIZE
-            )
+        if self.SCROLL_X:
+            self._draw_scrollbar(False, self.offset_x, max_width or self.local_right_edge_x, self.view_width)
+        if self.SCROLL_Y:
+            self._draw_scrollbar(True, self.offset_y, max_height or self.local_bottom_edge_y, self.view_height)
+
+    def _draw_scrollbar(self, is_vertical: bool, offset: int, content_size: int, view_size: int):
+        """スクロールできる場合のみ、三角マーク(その方向へスクロールできる時だけ)と長方形のノブを描く"""
+        can_scroll_back = offset < 10
+        can_scroll_forward = offset + content_size > view_size
+        if not (can_scroll_back or can_scroll_forward):
+            return
+
+        edge = self.EDGE_WIDTH
+        thickness = self.SCROLLBAR_GUTTER - 2
+        if is_vertical:
+            # 縦バーはタイトル行の高さから、横バーの余白の手前まで
+            cross = self.view_width + 1
+            start, end = edge + 4, self.view_height - 2
+        else:
+            cross = self.view_height + 1
+            start, end = edge + 4, self.view_width - 2
+
+        # 三角マークの分を除いた範囲をノブが動く (三角マークが非表示でも位置がずれないよう、範囲は常に確保する)
+        track_start, track_end = start + thickness + 2, end - thickness - 2
+        track_length = max(track_end - track_start, 1)
+
+        # 先頭側は offset=10、末尾側は scroll_offset と同じく view_size - content_size まで動ける
+        scroll_range = max(10 - offset, content_size + 10 - view_size, 1)
+        knob_length = min(max(track_length * view_size // (view_size + scroll_range), self.MIN_KNOB_LENGTH), track_length)
+        knob_pos = track_start + round((track_length - knob_length) * min(max((10 - offset) / scroll_range, 0), 1))
+
+        def to_rect(pos: int, length: int) -> pygame.Rect:
+            return pygame.Rect(cross, pos, thickness, length) if is_vertical else pygame.Rect(pos, cross, length, thickness)
+
+        pygame.draw.rect(self.surface, self.SCROLLBAR_TRACK_COLOR, to_rect(track_start, track_length), border_radius=2)
+        pygame.draw.rect(self.surface, self.SCROLLBAR_COLOR, to_rect(knob_pos, knob_length), border_radius=2)
+
+        if can_scroll_back:
+            self._draw_triangle(to_rect(start, thickness), is_vertical, False)
+        if can_scroll_forward:
+            self._draw_triangle(to_rect(end - thickness, thickness), is_vertical, True)
+
+    def _draw_triangle(self, rect: pygame.Rect, is_vertical: bool, is_forward: bool):
+        """rect 内に、スクロールできる方向 (縦なら上/下、横なら左/右) を指す三角マークを描く"""
+        if is_vertical:
+            points = ([rect.topleft, rect.topright, rect.midbottom] if is_forward
+                      else [rect.bottomleft, rect.bottomright, rect.midtop])
+        else:
+            points = ([rect.topleft, rect.bottomleft, rect.midright] if is_forward
+                      else [rect.topright, rect.bottomright, rect.midleft])
+        pygame.draw.polygon(self.surface, self.SCROLLBAR_COLOR, points)
 
 
 class DimWindow:
@@ -3720,17 +3757,17 @@ class ErrorDialogWindow(ScrollableWindow):
     CLOSE_BUTTON_COLOR = (255, 255, 255)
     CLOSE_BUTTON_LABEL_COLOR = (0, 0, 0)
     WHEEL_SCROLL_LINES = 3
-    # 本文の右側に▼やスクロールノブを描くための余白
-    RIGHT_MARGIN = 40
+    SCROLL_X = False
 
     def __init__(self, rect: pygame.Rect, message_lines: list[str]):
         ScrollableWindow.__init__(self, rect, self.FONT_SIZE)
         self.close_button_font = pygame.freetype.Font(resource_path(FONT_DIR + FONT_NAME), self.CLOSE_BUTTON_FONT_SIZE)
-        # ▲マーク(x = width-16)と重ならないようにタイトル行の右端に置く
-        self.close_button_rect = pygame.Rect(self.width - 100, 8, 70, 22)
+        # 縦スクロールバーの余白と重ならないようにタイトル行の右端に置く
+        self.close_button_rect = pygame.Rect(self.view_width - 80, 8, 70, 22)
         self.overlay = pygame.Surface((SBW_WIDTH, SBW_HEIGHT), pygame.SRCALPHA)
         self.overlay.fill(self.OVERLAY_COLOR)
-        self.lines = self._wrap(message_lines, self.width - self.offset_x - self.RIGHT_MARGIN)
+        # 左右とも offset_x 分の余白を空けて折り返す
+        self.lines = self._wrap(message_lines, self.view_width - self.offset_x * 2)
         self.drag_pos: tuple[int, int] | None = None
         self.close_pressed = False
 
@@ -3779,7 +3816,7 @@ class ErrorDialogWindow(ScrollableWindow):
         return self.rect.collidepoint(self._to_local(pos))
 
     def scroll(self, dy: int):
-        self.offset_y = scroll_offset(self.offset_y, dy, self.rect.height, self.local_bottom_edge_y)
+        self.offset_y = scroll_offset(self.offset_y, dy, self.view_height, self.local_bottom_edge_y)
 
     def close(self):
         SMANAGER.play_se("button_io")
@@ -3822,11 +3859,10 @@ class StageButtonWindow:
     code_explanations = ["変数の宣言と計算", "条件文と関数", "繰り返し文", "配列と構造体", "ポインタ"]
     code_explanations_en = ["Variable", "Cond, Func", "Loops", "Array, Struct", "Pointer"]
 
-    SB_WIDTH = (SBW_WIDTH - 60) // 5
-    SB_HEIGHT = SBW_HEIGHT // 2
-    FONT_SIZE = 32
+    FONT_SIZE = 24
     MINI_BUTTON_FONT_SIZE = 12
     FONT_COLOR = (255, 255, 255)
+    HEADER_TO_STAGE_WINDOW_GAP = 25  # 見出しの下端からステージウィンドウの上端までの間隔
 
     def __init__(self, error_message_list: list[str], color_support: bool):
         self.font = pygame.freetype.Font(resource_path(FONT_DIR + FONT_NAME), self.FONT_SIZE)
@@ -3835,13 +3871,17 @@ class StageButtonWindow:
         self.surface = pygame.Surface((self.rect[2], self.rect[3]))
         self.surface.fill((185, 148, 39))
         self.is_visible = False  # ウィンドウを表示中か？
-        self.button_stages: list[StageButton] = []
         self.tutorial_button_rect = pygame.Rect(self.rect.width - 330, 10, 100, 30)
         self.color_support_button_rect = pygame.Rect(self.rect.width - 220, 10, 100, 30)
         self.english_mode_button_rect = pygame.Rect(self.rect.width - 110, 10, 100, 30)
         self.bg_image = load_image("data", "c_background.png", -1)
-        self.scrollX: int = 0
-        self.maxScrollX = (len(self.code_names) - 5) * (self.SB_WIDTH + 10)
+        self.sm_window = SoundManageWindow(pygame.Rect(SBW_WIDTH * 4/5 - 10, 50, SBW_WIDTH * 1/5, 90))
+        # 見出しの下端を音量調整ウィンドウの下端に揃え、その下にステージウィンドウを置く
+        self.header_bottom = self.sm_window.y + self.sm_window.height
+        # 画面右端と音量調整ウィンドウの間の余白を、ステージウィンドウの左右にも空ける
+        side_margin = SBW_WIDTH - (self.sm_window.x + self.sm_window.width)
+        self.stage_window = StageSelectWindow(side_margin, self.header_bottom + self.HEADER_TO_STAGE_WINDOW_GAP, SBW_WIDTH - side_margin * 2)
+        self.stage_window.show()
 
         try:
             with open(f"{BASE_DIR}/score.json", 'r') as f:
@@ -3853,8 +3893,6 @@ class StageButtonWindow:
         self.load_sb()
         self.mini_button_font = pygame.freetype.Font(resource_path(FONT_DIR + FONT_NAME), self.MINI_BUTTON_FONT_SIZE)
         self.color_support = color_support
-
-        self.sm_window = SoundManageWindow(pygame.Rect(SBW_WIDTH * 4/5 - 10, 50, SBW_WIDTH * 1/5, 90))
 
         self.error_dialog = ErrorDialogWindow(pygame.Rect(20, 40, SBW_WIDTH - 40, SBW_HEIGHT - 80), error_message_list)
         if error_message_list:
@@ -3868,13 +3906,11 @@ class StageButtonWindow:
         self.is_visible = False
 
     def load_sb(self):
-        x = 10 - self.scrollX
-        y = SBW_HEIGHT // 4
-        self.button_stages = []
         explanations = self.code_explanations_en if ISENGLISH else self.code_explanations
-        for i, code_name in enumerate(self.code_names):
-            self.button_stages.append(StageButton(code_name, explanations[i], i, x, y, self.SB_WIDTH, self.SB_HEIGHT, self.scores_dict.get(code_name, 0)))
-            x += self.SB_WIDTH + 10
+        self.stage_window.set_buttons([
+            StageButton(code_name, explanations[i], i, self.scores_dict.get(code_name, 0), self.stage_window.button_size)
+            for i, code_name in enumerate(self.code_names)
+        ])
 
     def blit(self, screen):
         """blit"""
@@ -3888,14 +3924,9 @@ class StageButtonWindow:
 
         screen.blit(self.bg_image, (0, 0))
 
-        self.font.render_to(
-            surf = screen,
-            dest = (SBW_WIDTH // 2 - self.FONT_SIZE * 3, SBW_HEIGHT // 8),
-            text = "Stage Select" if ISENGLISH else "ステージ選択",
-            fgcolor = self.FONT_COLOR
-        )
-        for button in self.button_stages:
-            button.draw(screen)
+        header_surf, _ = self.font.render("Stage Select" if ISENGLISH else "ステージ選択", self.FONT_COLOR)
+        screen.blit(header_surf, header_surf.get_rect(left=SBW_WIDTH // 2 - self.FONT_SIZE * 3, bottom=self.header_bottom))
+        self.stage_window.draw(screen)
 
         # チュートリアルボタン
         pygame.draw.rect(screen, (0, 255, 0), self.tutorial_button_rect)
@@ -3927,9 +3958,8 @@ class StageButtonWindow:
 
     def is_clicked(self, pos):
         # ステージの内容と説明を両方code_namesリストに格納したいので、ステージボタンはインデックスで取得する
-        for i, button in enumerate(self.button_stages):
-            if button.rect.collidepoint(pos):
-                return i
+        if (stage_index := self.stage_window.clicked_index(pos)) is not None:
+            return stage_index
         if self.tutorial_button_rect.collidepoint(pos):
             return "tutorial"
         if self.color_support_button_rect.collidepoint(pos):
@@ -3940,41 +3970,114 @@ class StageButtonWindow:
         return self.sm_window.scroll_knob(pos)
 
 
+class StageSelectWindow(ScrollableWindow):
+    """ステージボタンを横に並べ、横スクロールで選べるウィンドウ"""
+    SCROLL_Y = False
+    DRAW_BORDER = False
+    VISIBLE_BUTTONS = 5  # スクロールせずに表示できるボタン数 (これを超えるとスクロールバーが出る)
+    BUTTON_HEIGHT = 250
+    BUTTON_GAP = 12
+    PADDING = 10  # offset_x/offset_y の初期値と同じ、内容の周囲の余白
+
+    def __init__(self, left: int, top: int, width: int):
+        height = self.PADDING * 2 + self.BUTTON_HEIGHT + self.EDGE_WIDTH + self.SCROLLBAR_GUTTER
+        ScrollableWindow.__init__(self, pygame.Rect(left, top, width, height), 12)
+        # ウィンドウ幅に VISIBLE_BUTTONS 個がちょうど収まるようにボタン幅を決める
+        self.button_width = (width - self.PADDING * 2 - (self.VISIBLE_BUTTONS - 1) * self.BUTTON_GAP) // self.VISIBLE_BUTTONS
+        self.button_size = (self.button_width, self.BUTTON_HEIGHT)
+        self.buttons: list[StageButton] = []
+
+    def set_buttons(self, buttons: list["StageButton"]):
+        self.buttons = buttons
+        for i, button in enumerate(self.buttons):
+            button.rect.topleft = (i * (self.button_width + self.BUTTON_GAP), 0)
+        # 末尾のボタンの右にも PADDING 分の余白を残してスクロールが止まるようにする
+        self.local_right_edge_x = (len(self.buttons) * (self.button_width + self.BUTTON_GAP) - self.BUTTON_GAP + self.PADDING
+                                   if self.buttons else 0)
+        # ボタン数が減った場合でも内容の端より先へスクロールしたままにならないようにする
+        self.offset_x = max(min(self.offset_x, self.PADDING), min(self.view_width - self.local_right_edge_x, self.PADDING))
+
+    def scroll(self, dx: int):
+        self.offset_x = scroll_offset(self.offset_x, dx, self.view_width, self.local_right_edge_x)
+
+    def _content_area(self) -> pygame.Rect:
+        """ボタンを描画・クリックできる範囲 (枠とスクロールバーの余白を除く)"""
+        edge = self.EDGE_WIDTH
+        return pygame.Rect(edge, edge, self.view_width - edge * 2, self.view_height - edge)
+
+    def draw(self, screen: pygame.Surface):
+        if not self.is_visible:
+            return
+
+        Window.draw(self)
+        # スクロールで枠の外にはみ出たボタンが枠線に重ならないよう、描画範囲を枠の内側に限定する
+        self.surface.set_clip(self._content_area())
+        for button in self.buttons:
+            button.draw(self.surface, (self.offset_x, self.offset_y))
+        self.surface.set_clip(None)
+
+        self.draw_base("")
+        self.blit(screen)
+
+    def clicked_index(self, pos: tuple[int, int]) -> int | None:
+        local_pos = (pos[0] - self.x, pos[1] - self.y)
+        if not self.is_visible or not self._content_area().collidepoint(local_pos):
+            return None
+        for i, button in enumerate(self.buttons):
+            if button.rect.move(self.offset_x, self.offset_y).collidepoint(local_pos):
+                return i
+        return None
+
+
 class StageButton:
     """ボタン"""
     BG_COLOR = (0, 255, 255)
     STAGE_NAME_COLOR = (0, 0, 0)
     STAGE_EXPLANTION_COLOR = (0, 31, 63)
     STAR_COLOR = (254, 230, 0)
+    STAGE_NAME_FONT_SIZE = 24
+    EXPLANATION_FONT_SIZE = 15
+    SCORE_FONT_SIZE = 18
+    STAR_SIZE = 34
+    LABEL_SIDE_PADDING = 8  # ラベルとボタンの左右の端の間に最低限空ける幅
 
-    def __init__(self, code_name: str, code_explanation: str, stage_num: int, pos_x: int, pos_y: int, button_w: int, button_h: int, score: int):
-        self.rect = pygame.Rect(pos_x, pos_y, button_w, button_h)
+    def __init__(self, code_name: str, code_explanation: str, stage_num: int, score: int, size: tuple[int, int]):
+        # 位置は StageSelectWindow 内のローカル座標で、set_buttons で設定する
+        self.rect = pygame.Rect((0, 0), size)
         self.surface = pygame.Surface((self.rect[2], self.rect[3]), pygame.SRCALPHA)
         self.code_name: str = code_name
         self.code_explanation: str = code_explanation
         self.stage_num = stage_num + 1
-        self.font = pygame.freetype.Font(resource_path(FONT_DIR + FONT_NAME), 24)
-        self.star_image = pygame.image.load("star.png").convert_alpha()
+        self.font = pygame.freetype.Font(resource_path(FONT_DIR + FONT_NAME), self.STAGE_NAME_FONT_SIZE)
+        self.star_image = pygame.transform.smoothscale(pygame.image.load("star.png").convert_alpha(), (self.STAR_SIZE, self.STAR_SIZE))
         self.score = score
 
-    def draw(self, surface: pygame.Surface):
+    def draw(self, surface: pygame.Surface, offset: tuple[int, int] = (0, 0)):
         pygame.draw.rect(self.surface, self.BG_COLOR, self.surface.get_rect(), border_radius=12)
-        text_surf, _ = self.font.render(f"Stage {self.stage_num}" if ISENGLISH else f"ステージ　{self.stage_num}", self.STAGE_NAME_COLOR)
-        text_rect = text_surf.get_rect(center=(self.rect.width // 2, self.rect.height // 2))
+        text_surf = self._render_fitting(f"Stage {self.stage_num}" if ISENGLISH else f"ステージ　{self.stage_num}", self.STAGE_NAME_FONT_SIZE, self.STAGE_NAME_COLOR)
+        text_rect = text_surf.get_rect(center=(self.rect.width // 2, self.rect.height // 3))
         self.surface.blit(text_surf, text_rect)
 
-        self.font.size = 12
-        explanation_surf, _ = self.font.render(self.code_explanation, self.STAGE_EXPLANTION_COLOR)
-        explanation_rect = explanation_surf.get_rect(center=(self.rect.width // 2, self.rect.height // 2 + 30))
+        explanation_surf = self._render_fitting(self.code_explanation, self.EXPLANATION_FONT_SIZE, self.STAGE_EXPLANTION_COLOR)
+        explanation_rect = explanation_surf.get_rect(center=(self.rect.width // 2, self.rect.height // 3 + 30))
         self.surface.blit(explanation_surf, explanation_rect)
-        self.font.size = 24
 
+        self.font.size = self.SCORE_FONT_SIZE
         self.surface.blit(self.star_image, self.star_image.get_rect(center=(self.rect.width // 4, self.rect.height * 3 // 4)))
         score_surf, _ = self.font.render(f"× {self.score}/5", self.STAR_COLOR if self.score == 5 else self.STAGE_EXPLANTION_COLOR)
         score_rect = score_surf.get_rect(center=(self.rect.width * 2 // 3, self.rect.height * 3 // 4))
         self.surface.blit(score_surf, score_rect)
 
-        surface.blit(self.surface, self.rect)
+        surface.blit(self.surface, self.rect.move(offset))
+
+    def _render_fitting(self, text: str, font_size: int, color) -> pygame.Surface:
+        """ボタン幅に収まらない場合 (ステージ番号が2桁、説明が長いなど) は、収まるまでフォントを小さくして描画する"""
+        max_width = self.rect.width - self.LABEL_SIDE_PADDING * 2
+        self.font.size = font_size
+        while self.font.size > 8 and self.font.get_rect(text).width > max_width:
+            self.font.size -= 1
+        surf, _ = self.font.render(text, color)
+        return surf
 
 
 class ArrowButtonWindow:
@@ -4132,6 +4235,8 @@ class CommandWindow(Window):
 
 
 class ControllerGuideWindow(ScrollableWindow):
+    SCROLL_X = False
+
     def __init__(self, rect: pygame.Rect, mmapwnd: MiniMapWindow, cmndwnd: CommandWindow):
         ScrollableWindow.__init__(self, rect, 12)
 
@@ -4210,6 +4315,7 @@ class LogWindow(ScrollableWindow):
     TEXT_COLOR = Color(255, 255, 255, 255)
     MISSION_LABEL_COLOR = Color(255, 0, 0, 255)
     MISSION_COLOR = Color(100, 248, 248, 255)
+    SCROLL_X = False
 
     def __init__(self, rect: pygame.Rect):
         ScrollableWindow.__init__(self, rect, 12)
@@ -4368,7 +4474,8 @@ class ProgramCodeWindow(ScrollableWindow):
         self.history: list[ProgramHistory] = []
         self.history_index_not_allowed_chosen_list = []
         self.rollback_index: int | None = None
-        self.auto_scroll_button_rect = pygame.Rect(self.rect.width - 110, self.rect.height - 40, 100, 30)
+        # スクロールバーの余白に重ならないよう、表示領域の右下に置く
+        self.auto_scroll_button_rect = pygame.Rect(self.view_width - 110, self.view_height - 40, 100, 30)
 
     def load_code_lines(self):
         """Cファイルからコードを読み込む"""
@@ -4472,9 +4579,9 @@ class ProgramCodeWindow(ScrollableWindow):
         # もし、現在ロールバックしようとしている行数が13未満の場合、offset_yを10にして、ソースコードの表示を第1行から開始する
         if linenum <= 13:
             self.offset_y = 10
-        # もし、現在ロールバックしようとしている行数が後から12行以内の場合、ウィンドウの下端にプログラムの最終行が表示されるようにoffset_yを調整する
+        # もし、現在ロールバックしようとしている行数が後から12行以内の場合、表示領域の下端にプログラムの最終行が表示されるようにoffset_yを調整する
         elif len(self.lines) - linenum < 12:
-            self.offset_y = 10 - (len(self.lines) - 25) * (self.font_size + 4)
+            self.offset_y = min(10, self.view_height - self.maxY)
         # それ以外なら、現在ロールバックしようとしている行がウィンドウの真ん中に来るように調整する
         else:
             self.offset_y = 10 - (linenum - 12) * (self.font_size + 4)
@@ -4664,6 +4771,7 @@ class SoundManager:
 
 
 class SoundManageWindow(Window):
+    DRAW_BORDER = False
     KNOB_SIZE = 8
     SLIDER_RECT_SIZE = 2
     FONT_COLOR = Color(255, 0, 0, 255)
