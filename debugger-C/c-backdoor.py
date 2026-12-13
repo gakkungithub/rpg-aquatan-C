@@ -52,6 +52,17 @@ def evaluate_expression_address(frame: lldb.SBFrame, expression: str) -> str:
     return str(hex(result))
 # endregion
 
+def disable_buffering(frame: lldb.SBFrame, stream: str) -> bool:
+    """
+    対象プログラムのストリーム (macOSのFILE*) をsetvbufでバッファリングなしにし、出力が即座にファイルへ書かれるようにする
+    失敗した場合はFalseを返す (呼び出し側は毎ステップfflush(0)する方式に切り替える)
+    """
+    result = evaluate_expression_wrapper(frame, f"(int)setvbuf({stream}, (char*)0, 2, 0)")  # 2 = _IONBF
+    if not result.GetError().Success() or result.GetValueAsSigned() != 0:
+        print(f"[warning] failed to disable buffering of {stream}, so fflush(0) is called every step instead: {result.GetError().GetCString()}")
+        return False
+    return True
+
 def get_value_wrapper(value: lldb.SBValue):
     value_str = value.GetValue()
     if not isinstance(value_str, str) and value_str is not None:
@@ -327,6 +338,8 @@ class StandardFunctionIO(Protocol):
     def event_receiver(self) -> Game2DebuggerEvent | None: ...
     def event_sender(self, send_event: Debugger2GameEvent, get_line: bool = True) -> None: ...
     def add_file_info(self, file_info: FileInfo) -> None: ...
+    # バッファリングを無効にできなかったストリームがあるとき、毎ステップfflush(0)で出力を書き出す方式に切り替える
+    def use_fflush_every_step(self) -> None: ...
     def add_memory_info(self, memory_info: MemoryAllocation | MemoryFree) -> None: ...
     def add_str_info(self, str_info: StrcpyInfo) -> None: ...
     # 行の実行後に(変数の値とともに)ゲームへ送信するメッセージを登録する
@@ -834,6 +847,11 @@ class DynamicCommentHandler:
         std_info = self.get_std_function_comment(comment).get("std_info", {})
 
         return_value = self.execute_std_function_call(comment, frame)
+
+        # ゲームはファイルの内容をディスクから読むので、書き込みが毎ステップ反映されるようにバッファリングを無効にする
+        if return_value is not None and int(return_value, 16) != 0:
+            if not disable_buffering(get_thread(frame).GetFrameAtIndex(0), f"(void*){return_value}"):
+                self.get_std_function_io().use_fflush_every_step()
 
         self.get_std_function_io().add_file_info(
             FileInfo(type = "fopen", address = return_value, filename = std_info.get("filename", ""), varname = std_info.get("varname", ""))
@@ -2343,6 +2361,8 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
     class VarsTracker:
         def __init__(self):
+            # プログラムのグローバル変数名 (初回にシンボルを走査して求め、巻き戻し後も同じバイナリなので使い回す)
+            self.gvar_names: list[str] | None = None
             self.reset_state()
 
         def reset_state(self):
@@ -2367,18 +2387,18 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             self.track_gvar()
 
         def track_gvar(self):
-            gvars = []
-            for module in target.module_iter():
-                for sym in module:
-                    if sym.GetType() != lldb.eSymbolTypeData:  # データシンボル（変数)
-                        continue
+            # 全モジュールのシンボルの走査は1回数十msかかるので、毎ステップは行わない
+            if self.gvar_names is None:
+                self.gvar_names = []
+                for module in target.module_iter():
+                    for sym in module:
+                        if sym.GetType() != lldb.eSymbolTypeData:  # データシンボル（変数)
+                            continue
 
-                    if not (name := sym.GetName()):
-                        continue
+                        if (name := sym.GetName()) and target.FindFirstGlobalVariable(name).IsValid():
+                            self.gvar_names.append(name)
 
-                    var = target.FindFirstGlobalVariable(name)
-                    if var.IsValid():
-                        gvars.append(var)
+            gvars = [var for name in self.gvar_names if (var := target.FindFirstGlobalVariable(name)).IsValid()]
             self.track_var(gvars, self.global_previous_values, is_local=False)
 
         def start_tracking(self, frame: lldb.SBFrame):
@@ -2959,6 +2979,8 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             # dynamic_comment_handler_being_checkedと対になる、関数を呼び出した行 (関数から戻った後に完遂させる行)
             self.call_line_being_checked: list[int] = []
             self.std_messages: list[str] = []
+            # 標準出力やfopenしたファイルのバッファリングを無効にできなかった場合はTrue (毎ステップfflush(0)する)
+            self.fflush_every_step = False
             # scanfで読み取られずに標準入力に残っている文字列
             self.stdin_buffer = ""
             self.file_info_to_send: list[FileInfo] = []
@@ -2992,6 +3014,9 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                     self.line_data: dict[str, LineInfoDataByFunc] = json.load(f)
                     self.func_name = self.func_crnt_name
                     self.frame_num: int = 1
+                    # 毎ステップfflushを式評価で呼ぶと1回数十msかかるので、起動時に標準出力のバッファリングを無効にしておく
+                    if not disable_buffering(self.frame, "(void*)__stdoutp"):
+                        self.use_fflush_every_step()
                     self.get_std_outputs()
 
                     self.event_sender(
@@ -3026,6 +3051,9 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             self.vars_checker(self.line_number)
 
         # region 標準ライブラリ関数の解析 (DynamicCommentHandler) のための窓口 (StandardFunctionIO の実装)
+        def use_fflush_every_step(self) -> None:
+            self.fflush_every_step = True
+
         def add_file_info(self, file_info: FileInfo) -> None:
             self.file_info_to_send.append(file_info)
 
@@ -3190,7 +3218,9 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             return state, frame, file_name, line_number, func_name, frame_num
 
         def get_std_outputs(self):
-            evaluate_expression_wrapper(self.frame, "(int)fflush(0)")
+            # 標準出力とfopenしたファイルは通常バッファリングを無効にしているので、無効にできなかった場合だけflushする
+            if self.fflush_every_step:
+                evaluate_expression_wrapper(self.frame, "(int)fflush(0)")
 
             # 新しい出力だけ読む
             out_chunk = stdout_r.read()
