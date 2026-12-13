@@ -4400,7 +4400,7 @@ class EventSender:
                     )
 
                     # スキップ中の状態には巻き戻せないようにする
-                    if "loop_skip" in msg or "func_skip" in msg or msg["status"] == "stdin_request":
+                    if "loop_skip" in msg or "func_skip_index" in msg or msg["status"] == "stdin_request":
                         self.programCodeWindow.history_index_not_allowed_chosen_list.append(len(self.programCodeWindow.history))
 
                     PLAYER.toggle_analyzed_comments(False, msg.get("analyzed_comments"))
