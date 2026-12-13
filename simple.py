@@ -9,6 +9,7 @@ import sys
 import socket
 import json
 import time
+import traceback
 import math
 from configparser import ConfigParser
 import import_lib
@@ -91,11 +92,26 @@ def resource_path(relative_path: str):
         return os.path.join(sys._MEIPASS, relative_path)
     return os.path.join(os.path.abspath("."), relative_path)
 
+class DebuggerError(Exception):
+    """デバッグシステムとの処理を続けられないエラー (ステージを終了し、メッセージをステージ選択画面に表示する)"""
+
+def stop_server(server: subprocess.Popen, timeout: float = 3.0):
+    """起動したサーバを止め、終了を確認する (終了しなければ強制終了する)"""
+    if server.poll() is not None:
+        return
+    server.terminate()
+    try:
+        server.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        print("The server did not stop, so it was killed" if ISENGLISH else "サーバが終了しないため強制終了しました")
+        server.kill()
+        server.wait()
+
 def quit_game(server: subprocess.Popen, mapname: str):
     """足跡ファイルに終了を記録し、サーバを止めてゲームを終了する"""
     PLAYER.fp.write(f"end, {mapname},{PLAYER.x}, {PLAYER.y}\n")
     PLAYER.fp.close()
-    server.terminate()
+    stop_server(server)
     sys.exit()
 
 def show_tutorial_help():
@@ -251,420 +267,429 @@ def main():
         server = subprocess.Popen(c_backdoor_code, cwd="debugger-C")
         # endregion
 
-        # region マップの初期設定
-        config = ConfigParser()
-        config.read(f"mapdata/{stage_name}/{stage_name}.ini")
-        SCR_WIDTH = int(config.get('screen', 'width'))
-        SCR_HEIGHT = int(config.get('screen', 'height'))
+        # サーバとの通信を続けられないエラーではステージを終了し、エラー内容をステージ選択画面に表示する (スコアは記録しない)
+        try:
+            # region マップの初期設定
+            config = ConfigParser()
+            config.read(f"mapdata/{stage_name}/{stage_name}.ini")
+            SCR_WIDTH = int(config.get('screen', 'width'))
+            SCR_HEIGHT = int(config.get('screen', 'height'))
 
-        SCR_RECT = pygame.Rect(0, 0, SCR_WIDTH, SCR_HEIGHT)
-        TXTBOX_HEIGHT = 40
-        TXTBOX_RECT = pygame.Rect(0, SCR_HEIGHT - TXTBOX_HEIGHT, SCR_WIDTH, TXTBOX_HEIGHT)
+            SCR_RECT = pygame.Rect(0, 0, SCR_WIDTH, SCR_HEIGHT)
+            TXTBOX_HEIGHT = 40
+            TXTBOX_RECT = pygame.Rect(0, SCR_HEIGHT - TXTBOX_HEIGHT, SCR_WIDTH, TXTBOX_HEIGHT)
 
-        RIGHT_WND_WIDTH = 300
-        ## ミニマップの表示座標を設定する
-        MIN_MAP_SIZE = 256
-        MMAP_RECT = pygame.Rect(SCR_WIDTH - RIGHT_WND_WIDTH - MIN_MAP_SIZE - 20, SCR_HEIGHT - MIN_MAP_SIZE - 20, MIN_MAP_SIZE, MIN_MAP_SIZE)
+            RIGHT_WND_WIDTH = 300
+            ## ミニマップの表示座標を設定する
+            MIN_MAP_SIZE = 256
+            MMAP_RECT = pygame.Rect(SCR_WIDTH - RIGHT_WND_WIDTH - MIN_MAP_SIZE - 20, SCR_HEIGHT - MIN_MAP_SIZE - 20, MIN_MAP_SIZE, MIN_MAP_SIZE)
 
-        ## デバッグコードの表示座標を設定する
-        MIN_CODE_SIZE_Y = 440
-        MCODE_RECT = pygame.Rect(SCR_WIDTH - RIGHT_WND_WIDTH - 10, SCR_HEIGHT - MIN_CODE_SIZE_Y - 10, RIGHT_WND_WIDTH, MIN_CODE_SIZE_Y)
+            ## デバッグコードの表示座標を設定する
+            MIN_CODE_SIZE_Y = 440
+            MCODE_RECT = pygame.Rect(SCR_WIDTH - RIGHT_WND_WIDTH - 10, SCR_HEIGHT - MIN_CODE_SIZE_Y - 10, RIGHT_WND_WIDTH, MIN_CODE_SIZE_Y)
 
-        screen = pygame.display.set_mode(SCR_RECT.size, DOUBLEBUF | HWSURFACE)
+            screen = pygame.display.set_mode(SCR_RECT.size, DOUBLEBUF | HWSURFACE)
 
-        PAUSEWND = PauseWindow(SCR_RECT)
-        # コマンド入力ウィンドウ
-        CMNDWND = CommandWindow(TXTBOX_RECT)
-        CMNDWND.hide()
-        # endregion
+            PAUSEWND = PauseWindow(SCR_RECT)
+            # コマンド入力ウィンドウ
+            CMNDWND = CommandWindow(TXTBOX_RECT)
+            CMNDWND.hide()
+            # endregion
 
-        load_charachips()
-        load_mapchips()
+            load_charachips()
+            load_mapchips()
 
-        # region キャラクターの初期設定
-        init_player_chara = str(config.get("game", "player"))
-        init_player_x = int(config.get("game", "player_x"))
-        init_player_y = int(config.get("game", "player_y"))
-        mapname = str(config.get("game", "map"))
+            # region キャラクターの初期設定
+            init_player_chara = str(config.get("game", "player"))
+            init_player_x = int(config.get("game", "player_x"))
+            init_player_y = int(config.get("game", "player_y"))
+            mapname = str(config.get("game", "map"))
 
-        ## コードウィンドウを作る
-        PCODEWND = ProgramCodeWindow(MCODE_RECT, mapname)
-        PCODEWND.show()
+            ## コードウィンドウを作る
+            PCODEWND = ProgramCodeWindow(MCODE_RECT, mapname)
+            PCODEWND.show()
 
-        sender = EventSender(PCODEWND)
+            sender = EventSender(PCODEWND)
 
-        PLAYER = Player(init_player_chara, (init_player_x, init_player_y), DOWN, sender)
-        first_result = sender.receive_json()
-        if "is_end" in first_result:
-            quit_game(server, mapname)
+            PLAYER = Player(init_player_chara, (init_player_x, init_player_y), DOWN, sender)
+            first_result = sender.receive_json()
+            if "is_end" in first_result:
+                quit_game(server, mapname)
 
-        PLAYER.func = first_result["first_func"]
+            PLAYER.func = first_result["first_func"]
 
-        ITEMWND_RECT = pygame.Rect(SCR_WIDTH - RIGHT_WND_WIDTH - 10, 10, RIGHT_WND_WIDTH, SCR_HEIGHT - MIN_CODE_SIZE_Y - 30)
-        ITEMWND = ItemWindow(ITEMWND_RECT, PLAYER)
-        ITEMWND.show()
+            ITEMWND_RECT = pygame.Rect(SCR_WIDTH - RIGHT_WND_WIDTH - 10, 10, RIGHT_WND_WIDTH, SCR_HEIGHT - MIN_CODE_SIZE_Y - 30)
+            ITEMWND = ItemWindow(ITEMWND_RECT, PLAYER)
+            ITEMWND.show()
 
-        for item in items_from(first_result["gvars"]):
-            PLAYER.common_itembag.add(item)
+            for item in items_from(first_result["gvars"]):
+                PLAYER.common_itembag.add(item)
 
-        fieldmap = Map(mapname)
-        fieldmap.add_chara(PLAYER)
+            fieldmap = Map(mapname)
+            fieldmap.add_chara(PLAYER)
 
-        # region ウィンドウの設定
-        MSGWND = MessageWindow(pygame.Rect(BUTTON_WIDTH * 3 + 70 , SCR_HEIGHT // 4 * 3, SCR_WIDTH // 2 - 30, SCR_HEIGHT // 4 - 10), sender)
+            # region ウィンドウの設定
+            MSGWND = MessageWindow(pygame.Rect(BUTTON_WIDTH * 3 + 70 , SCR_HEIGHT // 4 * 3, SCR_WIDTH // 2 - 30, SCR_HEIGHT // 4 - 10), sender)
 
-        if fieldmap.name in ("tutorial", "tutorial_en"):
-            show_tutorial_help()
+            if fieldmap.name in ("tutorial", "tutorial_en"):
+                show_tutorial_help()
 
-        DIMWND = DimWindow(pygame.Rect(0, 0, SCR_WIDTH, SCR_HEIGHT + TXTBOX_HEIGHT), screen)
+            DIMWND = DimWindow(pygame.Rect(0, 0, SCR_WIDTH, SCR_HEIGHT + TXTBOX_HEIGHT), screen)
 
-        STATUSWND = StatusWindow(pygame.Rect(10, 10, SCR_WIDTH // 5 - 10, 100), PLAYER, stage_index)
-        STATUSWND.show()
+            STATUSWND = StatusWindow(pygame.Rect(10, 10, SCR_WIDTH // 5 - 10, 100), PLAYER, stage_index)
+            STATUSWND.show()
 
-        # ミニマップを作る
-        MMAPWND = MiniMapWindow(MMAP_RECT, mapname)
-        MMAPWND.show()
+            # ミニマップを作る
+            MMAPWND = MiniMapWindow(MMAP_RECT, mapname)
+            MMAPWND.show()
 
-        # 操作説明ウィンドウ
-        CTRLGWND = ControllerGuideWindow(pygame.Rect(10, 120, SCR_WIDTH // 5 - 10, 150), MMAPWND, CMNDWND)
-        CTRLGWND.show()
+            # 操作説明ウィンドウ
+            CTRLGWND = ControllerGuideWindow(pygame.Rect(10, 120, SCR_WIDTH // 5 - 10, 150), MMAPWND, CMNDWND)
+            CTRLGWND.show()
 
-        # 今までのアクションのログウィンドウ
-        LOGWND = LogWindow(pygame.Rect(10, 280, SCR_WIDTH // 5 - 10, 370))
-        LOGWND.show()
+            # 今までのアクションのログウィンドウ
+            LOGWND = LogWindow(pygame.Rect(10, 280, SCR_WIDTH // 5 - 10, 370))
+            LOGWND.show()
 
-        BTNWND = ArrowButtonWindow()
-        BTNWND.show()
-        mouse_down = False
-        # endregion
+            BTNWND = ArrowButtonWindow()
+            BTNWND.show()
+            mouse_down = False
+            # endregion
 
-        clock = pygame.time.Clock()
-        PLAYER.fp.write("start," + mapname + "," + str(PLAYER.x)+", " + str(PLAYER.y) + "\n")
+            clock = pygame.time.Clock()
+            PLAYER.fp.write("start," + mapname + "," + str(PLAYER.x)+", " + str(PLAYER.y) + "\n")
 
-        programCodeWindow_scroll_mouse_pos = None
-        itemWindow_scroll_mouse_pos = None
-        controllerGuideWindow_scroll_mouse_pos = None
-        logWindow_scroll_mouse_pos = None
-        codeElementWindow_scroll_mouse_pos = None
+            programCodeWindow_scroll_mouse_pos = None
+            itemWindow_scroll_mouse_pos = None
+            controllerGuideWindow_scroll_mouse_pos = None
+            logWindow_scroll_mouse_pos = None
+            codeElementWindow_scroll_mouse_pos = None
 
-        button_name = None
-        while PLAYER.game_status == "playing":
-            clock.tick(MAX_FRAME_PER_SEC)
+            button_name = None
+            while PLAYER.game_status == "playing":
+                clock.tick(MAX_FRAME_PER_SEC)
 
-            if PLAYER.status["HP"] <= 0 and not MSGWND.is_visible:
-                SMANAGER.stop_bgm()
-                SMANAGER.play_se("game_over")
-                MSGWND.set(*(("Your HP ran off,,, \nGAME OVER !!", (["Go back to the Stage-Select Menu"], 'finished')) if ISENGLISH else
-                             ("プレイヤーのライフが尽きました、、、\nGAME OVER !!", (["ステージ選択画面に戻る"], 'finished'))))
+                if PLAYER.status["HP"] <= 0 and not MSGWND.is_visible:
+                    SMANAGER.stop_bgm()
+                    SMANAGER.play_se("game_over")
+                    MSGWND.set(*(("Your HP ran off,,, \nGAME OVER !!", (["Go back to the Stage-Select Menu"], 'finished')) if ISENGLISH else
+                                 ("プレイヤーのライフが尽きました、、、\nGAME OVER !!", (["ステージ選択画面に戻る"], 'finished'))))
 
-            if len(PLAYER.sender.removed_items):
-                fieldmap.restore_treasures(PLAYER.sender.removed_items)
-                PLAYER.sender.removed_items = []
+                if len(PLAYER.sender.removed_items):
+                    fieldmap.restore_treasures(PLAYER.sender.removed_items)
+                    PLAYER.sender.removed_items = []
 
-            # メッセージウィンドウ表示中は更新を中止
-            if not MSGWND.is_visible:
-                fieldmap.update()
-                # チュートリアルステージではhelp用のメッセージがあり、それを表示させる
-                if fieldmap.name in ("tutorial", "tutorial_en") and PLAYER.sender.programCodeWindow.linenum not in PLAYER.help_line_number_aquired:
-                    show_tutorial_help()
-            elif PLAYER.damage_motion:
-                PLAYER.update(fieldmap)
+                # メッセージウィンドウ表示中は更新を中止
+                if not MSGWND.is_visible:
+                    fieldmap.update()
+                    # チュートリアルステージではhelp用のメッセージがあり、それを表示させる
+                    if fieldmap.name in ("tutorial", "tutorial_en") and PLAYER.sender.programCodeWindow.linenum not in PLAYER.help_line_number_aquired:
+                        show_tutorial_help()
+                elif PLAYER.damage_motion:
+                    PLAYER.update(fieldmap)
 
-            MSGWND.update()
-            offset = calc_offset(PLAYER)
-            if DIMWND.is_visible:
-                DIMWND.dim()
-                pygame.display.update()
-                continue
+                MSGWND.update()
+                offset = calc_offset(PLAYER)
+                if DIMWND.is_visible:
+                    DIMWND.dim()
+                    pygame.display.update()
+                    continue
 
-            fieldmap.draw(screen, offset)
-            MSGWND.draw(screen)
-            STATUSWND.draw(screen)
+                fieldmap.draw(screen, offset)
+                MSGWND.draw(screen)
+                STATUSWND.draw(screen)
 
-            LOGWND.draw(screen, fieldmap.name in ("tutorial", "tutorial_en"))
-            ITEMWND.draw(screen)
-            BTNWND.draw(screen)
-            # ミニマップだけは、メッセージウィンドウと被る場所に表示されるので、メッセージウィンドウ表示中には表示しない
-            if not MSGWND.is_visible:
-                MMAPWND.draw(screen, fieldmap)
+                LOGWND.draw(screen, fieldmap.name in ("tutorial", "tutorial_en"))
+                ITEMWND.draw(screen)
+                BTNWND.draw(screen)
+                # ミニマップだけは、メッセージウィンドウと被る場所に表示されるので、メッセージウィンドウ表示中には表示しない
+                if not MSGWND.is_visible:
+                    MMAPWND.draw(screen, fieldmap)
 
-            PCODEWND.draw(screen, fieldmap)
+                PCODEWND.draw(screen, fieldmap)
 
-            CTRLGWND.draw(screen, bool(MSGWND.choice_messages), ITEMWND.clicked_info_line is not None)
+                CTRLGWND.draw(screen, bool(MSGWND.choice_messages), ITEMWND.clicked_info_line is not None)
 
-            draw_string(screen, SCR_WIDTH-60, 10, f"{PLAYER.x},{PLAYER.y}", pygame.Color(255, 255, 255, 128))  # プレイヤー座標
+                draw_string(screen, SCR_WIDTH-60, 10, f"{PLAYER.x},{PLAYER.y}", pygame.Color(255, 255, 255, 128))  # プレイヤー座標
 
-            if not MSGWND.is_visible:
-                CMNDWND.draw(screen)
+                if not MSGWND.is_visible:
+                    CMNDWND.draw(screen)
 
-            for event in pygame.event.get():
-                if event.type == QUIT:
-                    quit_game(server, mapname)
-                elif event.type == KEYDOWN:
-                    if CMNDWND.is_visible and not MSGWND.is_visible:
-                        cmd = ""
-                        mouse_down = False
+                for event in pygame.event.get():
+                    if event.type == QUIT:
+                        quit_game(server, mapname)
+                    elif event.type == KEYDOWN:
+                        if CMNDWND.is_visible and not MSGWND.is_visible:
+                            cmd = ""
+                            mouse_down = False
 
-                        if (result := CMNDWND.read_input(screen, event)) is None:
-                            continue
+                            if (result := CMNDWND.read_input(screen, event)) is None:
+                                continue
 
-                        parts = result.split(' ', 1)
-                        cmd = parts[0]
-                        parameter = parts[1] if len(parts) > 1 else ''
+                            parts = result.split(' ', 1)
+                            cmd = parts[0]
+                            parameter = parts[1] if len(parts) > 1 else ''
 
-                        if cmd == "":
-                            continue
-                        elif cmd == "rollback":
-                            # 中断中のスキップの途中の状態はゲーム側の履歴と対応しないので、入力を済ませてスキップを完了させる
-                            if MSGWND.pending_skip_type is not None:
-                                MSGWND.set("Input values for scanf by stdin command before rollback !!" if ISENGLISH else "巻き戻しの前に、stdinコマンドで\nscanfへの値を入力してください!!")
-                            elif len(PCODEWND.history) > 1:
-                                sender.send_event(Game2DebuggerEvent(rollback_request = True))
-                                sender.receive_json()
-                            else:
-                                MSGWND.set(*(("Would you go back to rightly after the dungeon began ?", (['Yes', 'No'], 'rollback_to_init')) if ISENGLISH else
-                                             ("ゲーム開始時点に戻りますか?", (['はい', 'いいえ'], 'rollback_to_init'))))
-                        elif cmd == "break":
-                            try:
-                                move = PLAYER.move_history.pop()
-                                DIMWND.show(200, 'warp')
-                                fieldmap.warp_player(move['mapname'], move['x'], move['y'])
-                            except IndexError:
-                                MSGWND.set("No history.")
-                            PLAYER.fp.write(f"break, {mapname},{PLAYER.x}, {PLAYER.y}\n")
-                        elif cmd == "restart":
-                            # ゲームを最初から始める
-                            DIMWND.show(200, 'warp')
-                            fieldmap.warp_player(str(config.get("game", "map")), int(config.get("game", "player_x")), int(config.get("game", "player_y")))
-                            PLAYER.fp.write(f"restart, {mapname},{PLAYER.x}, {PLAYER.y}\n")
-                        elif cmd == "echo":
-                            MSGWND.set(parameter)
-                        elif cmd == "goto":
-                            # 同じマップ内の任意の座標にワープする
-                            dest_x, dest_y = parameter.split(",", 1)
-                            DIMWND.show(200, 'warp')
-                            fieldmap.warp_player(mapname, int(dest_x), int(dest_y))
-                            PLAYER.fp.write(f"goto, {mapname},{PLAYER.x}, {PLAYER.y}\n")
-                        elif cmd == "stdin":
-                            try:
-                                sender.send_event(Game2DebuggerEvent(stdin = f"{parameter}\n"))
-                                stdin_result = sender.receive_json()
+                            if cmd == "":
+                                continue
+                            elif cmd == "rollback":
+                                # 中断中のスキップの途中の状態はゲーム側の履歴と対応しないので、入力を済ませてスキップを完了させる
                                 if MSGWND.pending_skip_type is not None:
-                                    # スキップ中のscanfへの入力なら、応答はスキップの完了か次の入力要求になる
-                                    MSGWND.handle_skip_result(MSGWND.pending_skip_type, stdin_result, fieldmap, is_resumed = True)
+                                    MSGWND.set("Input values for scanf by stdin command before rollback !!" if ISENGLISH else "巻き戻しの前に、stdinコマンドで\nscanfへの値を入力してください!!")
+                                elif len(PCODEWND.history) > 1:
+                                    sender.send_event(Game2DebuggerEvent(rollback_request = True))
+                                    sender.receive_json()
                                 else:
-                                    if stdin_result["status"] == "ok":
-                                        # 今回更新した変数以外の計算コメントは全て消去する
-                                        PLAYER.remove_all_itemvalue_comment()
-                                        PLAYER.update_item_values(stdin_result["items"])
+                                    MSGWND.set(*(("Would you go back to rightly after the dungeon began ?", (['Yes', 'No'], 'rollback_to_init')) if ISENGLISH else
+                                                 ("ゲーム開始時点に戻りますか?", (['はい', 'いいえ'], 'rollback_to_init'))))
+                            elif cmd == "break":
+                                try:
+                                    move = PLAYER.move_history.pop()
+                                    DIMWND.show(200, 'warp')
+                                    fieldmap.warp_player(move['mapname'], move['x'], move['y'])
+                                except IndexError:
+                                    MSGWND.set("No history.")
+                                PLAYER.fp.write(f"break, {mapname},{PLAYER.x}, {PLAYER.y}\n")
+                            elif cmd == "restart":
+                                # ゲームを最初から始める
+                                DIMWND.show(200, 'warp')
+                                fieldmap.warp_player(str(config.get("game", "map")), int(config.get("game", "player_x")), int(config.get("game", "player_y")))
+                                PLAYER.fp.write(f"restart, {mapname},{PLAYER.x}, {PLAYER.y}\n")
+                            elif cmd == "echo":
+                                MSGWND.set(parameter)
+                            elif cmd == "goto":
+                                # 同じマップ内の任意の座標にワープする
+                                dest_x, dest_y = parameter.split(",", 1)
+                                DIMWND.show(200, 'warp')
+                                fieldmap.warp_player(mapname, int(dest_x), int(dest_y))
+                                PLAYER.fp.write(f"goto, {mapname},{PLAYER.x}, {PLAYER.y}\n")
+                            elif cmd == "stdin":
+                                try:
+                                    sender.send_event(Game2DebuggerEvent(stdin = f"{parameter}\n"))
+                                    stdin_result = sender.receive_json()
+                                    if MSGWND.pending_skip_type is not None:
+                                        # スキップ中のscanfへの入力なら、応答はスキップの完了か次の入力要求になる
+                                        MSGWND.handle_skip_result(MSGWND.pending_skip_type, stdin_result, fieldmap, is_resumed = True)
+                                    else:
+                                        if stdin_result["status"] == "ok":
+                                            # 今回更新した変数以外の計算コメントは全て消去する
+                                            PLAYER.remove_all_itemvalue_comment()
+                                            PLAYER.update_item_values(stdin_result["items"])
 
-                                    MSGWND.set(stdin_result['message'])
-                            except (IndexError, ValueError):
-                                MSGWND.set("ERROR...")
-                        elif cmd == "jump":
-                            # 関数の入り口へのワープ (未実装)
-                            MSGWND.set("not valid yet...")
-                        elif cmd == "aquatan":
-                            MSGWND.set("Make aquatan\nGrate Again!!!")
-                        elif cmd == "offset" and ITEMWND.clicked_info_line is not None:
-                            try:
-                                offset = int(parameter)
-                                if offset < -20 or 20 < offset:
-                                    MSGWND.set("offset has to be integer (-20~20)")
-                                else:
-                                    itemValue = ITEMWND.clicked_info_line[1]
-                                    if (pointer_comments := itemValue.pointer_comments) is not None:
-                                        checked_value = pointer_comments[offset]
-                                        checked_var_name = f"*({itemValue.var_name}{f"{offset:+}" if offset >= 0 else f"{offset}"})" if offset != 0 else f"{itemValue.children['*'].var_name}"
-                                        MSGWND.set(f"{checked_var_name} is {checked_value}" if ISENGLISH else f"{checked_var_name} は {checked_value} です")
-                            except:
+                                        MSGWND.set(stdin_result['message'])
+                                except (IndexError, ValueError):
+                                    MSGWND.set("ERROR...")
+                            elif cmd == "jump":
+                                # 関数の入り口へのワープ (未実装)
+                                MSGWND.set("not valid yet...")
+                            elif cmd == "aquatan":
+                                MSGWND.set("Make aquatan\nGrate Again!!!")
+                            elif cmd == "offset" and ITEMWND.clicked_info_line is not None:
+                                try:
+                                    offset = int(parameter)
+                                    if offset < -20 or 20 < offset:
+                                        MSGWND.set("offset has to be integer (-20~20)")
+                                    else:
+                                        itemValue = ITEMWND.clicked_info_line[1]
+                                        if (pointer_comments := itemValue.pointer_comments) is not None:
+                                            checked_value = pointer_comments[offset]
+                                            checked_var_name = f"*({itemValue.var_name}{f"{offset:+}" if offset >= 0 else f"{offset}"})" if offset != 0 else f"{itemValue.children['*'].var_name}"
+                                            MSGWND.set(f"{checked_var_name} is {checked_value}" if ISENGLISH else f"{checked_var_name} は {checked_value} です")
+                                except:
+                                    MSGWND.set("Undefined command")
+                                ITEMWND.clicked_info_line = None
+                            elif cmd in ("down", "left", "right", "up"):
+                                if parameter != "":
+                                    cmd = "\0"
+                                continue
+                            else:
+                                ITEMWND.clicked_info_line = None
                                 MSGWND.set("Undefined command")
-                            ITEMWND.clicked_info_line = None
-                        elif cmd in ("down", "left", "right", "up"):
-                            if parameter != "":
                                 cmd = "\0"
                             continue
-                        else:
-                            ITEMWND.clicked_info_line = None
-                            MSGWND.set("Undefined command")
-                            cmd = "\0"
-                        continue
 
-                    # Command + W の同時押し検知 (Mac: KMOD_META、Windows/Linuxなら KMOD_CTRL)
-                    if event.key == K_w and (event.mod & KMOD_META):
-                        quit_game(server, mapname)
-                    elif event.key == K_c and not MSGWND.is_visible:
-                        CMNDWND.show()
-                    elif event.key == K_p:
-                        SMANAGER.play_se("pause_open")
-                        PAUSEWND.show()
-                    elif event.key == K_f:
+                        # Command + W の同時押し検知 (Mac: KMOD_META、Windows/Linuxなら KMOD_CTRL)
+                        if event.key == K_w and (event.mod & KMOD_META):
+                            quit_game(server, mapname)
+                        elif event.key == K_c and not MSGWND.is_visible:
+                            CMNDWND.show()
+                        elif event.key == K_p:
+                            SMANAGER.play_se("pause_open")
+                            PAUSEWND.show()
+                        elif event.key == K_f:
+                            # 足元にあるのが宝箱かワープゾーンかを調べる
+                            if not MSGWND.is_visible and PLAYER.search(fieldmap):
+                                continue
+                        elif event.key == K_SPACE or event.key == K_RETURN or event.key == K_z:
+                            # メッセージウィンドウ表示中なら次ページへ、そうでなければドアを開けるか話す
+                            if MSGWND.is_visible:
+                                MSGWND.next(fieldmap)
+                            elif not PLAYER.unlock(fieldmap):
+                                PLAYER.talk(fieldmap)
+                        elif event.key in [K_LEFT, K_RIGHT] and bool(MSGWND.choice_messages):
+                            MSGWND.change_choice_message(-1 if event.key == K_LEFT else 1)
+                        elif event.key in [K_DOWN, K_UP] and PCODEWND.rollback_index is not None:
+                            PCODEWND.select_rollback_line(-1 if event.key == K_UP else 1)
+                    # マウス押下時のアクション
+                    elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                        mouse_down = True
+                        start_timer()
+                        if PCODEWND.is_visible:
+                            if PCODEWND.is_cursor_in_window(event.pos) == "scroll":
+                                programCodeWindow_scroll_mouse_pos = event.pos
+                        if ITEMWND.is_visible:
+                            if (action_type := ITEMWND.is_cursor_in_window(event.pos)):
+                                if action_type == 'scroll':
+                                    itemWindow_scroll_mouse_pos = event.pos
+                                elif action_type == "check offset":
+                                    # あり得ないが ITEMWND.clicked_info_line is not None を一応確認
+                                    label_info = (f"Offset of \'{ITEMWND.clicked_info_line[1].var_name}\' (-20~20)", "offset") if ITEMWND.clicked_info_line is not None else None
+                                    CMNDWND.show(label_info)
+                        if CTRLGWND.is_visible:
+                            if CTRLGWND.is_cursor_in_window(event.pos):
+                                controllerGuideWindow_scroll_mouse_pos = event.pos
+                        if LOGWND.is_visible:
+                            if LOGWND.is_cursor_in_window(event.pos):
+                                logWindow_scroll_mouse_pos = event.pos
+                        if PLAYER.is_scrollable_code_element_window(event.pos):
+                            codeElementWindow_scroll_mouse_pos = event.pos
+                        if (cmd := BTNWND.is_clicked(pygame.mouse.get_pos())) is not None:
+                            if CMNDWND.is_visible and cmd not in ("left", "right", "up", "down"):
+                                button_name = None
+                                cmd = None
+                            if cmd not in ("action", "foot"):
+                                button_name = cmd
+
+                    # マウスを離した時のアクション
+                    elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
+                        mouse_down = False
+                        if itemWindow_scroll_mouse_pos:
+                            ITEMWND.is_in_action = True
+
+                        end_timer()
+
+                        if cmd == BTNWND.is_clicked(event.pos):
+                            if cmd == "pause":
+                                SMANAGER.play_se("pause_open")
+                                PAUSEWND.show()
+                            elif cmd == "command":
+                                CMNDWND.show()
+
+                        programCodeWindow_scroll_mouse_pos = None
+                        itemWindow_scroll_mouse_pos = None
+                        controllerGuideWindow_scroll_mouse_pos = None
+                        logWindow_scroll_mouse_pos = None
+                        codeElementWindow_scroll_mouse_pos = None
+                        button_name = None
+
+                    if mouse_down:
+                        if event.type == pygame.MOUSEMOTION:
+                            if programCodeWindow_scroll_mouse_pos:
+                                dx, dy = event.pos[0] - programCodeWindow_scroll_mouse_pos[0], event.pos[1] - programCodeWindow_scroll_mouse_pos[1]
+                                PCODEWND.offset_y = scroll_offset(PCODEWND.offset_y, dy, PCODEWND.view_height, PCODEWND.maxY)
+                                PCODEWND.offset_x = scroll_offset(PCODEWND.offset_x, dx, PCODEWND.view_width, PCODEWND.local_right_edge_x)
+                                programCodeWindow_scroll_mouse_pos = event.pos
+                            elif itemWindow_scroll_mouse_pos:
+                                dx, dy = event.pos[0] - itemWindow_scroll_mouse_pos[0], event.pos[1] - itemWindow_scroll_mouse_pos[1]
+                                ITEMWND.offset_y = scroll_offset(ITEMWND.offset_y, dy, ITEMWND.view_height, ITEMWND.local_bottom_edge_y)
+                                ITEMWND.offset_x = scroll_offset(ITEMWND.offset_x, dx, ITEMWND.view_width, ITEMWND.local_right_edge_x)
+                                itemWindow_scroll_mouse_pos = event.pos
+                            elif controllerGuideWindow_scroll_mouse_pos:
+                                dy = event.pos[1] - controllerGuideWindow_scroll_mouse_pos[1]
+                                CTRLGWND.offset_y = scroll_offset(CTRLGWND.offset_y, dy, CTRLGWND.view_height, CTRLGWND.local_bottom_edge_y)
+                                controllerGuideWindow_scroll_mouse_pos = event.pos
+                            elif logWindow_scroll_mouse_pos:
+                                dy = event.pos[1] - logWindow_scroll_mouse_pos[1]
+                                LOGWND.offset_y = scroll_offset(LOGWND.offset_y, dy, LOGWND.view_height, LOGWND.local_bottom_edge_y)
+                                logWindow_scroll_mouse_pos = event.pos
+                            elif codeElementWindow_scroll_mouse_pos:
+                                dy = event.pos[1] - codeElementWindow_scroll_mouse_pos[1]
+                                dx = event.pos[0] - codeElementWindow_scroll_mouse_pos[0]
+                                crnt_codeElementWindow = PLAYER.codeElementWindow_list[PLAYER.codeElementWindow_index]
+
+                                if dy < 0:
+                                    crnt_codeElementWindow.offset_y = max(crnt_codeElementWindow.offset_y+dy, crnt_codeElementWindow.initial_offset_y)
+                                elif dy >= 0 and not crnt_codeElementWindow.is_bottom_edge:
+                                    crnt_codeElementWindow.offset_y += dy
+                                if dx < 0:
+                                    crnt_codeElementWindow.offset_x = max(crnt_codeElementWindow.offset_x+dx, crnt_codeElementWindow.initial_offset_x)
+                                elif dx >= 0 and not crnt_codeElementWindow.is_right_edge:
+                                    crnt_codeElementWindow.offset_x += dx
+
+                                codeElementWindow_scroll_mouse_pos = event.pos
+
+                        if button_name is not None:
+                            if button_name != BTNWND.is_clicked(pygame.mouse.get_pos()):
+                                button_name = None
+                                cmd = None
+                            else:
+                                cmd = button_name
+
+                    if cmd == "foot":
+                        cmd = ""
                         # 足元にあるのが宝箱かワープゾーンかを調べる
-                        if not MSGWND.is_visible and PLAYER.search(fieldmap):
-                            continue
-                    elif event.key == K_SPACE or event.key == K_RETURN or event.key == K_z:
-                        # メッセージウィンドウ表示中なら次ページへ、そうでなければドアを開けるか話す
+                        if not MSGWND.is_visible:
+                            PLAYER.search(fieldmap)
+                    elif cmd == "action":
+                        cmd = ""
                         if MSGWND.is_visible:
                             MSGWND.next(fieldmap)
                         elif not PLAYER.unlock(fieldmap):
                             PLAYER.talk(fieldmap)
-                    elif event.key in [K_LEFT, K_RIGHT] and bool(MSGWND.choice_messages):
-                        MSGWND.change_choice_message(-1 if event.key == K_LEFT else 1)
-                    elif event.key in [K_DOWN, K_UP] and PCODEWND.rollback_index is not None:
-                        PCODEWND.select_rollback_line(-1 if event.key == K_UP else 1)
-                # マウス押下時のアクション
-                elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                    mouse_down = True
-                    start_timer()
-                    if PCODEWND.is_visible:
-                        if PCODEWND.is_cursor_in_window(event.pos) == "scroll":
-                            programCodeWindow_scroll_mouse_pos = event.pos
-                    if ITEMWND.is_visible:
-                        if (action_type := ITEMWND.is_cursor_in_window(event.pos)):
-                            if action_type == 'scroll':
-                                itemWindow_scroll_mouse_pos = event.pos
-                            elif action_type == "check offset":
-                                # あり得ないが ITEMWND.clicked_info_line is not None を一応確認
-                                label_info = (f"Offset of \'{ITEMWND.clicked_info_line[1].var_name}\' (-20~20)", "offset") if ITEMWND.clicked_info_line is not None else None
-                                CMNDWND.show(label_info)
-                    if CTRLGWND.is_visible:
-                        if CTRLGWND.is_cursor_in_window(event.pos):
-                            controllerGuideWindow_scroll_mouse_pos = event.pos
-                    if LOGWND.is_visible:
-                        if LOGWND.is_cursor_in_window(event.pos):
-                            logWindow_scroll_mouse_pos = event.pos
-                    if PLAYER.is_scrollable_code_element_window(event.pos):
-                        codeElementWindow_scroll_mouse_pos = event.pos
-                    if (cmd := BTNWND.is_clicked(pygame.mouse.get_pos())) is not None:
-                        if CMNDWND.is_visible and cmd not in ("left", "right", "up", "down"):
+
+                while PAUSEWND.is_visible:
+                    PAUSEWND.draw(screen)
+                    pygame.display.update()
+                    for event in pygame.event.get():
+                        if event.type == QUIT or (event.type == KEYDOWN and event.key == K_w and (event.mod & KMOD_META)):
+                            stop_server(server)
+                            print("Game was terminated" if ISENGLISH else "ゲームを終了しました")
+                            sys.exit()
+
+                        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1 and PAUSEWND.is_visible:
+                            if (button_name := PAUSEWND.sm_window.scroll_knob(event.pos)):
+                                continue
+
+                            if PAUSEWND.button_toGame_rect.collidepoint(event.pos):
+                                SMANAGER.play_se("pause_close")
+                                PAUSEWND.hide()
+                            elif PAUSEWND.button_toStageSelect_rect.collidepoint(event.pos):
+                                SMANAGER.play_se("pause_close")
+                                PAUSEWND.hide()
+                                PLAYER.game_status = "quitted"
+                            elif PAUSEWND.button_left.get_clicked_button_name(event.pos):
+                                PAUSEWND.guide_images_index = (PAUSEWND.guide_images_index - 1) % len(PAUSEWND.guide_images_list)
+                                SMANAGER.play_se("scroll")
+                            elif PAUSEWND.button_right.get_clicked_button_name(event.pos):
+                                PAUSEWND.guide_images_index = (PAUSEWND.guide_images_index + 1) % len(PAUSEWND.guide_images_list)
+                                SMANAGER.play_se("scroll")
+                        elif event.type == MOUSEBUTTONUP:
+                            PAUSEWND.sm_window.apply_volume(button_name)
                             button_name = None
-                            cmd = None
-                        if cmd not in ("action", "foot"):
-                            button_name = cmd
 
-                # マウスを離した時のアクション
-                elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
-                    mouse_down = False
-                    if itemWindow_scroll_mouse_pos:
-                        ITEMWND.is_in_action = True
+                        if button_name in ("bgm slider", "se slider") and event.type == pygame.MOUSEMOTION:
+                            PAUSEWND.sm_window.drag_knob(button_name, event.pos[0])
 
-                    end_timer()
+                    offset = calc_offset(PLAYER)
+                    fieldmap.draw(screen, offset)
 
-                    if cmd == BTNWND.is_clicked(event.pos):
-                        if cmd == "pause":
-                            SMANAGER.play_se("pause_open")
-                            PAUSEWND.show()
-                        elif cmd == "command":
-                            CMNDWND.show()
+                pygame.display.flip()
 
-                    programCodeWindow_scroll_mouse_pos = None
-                    itemWindow_scroll_mouse_pos = None
-                    controllerGuideWindow_scroll_mouse_pos = None
-                    logWindow_scroll_mouse_pos = None
-                    codeElementWindow_scroll_mouse_pos = None
-                    button_name = None
-
-                if mouse_down:
-                    if event.type == pygame.MOUSEMOTION:
-                        if programCodeWindow_scroll_mouse_pos:
-                            dx, dy = event.pos[0] - programCodeWindow_scroll_mouse_pos[0], event.pos[1] - programCodeWindow_scroll_mouse_pos[1]
-                            PCODEWND.offset_y = scroll_offset(PCODEWND.offset_y, dy, PCODEWND.view_height, PCODEWND.maxY)
-                            PCODEWND.offset_x = scroll_offset(PCODEWND.offset_x, dx, PCODEWND.view_width, PCODEWND.local_right_edge_x)
-                            programCodeWindow_scroll_mouse_pos = event.pos
-                        elif itemWindow_scroll_mouse_pos:
-                            dx, dy = event.pos[0] - itemWindow_scroll_mouse_pos[0], event.pos[1] - itemWindow_scroll_mouse_pos[1]
-                            ITEMWND.offset_y = scroll_offset(ITEMWND.offset_y, dy, ITEMWND.view_height, ITEMWND.local_bottom_edge_y)
-                            ITEMWND.offset_x = scroll_offset(ITEMWND.offset_x, dx, ITEMWND.view_width, ITEMWND.local_right_edge_x)
-                            itemWindow_scroll_mouse_pos = event.pos
-                        elif controllerGuideWindow_scroll_mouse_pos:
-                            dy = event.pos[1] - controllerGuideWindow_scroll_mouse_pos[1]
-                            CTRLGWND.offset_y = scroll_offset(CTRLGWND.offset_y, dy, CTRLGWND.view_height, CTRLGWND.local_bottom_edge_y)
-                            controllerGuideWindow_scroll_mouse_pos = event.pos
-                        elif logWindow_scroll_mouse_pos:
-                            dy = event.pos[1] - logWindow_scroll_mouse_pos[1]
-                            LOGWND.offset_y = scroll_offset(LOGWND.offset_y, dy, LOGWND.view_height, LOGWND.local_bottom_edge_y)
-                            logWindow_scroll_mouse_pos = event.pos
-                        elif codeElementWindow_scroll_mouse_pos:
-                            dy = event.pos[1] - codeElementWindow_scroll_mouse_pos[1]
-                            dx = event.pos[0] - codeElementWindow_scroll_mouse_pos[0]
-                            crnt_codeElementWindow = PLAYER.codeElementWindow_list[PLAYER.codeElementWindow_index]
-
-                            if dy < 0:
-                                crnt_codeElementWindow.offset_y = max(crnt_codeElementWindow.offset_y+dy, crnt_codeElementWindow.initial_offset_y)
-                            elif dy >= 0 and not crnt_codeElementWindow.is_bottom_edge:
-                                crnt_codeElementWindow.offset_y += dy
-                            if dx < 0:
-                                crnt_codeElementWindow.offset_x = max(crnt_codeElementWindow.offset_x+dx, crnt_codeElementWindow.initial_offset_x)
-                            elif dx >= 0 and not crnt_codeElementWindow.is_right_edge:
-                                crnt_codeElementWindow.offset_x += dx
-
-                            codeElementWindow_scroll_mouse_pos = event.pos
-
-                    if button_name is not None:
-                        if button_name != BTNWND.is_clicked(pygame.mouse.get_pos()):
-                            button_name = None
-                            cmd = None
-                        else:
-                            cmd = button_name
-
-                if cmd == "foot":
-                    cmd = ""
-                    # 足元にあるのが宝箱かワープゾーンかを調べる
-                    if not MSGWND.is_visible:
-                        PLAYER.search(fieldmap)
-                elif cmd == "action":
-                    cmd = ""
-                    if MSGWND.is_visible:
-                        MSGWND.next(fieldmap)
-                    elif not PLAYER.unlock(fieldmap):
-                        PLAYER.talk(fieldmap)
-
-            while PAUSEWND.is_visible:
-                PAUSEWND.draw(screen)
-                pygame.display.update()
-                for event in pygame.event.get():
-                    if event.type == QUIT or (event.type == KEYDOWN and event.key == K_w and (event.mod & KMOD_META)):
-                        server.terminate()
-                        print("Game was terminated" if ISENGLISH else "ゲームを終了しました")
-                        sys.exit()
-
-                    if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1 and PAUSEWND.is_visible:
-                        if (button_name := PAUSEWND.sm_window.scroll_knob(event.pos)):
-                            continue
-
-                        if PAUSEWND.button_toGame_rect.collidepoint(event.pos):
-                            SMANAGER.play_se("pause_close")
-                            PAUSEWND.hide()
-                        elif PAUSEWND.button_toStageSelect_rect.collidepoint(event.pos):
-                            SMANAGER.play_se("pause_close")
-                            PAUSEWND.hide()
-                            PLAYER.game_status = "quitted"
-                        elif PAUSEWND.button_left.get_clicked_button_name(event.pos):
-                            PAUSEWND.guide_images_index = (PAUSEWND.guide_images_index - 1) % len(PAUSEWND.guide_images_list)
-                            SMANAGER.play_se("scroll")
-                        elif PAUSEWND.button_right.get_clicked_button_name(event.pos):
-                            PAUSEWND.guide_images_index = (PAUSEWND.guide_images_index + 1) % len(PAUSEWND.guide_images_list)
-                            SMANAGER.play_se("scroll")
-                    elif event.type == MOUSEBUTTONUP:
-                        PAUSEWND.sm_window.apply_volume(button_name)
-                        button_name = None
-
-                    if button_name in ("bgm slider", "se slider") and event.type == pygame.MOUSEMOTION:
-                        PAUSEWND.sm_window.drag_knob(button_name, event.pos[0])
-
-                offset = calc_offset(PLAYER)
-                fieldmap.draw(screen, offset)
-
-            pygame.display.flip()
-
-        if PLAYER.game_status == "goaled" and mapname not in ("tutorial", "tutorial_en"):
-            with open(f"{BASE_DIR}/score.json", 'w') as f:
-                SBWND.scores_dict[mapname] = max(PLAYER.status["HP"] // 20, 1) if PLAYER.status["HP"] > 0 else 0
-                json.dump(SBWND.scores_dict, f)
-
-        SMANAGER.stop_se("hp_warning")
-        SMANAGER.stop_bgm()
-        server.terminate()
+            if PLAYER.game_status == "goaled" and mapname not in ("tutorial", "tutorial_en"):
+                with open(f"{BASE_DIR}/score.json", 'w') as f:
+                    SBWND.scores_dict[mapname] = max(PLAYER.status["HP"] // 20, 1) if PLAYER.status["HP"] > 0 else 0
+                    json.dump(SBWND.scores_dict, f)
+        except (DebuggerError, ConnectionError, TimeoutError) as e:
+            traceback.print_exc()
+            if isinstance(e, ConnectionError):
+                error_message = "The connection to the debugging system was lost." if ISENGLISH else "デバッグシステムとの接続が切れました。"
+            else:
+                error_message = str(e)
+            error_message_list = error_message.split("\n")
+        finally:
+            SMANAGER.stop_se("hp_warning")
+            SMANAGER.stop_bgm()
+            stop_server(server)
 
 
 def draw_string(screen, x, y, string, color):
@@ -4618,13 +4643,16 @@ class EventSender:
                 buffer = ""
                 while True:
                     if not (data := self.sock.recv(1024)):
-                        raise ConnectionError("Connection closed by remote host.")
+                        raise DebuggerError("The connection to the debugging system was lost." if ISENGLISH else "デバッグシステムとの接続が切れました。")
                     buffer += data.decode()
                     try:
                         msg: Debugger2GameEvent = json.loads(buffer)
                         break  # 成功したら抜ける
                     except json.JSONDecodeError:
                         continue  # JSONがまだ途中なら続けて読む
+
+                if msg["status"] == "error":
+                    raise DebuggerError(msg["message"])
 
                 if msg["status"] == "ng" and PLAYER.status["HP"] > 0:
                     PLAYER.damage()

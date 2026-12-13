@@ -122,7 +122,8 @@ class LineInfoDataByFunc(TypedDict):
 class Debugger2GameEvent(TypedDict):
     message: str
     # stdin_request: スキップ中にscanfへ到達し、入力が揃い次第スキップを再開することを示す
-    status: Literal["ok", "ng", "rollback_accept", "rollback_success", "rollback_fail", "stdin_request"]
+    # error: デバッグシステムがエラーで終了することを示す (messageに表示用のエラー内容を入れる)
+    status: Literal["ok", "ng", "rollback_accept", "rollback_success", "rollback_fail", "stdin_request", "error"]
     first_func: NotRequired[str]
     line: NotRequired[int]
     from_line: NotRequired[int]

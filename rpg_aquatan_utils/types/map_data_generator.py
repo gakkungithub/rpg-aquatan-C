@@ -2,12 +2,20 @@ from rpg_aquatan_utils.types.expr_descriptions import *
 import sys
 import unicodedata
 
-# エラーメッセージの言語。マップ生成部の起動時に set_error_msg_language() で一度だけ設定する
+# エラーメッセージの言語と内部エラーの見出し。マップ生成部・デバッグシステムの起動時に set_error_msg_language() で一度だけ設定する
 _is_english = False
+_internal_error_header_ja = "マップ生成中に内部エラーが発生しました"
 
-def set_error_msg_language(is_english: bool):
-    global _is_english
+def set_error_msg_language(is_english: bool, internal_error_header_ja: str = "マップ生成中に内部エラーが発生しました"):
+    global _is_english, _internal_error_header_ja
     _is_english = is_english
+    _internal_error_header_ja = internal_error_header_ja
+
+class ErrorMsgExit(SystemExit):
+    """set_sys_exit_error_msg() による終了 (メッセージは表示用に整形済み)
+
+    捕捉しなければ通常のsys.exitと同じくメッセージを出力して終了する
+    """
 
 def _char_width(ch: str) -> int:
     """全角文字は半角2文字分として数える"""
@@ -39,24 +47,26 @@ def _wrap_line(line: str, max_width: int) -> list[str]:
     result.append(line)
     return result
 
-def set_sys_exit_error_msg(msg: str, msg_ja: str | None = None):
-    """エラーメッセージを出力してマップ生成を終了する
+def format_error_msg(msg: str, msg_ja: str | None = None) -> str:
+    """表示言語に合わせてエラーメッセージを選び、表示幅で折り返す
 
     msg: 英語のメッセージ
     msg_ja: 日本語のメッセージ。利用者がCプログラムを修正して対処できるエラーにのみ渡す。
-            日本語モードで省略された場合は、マップ生成部の内部エラーとして英語のmsgを表示する
+            日本語モードで省略された場合は、内部エラーとして見出しを付けた英語のmsgを返す
     """
     if _is_english:
         text = msg
     elif msg_ja is not None:
         text = msg_ja
     else:
-        text = f"マップ生成中に内部エラーが発生しました:\n{msg}"
+        text = f"{_internal_error_header_ja}:\n{msg}"
 
     max_width = 100
-    result = [wrapped for line in text.split("\n") for wrapped in _wrap_line(line, max_width)]
+    return "\n".join(wrapped for line in text.split("\n") for wrapped in _wrap_line(line, max_width))
 
-    sys.exit("\n".join(result))
+def set_sys_exit_error_msg(msg: str, msg_ja: str | None = None):
+    """エラーメッセージを出力して終了する (引数は format_error_msg() と同じ)"""
+    raise ErrorMsgExit(format_error_msg(msg, msg_ja))
 
 class GotoRoomInfo(TypedDict):
     to_nodeID: str

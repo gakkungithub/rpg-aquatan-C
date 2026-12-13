@@ -19,6 +19,7 @@ sys.path.append(os.path.dirname(os.path.dirname(__file__)))
 from rpg_aquatan_utils.types.expr_descriptions import *
 from rpg_aquatan_utils.types.execution_info import *
 from rpg_aquatan_utils.types.json_data_type import *
+from rpg_aquatan_utils.types.map_data_generator import ErrorMsgExit, format_error_msg, set_error_msg_language
 
 # break pointを打ってスキップすることも考えられる
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -4501,76 +4502,92 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
         return stdout_file, stderr_file, process, error
 
+    def error_message_of(e: BaseException) -> str:
+        """ゲームに表示するエラー内容を返す (set_sys_exit_error_msgによる終了なら整形済みのメッセージをそのまま使う)"""
+        if isinstance(e, ErrorMsgExit):
+            return str(e.code)
+        if isinstance(e, SystemExit):
+            return format_error_msg(e.code if isinstance(e.code, str) else f"debugger exited with code {e.code}")
+        return format_error_msg(f"{type(e).__name__}: {e}")
+
+    def send_error(message: str) -> None:
+        """エラー内容をゲームに送る (接続が切れていて送れない場合は出力のみ)"""
+        print(message)
+        try:
+            conn.sendall(json.dumps(Debugger2GameEvent(message = message, status = "error")).encode('utf-8'))
+        except OSError as e:
+            print("failed to send the error to the game:" if args.english else "ゲームへのエラー送信に失敗しました:", e)
+
     print(f"[connected] {addr} is connected" if args.english else f"[接続] {addr} が接続しました")
 
+    debugger = None
+    process = None
     stdout_file = None
     stderr_file = None
-
-    try:
-        debugger, target = create_target()
-        stdout_file, stderr_file, process, error = launch_process(target)
-    except Exception as e:
-        print("line:", error_lines(e), f"\n{e} サーバ終了")
-        if stdout_file:
-            os.unlink(stdout_file.name)
-        if stderr_file:
-            os.unlink(stderr_file.name)
-        return
-
-    debug_manager = DebugManager()
-
     stdout_r = None
     stderr_r = None
 
-    while True:
-        try:
-            # 読み取り用にlogファイルを常にopenしておく
-            stdout_r = open(stdout_file.name, "r")
-            stderr_r = open(stderr_file.name, "r")
+    # スレッド内のsys.exit(SystemExit)は捕捉しないと何も出力されずに消えるため、Exceptionと合わせて捕捉してゲームに送る
+    try:
+        debugger, target = create_target()
+        stdout_file, stderr_file, process, error = launch_process(target)
 
-            if not error.Success() or not process or not process.IsValid():
-                print("failed in operation")
-                exit(-1)
+        debug_manager = DebugManager()
 
-            thread: lldb.SBThread = process.GetThreadAtIndex(0)
-            if not thread.IsValid():
-                print("no valid thread found")
-                exit(-1)
+        while True:
+            try:
+                # 読み取り用にlogファイルを常にopenしておく
+                stdout_r = open(stdout_file.name, "r")
+                stderr_r = open(stderr_file.name, "r")
 
-            debug_manager.set_process_and_thread(process, thread)
-            # 変数は次の行での値を見て考える(まず変数チェッカーで次の行に進み変数の更新を確認) => その行と前の行で構文や関数は比較する(構文内の行の移動及び関数の移動は次の行と前の行が共に必要)
-            while process.GetState() == lldb.eStateStopped:
-                debug_manager.analyze_frame()
-        except ProgramFinished:
-            print("プログラムが終了しました")
-            break
-        except RollBack:
-            if stdout_r:
+                if not error.Success() or not process or not process.IsValid():
+                    print("failed in operation")
+                    exit(-1)
+
+                thread: lldb.SBThread = process.GetThreadAtIndex(0)
+                if not thread.IsValid():
+                    print("no valid thread found")
+                    exit(-1)
+
+                debug_manager.set_process_and_thread(process, thread)
+                # 変数は次の行での値を見て考える(まず変数チェッカーで次の行に進み変数の更新を確認) => その行と前の行で構文や関数は比較する(構文内の行の移動及び関数の移動は次の行と前の行が共に必要)
+                while process.GetState() == lldb.eStateStopped:
+                    debug_manager.analyze_frame()
+            except ProgramFinished:
+                print("プログラムが終了しました")
+                break
+            except RollBack:
                 stdout_r.close()
-            if stderr_r:
                 stderr_r.close()
-            os.unlink(stdout_file.name)
-            os.unlink(stderr_file.name)
+                os.unlink(stdout_file.name)
+                os.unlink(stderr_file.name)
 
-            # 新しい一時ファイルを作成してプロセスを再起動
-            debugger, target = create_target()
-            stdout_file, stderr_file, process, error = launch_process(target)
+                # 新しい一時ファイルを作成してプロセスを再起動
+                debugger, target = create_target()
+                stdout_file, stderr_file, process, error = launch_process(target)
 
-            debug_manager.rollback_index = 0
-            debug_manager.reset_state()
-            debug_manager.vars_tracker.reset_state()
-        except Exception as e:
-            print("line:", error_lines(e))
-
-            if stdout_r:
-                stdout_r.close()
-            if stderr_r:
-                stderr_r.close()
-            os.unlink(stdout_file.name)
-            os.unlink(stderr_file.name)
-
-            print(e, "サーバ終了")
-            break
+                debug_manager.rollback_index = 0
+                debug_manager.reset_state()
+                debug_manager.vars_tracker.reset_state()
+    except NoConnection:
+        print("Disconnected from the client" if args.english else "クライアントとの接続が切れました")
+    except (Exception, SystemExit) as e:
+        print("line:", error_lines(e))
+        send_error(error_message_of(e))
+        print("サーバ終了")
+    finally:
+        for file in (stdout_r, stderr_r, stdout_file, stderr_file):
+            if file is not None:
+                file.close()
+        for file in (stdout_file, stderr_file):
+            if file is not None and os.path.exists(file.name):
+                os.unlink(file.name)
+        # デバッグ対象のプロセスを残さないように終了させる
+        if process is not None and process.IsValid():
+            process.Kill()
+        if debugger is not None:
+            lldb.SBDebugger.Destroy(debugger)
+        conn.close()
 
 
 # region コマンドライン引数の確認
@@ -4579,6 +4596,8 @@ parser.add_argument('--name', type=str, required=True, help='string')
 parser.add_argument('--english', action='store_true', help='Enable english mode')
 args = parser.parse_args()
 # endregion
+
+set_error_msg_language(args.english, "デバッグ中に内部エラーが発生しました")
 
 # ゲームからの接続を1つだけ受け付ける
 with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
