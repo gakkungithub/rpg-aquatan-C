@@ -123,11 +123,13 @@ def main():
     SMANAGER = SoundManager()
 
     error_message_list: list[str] = []
+    # ゲーム終了後にステージ選択画面へ戻っても、選択中の言語と色覚サポートの設定を維持する
+    ISENGLISH = False
+    color_support = False
     while True:
         screen = pygame.display.set_mode((SBW_WIDTH, SBW_HEIGHT), DOUBLEBUF | HWSURFACE)
 
-        ISENGLISH = False
-        SBWND = StageButtonWindow(error_message_list)
+        SBWND = StageButtonWindow(error_message_list, color_support)
         SBWND.show()
         SBWND.draw(screen)
         pygame.display.update()
@@ -153,6 +155,13 @@ def main():
                         pygame.quit()
                         sys.exit()
 
+                    # エラーダイアログ表示中はダイアログのみ操作可能にし、ステージ選択の入力は受け付けない
+                    if SBWND.error_dialog.is_visible:
+                        SBWND.error_dialog.handle_event(event)
+                        SBWND.draw(screen)
+                        pygame.display.update()
+                        continue
+
                     # region mouse click event
                     if event.type == pygame.MOUSEBUTTONDOWN:
                         if event.button == 1 and SBWND.is_visible:
@@ -165,6 +174,7 @@ def main():
                                 if SBWND.is_clicked(event.pos) ==  "color_support":
                                     SMANAGER.play_se("button_io")
                                     SBWND.color_support = not SBWND.color_support
+                                    color_support = SBWND.color_support
                             elif button_name == "switch_language":
                                 if SBWND.is_clicked(event.pos) == "switch_language":
                                     ISENGLISH = not ISENGLISH
@@ -231,8 +241,12 @@ def main():
         except subprocess.CalledProcessError as e:
             # ゲーム側が対応できないコードはステージ画面上に出力する
             error_message = e.stderr.removesuffix('\n')
-            error_message_list = error_message.split('\n') if error_message else []
+            if not error_message:
+                error_message = (f"Failed to generate the map data (exit code {e.returncode})" if ISENGLISH
+                                 else f"マップ生成に失敗しました (終了コード {e.returncode})")
+            error_message_list = error_message.split('\n')
             print("stdout:", e.stdout)
+            print("stderr:", e.stderr)
             continue
 
         error_message_list = []
@@ -3682,6 +3696,103 @@ class ItemBag:
         return self.items[-1]
 
 
+class ErrorDialogWindow(ScrollableWindow):
+    """マップ生成エラーの全文をステージ選択画面の手前にスクロール可能な形で表示するダイアログ"""
+    FONT_SIZE = 16
+    CLOSE_BUTTON_FONT_SIZE = 12
+    OVERLAY_COLOR = Color(0, 0, 0, 180)
+    CLOSE_BUTTON_COLOR = (255, 255, 255)
+    CLOSE_BUTTON_LABEL_COLOR = (0, 0, 0)
+    WHEEL_SCROLL_LINES = 3
+    # 本文の右側に▼やスクロールノブを描くための余白
+    RIGHT_MARGIN = 40
+
+    def __init__(self, rect: pygame.Rect, message_lines: list[str]):
+        ScrollableWindow.__init__(self, rect, self.FONT_SIZE)
+        self.close_button_font = pygame.freetype.Font(resource_path(FONT_DIR + FONT_NAME), self.CLOSE_BUTTON_FONT_SIZE)
+        # ▲マーク(x = width-16)と重ならないようにタイトル行の右端に置く
+        self.close_button_rect = pygame.Rect(self.width - 100, 8, 70, 22)
+        self.overlay = pygame.Surface((SBW_WIDTH, SBW_HEIGHT), pygame.SRCALPHA)
+        self.overlay.fill(self.OVERLAY_COLOR)
+        self.lines = self._wrap(message_lines, self.width - self.offset_x - self.RIGHT_MARGIN)
+        self.drag_pos: tuple[int, int] | None = None
+        self.close_pressed = False
+
+    def _wrap(self, message_lines: list[str], max_width: int) -> list[str]:
+        """各行を表示幅に収まるように折り返す (パスや日本語には空白がないため単語単位ではなく文字単位で詰める)"""
+        wrapped: list[str] = []
+        for line in message_lines:
+            line = line.replace('\t', '    ')
+            current = ""
+            for ch in line:
+                if current and self.font.get_rect(current + ch).width > max_width:
+                    wrapped.append(current)
+                    current = ch
+                else:
+                    current += ch
+            wrapped.append(current)
+        return wrapped
+
+    def draw(self, screen: pygame.Surface):
+        if not self.is_visible:
+            return
+
+        screen.blit(self.overlay, (0, 0))
+        Window.draw(self)
+
+        y = self.TITLE_FONT_SIZE + 4
+        for line in self.lines:
+            self.draw_string(0, y, line)
+            y += self.font_size + 4
+
+        self.draw_base("Map Generation Error" if ISENGLISH else "マップ生成エラー")
+
+        pygame.draw.rect(self.surface, self.CLOSE_BUTTON_COLOR, self.close_button_rect)
+        label_surf, _ = self.close_button_font.render("Close" if ISENGLISH else "閉じる", self.CLOSE_BUTTON_LABEL_COLOR)
+        self.surface.blit(label_surf, label_surf.get_rect(center=self.close_button_rect.center))
+
+        self.blit(screen)
+
+    def _to_local(self, pos: tuple[int, int]) -> tuple[int, int]:
+        return pos[0] - self.x, pos[1] - self.y
+
+    def is_close_clicked(self, pos: tuple[int, int]) -> bool:
+        return self.close_button_rect.collidepoint(self._to_local(pos))
+
+    def is_cursor_in_window(self, pos: tuple[int, int]) -> bool:
+        return self.rect.collidepoint(self._to_local(pos))
+
+    def scroll(self, dy: int):
+        self.offset_y = scroll_offset(self.offset_y, dy, self.rect.height, self.local_bottom_edge_y)
+
+    def close(self):
+        SMANAGER.play_se("button_io")
+        self.hide()
+        self.drag_pos = None
+        self.close_pressed = False
+
+    def handle_event(self, event: pygame.event.Event):
+        """ダイアログ表示中のイベント処理 (ドラッグ・ホイールでのスクロールと、閉じる操作)"""
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            if self.is_close_clicked(event.pos):
+                self.close_pressed = True
+            elif self.is_cursor_in_window(event.pos):
+                self.drag_pos = event.pos
+        elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
+            # 押した位置と離した位置の両方が閉じるボタン上の場合のみ閉じる
+            if self.close_pressed and self.is_close_clicked(event.pos):
+                self.close()
+            self.drag_pos = None
+            self.close_pressed = False
+        elif event.type == pygame.MOUSEMOTION and self.drag_pos is not None:
+            self.scroll(event.pos[1] - self.drag_pos[1])
+            self.drag_pos = event.pos
+        elif event.type == pygame.MOUSEWHEEL:
+            self.scroll(event.y * (self.font_size + 4) * self.WHEEL_SCROLL_LINES)
+        elif event.type == KEYDOWN and event.key in (K_ESCAPE, K_RETURN):
+            self.close()
+
+
 class StageButtonWindow:
     """ステージセレクトボタンウィンドウ"""
     # 全20ステージ版の一覧 (切り替え用に残している)
@@ -3698,11 +3809,10 @@ class StageButtonWindow:
     SB_WIDTH = (SBW_WIDTH - 60) // 5
     SB_HEIGHT = SBW_HEIGHT // 2
     FONT_SIZE = 32
-    ERROR_MSG_FONT_SIZE = 16
     MINI_BUTTON_FONT_SIZE = 12
     FONT_COLOR = (255, 255, 255)
 
-    def __init__(self, error_message_list: list[str]):
+    def __init__(self, error_message_list: list[str], color_support: bool):
         self.font = pygame.freetype.Font(resource_path(FONT_DIR + FONT_NAME), self.FONT_SIZE)
 
         self.rect = pygame.Rect(0, 0, SBW_WIDTH , SBW_HEIGHT)
@@ -3716,7 +3826,6 @@ class StageButtonWindow:
         self.bg_image = load_image("data", "c_background.png", -1)
         self.scrollX: int = 0
         self.maxScrollX = (len(self.code_names) - 5) * (self.SB_WIDTH + 10)
-        self.error_message_list = error_message_list
 
         try:
             with open(f"{BASE_DIR}/score.json", 'r') as f:
@@ -3726,11 +3835,14 @@ class StageButtonWindow:
             sys.exit(-1)
 
         self.load_sb()
-        self.error_message_font = pygame.freetype.Font(resource_path(FONT_DIR + FONT_NAME), self.ERROR_MSG_FONT_SIZE)
         self.mini_button_font = pygame.freetype.Font(resource_path(FONT_DIR + FONT_NAME), self.MINI_BUTTON_FONT_SIZE)
-        self.color_support = False
+        self.color_support = color_support
 
         self.sm_window = SoundManageWindow(pygame.Rect(SBW_WIDTH * 4/5 - 10, 50, SBW_WIDTH * 1/5, 90))
+
+        self.error_dialog = ErrorDialogWindow(pygame.Rect(20, 40, SBW_WIDTH - 40, SBW_HEIGHT - 80), error_message_list)
+        if error_message_list:
+            self.error_dialog.show()
 
     def show(self):
         """ウィンドウを表示"""
@@ -3769,14 +3881,6 @@ class StageButtonWindow:
         for button in self.button_stages:
             button.draw(screen)
 
-        for i, error_message in enumerate(self.error_message_list):
-            self.error_message_font.render_to(
-                surf = screen,
-                dest = (self.ERROR_MSG_FONT_SIZE * 2, SBW_HEIGHT * 7 // 8 + self.ERROR_MSG_FONT_SIZE * i),
-                text = error_message,
-                fgcolor = self.FONT_COLOR
-            )
-
         # チュートリアルボタン
         pygame.draw.rect(screen, (0, 255, 0), self.tutorial_button_rect)
         tutorial_label_surf, _ = self.mini_button_font.render("Tutorial" if ISENGLISH else "チュートリアル", (0, 0, 0))
@@ -3801,6 +3905,9 @@ class StageButtonWindow:
         screen.blit(english_mode_label_surf, english_mode_label_rect)
 
         self.sm_window.draw(screen)
+
+        # エラーダイアログは最前面に描画する
+        self.error_dialog.draw(screen)
 
     def is_clicked(self, pos):
         # ステージの内容と説明を両方code_namesリストに格納したいので、ステージボタンはインデックスで取得する
