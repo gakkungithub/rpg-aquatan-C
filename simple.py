@@ -1965,6 +1965,32 @@ class DimWindow:
         self.is_visible = False
 
 
+def var_path_to_expression(var_path: tuple[str, ...]) -> str:
+    """変数名と子要素のパス (例: ('p', '*', 'x')) を C の式 (例: (*p).x) に変換する
+    括弧の付け方は ItemValue.from_dict の var_name に合わせている"""
+    expression = var_path[0]
+    prev_part_kind: Literal["*", "[", "."] | None = None
+
+    for part in var_path[1:]:
+        if part == '*':
+            # 添字・メンバ参照は * より優先順位が高いので、その結果を参照外しする場合は括弧で明示する
+            expression = f"*({expression})" if prev_part_kind in ('[', '.') else f"*{expression}"
+            prev_part_kind = '*'
+            continue
+
+        if prev_part_kind == '*':
+            expression = f"({expression})"
+
+        if part[0] == '[':
+            expression = f"{expression}{part}"
+            prev_part_kind = '['
+        else:
+            expression = f"{expression}.{part}"
+            prev_part_kind = '.'
+
+    return expression
+
+
 class MessageWindow(Window):
     """メッセージウィンドウ"""
 
@@ -2045,7 +2071,7 @@ class MessageWindow(Window):
             self.choice_messages, self.choice_type = choice_message_info
             if self.choice_type == "var_quiz":
                 var_path, self.var_quiz_answer = self.var_quiz_list.pop(0)
-                varname = var_path[0] + "".join(e if e[0] in ('[', '*') else '.' + e for e in var_path[1:])
+                varname = var_path_to_expression(var_path)
                 message_list.append(f"value of \"{varname}\" has changed ?" if ISENGLISH else f"「{varname}」 は 値が変わりましたか?")
 
         if len(message_list) == 0 and choice_message_info is None:
