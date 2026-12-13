@@ -2191,11 +2191,18 @@ class BitMapGenerator:
 
         return start_edge_point, goal_edge_point, dir
 
+    def set_move_event_instead_of_path(self, start_nodeID: str, goal_nodeID: str, comment_window_info: TempCommentWindowInfo | None):
+        """通路を作れない場合に、代わりにワープゾーンで部屋同士を繋げる
+        comment_window_infoがない通路は実行情報を持たない (確認キャラを置かない) ので、その代わりのワープゾーンにも遷移先の実行情報を参照させない
+        (参照させると、遷移先の計算式などの実行情報がワープゾーンに付いてしまい、ワープするだけでその処理の実行として判定されてしまう)"""
+        warp_nodeID = "" if comment_window_info is None else None
+        self.map_info.set_move_event(start_nodeID, goal_nodeID, comment_window_info, self.func_name, warp_nodeID = warp_nodeID)
+
     def create_path(self, start_nodeID: str, goal_nodeID: str, comment_window_info: TempCommentWindowInfo | None):
         start, goal, dir = self.get_edge_point(self.map_info.room_info[start_nodeID]["room_size"], self.map_info.room_info[goal_nodeID]["room_size"])
 
         if start is None or goal is None:
-            self.map_info.set_move_event(start_nodeID, goal_nodeID, comment_window_info, self.func_name)
+            self.set_move_event_instead_of_path(start_nodeID, goal_nodeID, comment_window_info)
             return
 
         check_map: NDArray[np.float64] = 1 - self.only_room_map
@@ -2246,7 +2253,7 @@ class BitMapGenerator:
                 break
 
         if len(path_coordinates) == 0 or (len(path_coordinates) in (1, 2) and comment_window_info is not None):
-            self.map_info.set_move_event(start_nodeID, goal_nodeID, comment_window_info, self.func_name)
+            self.set_move_event_instead_of_path(start_nodeID, goal_nodeID, comment_window_info)
             return
 
         for path_coordinate in path_coordinates:
