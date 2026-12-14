@@ -22,7 +22,7 @@ int main() {
   // for文の初期化式で変数を宣言できないため、ループ変数は先に宣言しておく
   int j;
   int m;
-  for (j = 0; src[j] != ' ' || dest[j] != ' '; j++) {
+  for (j = 0; src[j] != ' ' || dest[j] != '\0'; j++) {
     if (src[j] != dest[j]) {
       same = 0;
       break;
@@ -32,7 +32,7 @@ int main() {
   // 文字列の結合（srcの後ろに "!!!" を追加）
   char suffix[] = "!!!";
   int k = 0;
-  while (suffix[k] != ' ') {
+  while (suffix[k] != '\0') {
     dest[i] = suffix[k];
     i++;
     k++;
