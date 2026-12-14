@@ -79,6 +79,8 @@ cmd = ""
 mouse_down = False
 
 LONGPRESS_EVENT = pygame.USEREVENT + 1
+# 矢印キーまたは矢印ボタンをこの時間(ミリ秒)押し続けるとダッシュになる
+DASH_HOLD_MS = 600
 
 @dataclass(frozen=True)
 class CheckedFuncLocation:
@@ -493,6 +495,9 @@ def main():
                 if len(PLAYER.sender.removed_items):
                     fieldmap.restore_treasures(PLAYER.sender.removed_items)
                     PLAYER.sender.removed_items = []
+
+                # 押し続けている矢印ボタンを伝え、長押しでダッシュになるようにする
+                PLAYER.held_move_button = button_name if button_name in ("down", "left", "right", "up") else None
 
                 # メッセージウィンドウ表示中は更新を中止
                 if not MSGWND.is_visible:
@@ -1318,7 +1323,7 @@ class Player(Character):
             3: ([["関数をスキップしなければ、その関数に応じた部屋に遷移します!!"]], ["再び計算式キャラクター", "と話せ!!"], (13,6)),
             4: ([["黒色のキャラクターに話しかけると「return」に対応して元の部屋に戻ることができます!!"]], ["黒色のキャラクターに話しかけて", "ワープ前の部屋に戻れ!!"], (13,3)),
             9: ([["ようこそ!C言語ダンジョンの世界へ!!"],["青の帽子のキャラクターがあなたです!!"],["これからチュートリアルを開始します!!"],["まずは右にある宝箱を取ってみましょう!!"]], ["アイテム「test」を取得せよ!!"], (27,27)),
-            11: ([["取得したアイテムは右上のアイテムウィンドウで確認できます!!"], ["次は左上のアイテムを取りに行きましょう!!(「shift」キーを押しながら移動でダッシュできます)"]], ["アイテム「c」を取得せよ!!"], (19,20)),
+            11: ([["取得したアイテムは右上のアイテムウィンドウで確認できます!!"], ["次は左上のアイテムを取りに行きましょう!!(矢印キー・矢印ボタンを押し続けるとダッシュになります)"]], ["アイテム「c」を取得せよ!!"], (19,20)),
             14: ([["アイテムには種類(変数の型)があり、", "アイコンが異なります!!"], ["値が更新されたアイテムにはハイライトが引かれており、", "クリックでその内容を確認できます!!"], ["次はドアを開けて、キャラクターに話しかけてみましょう!!"], ["条件が正しいキャラクターに話しかけるとその先に進めます!!(今回は右のキャラが正しいです!!)"]], ["右のキャラクターに話しかけよ!!"], (26,19)),
             20: ([["次は全身白色のキャラクターに話しかけてみましょう!!"], ["彼らはプログラムの計算式を司っていて、話しかけるとその計算式を実行してくれます!!"]], ["計算式キャラクターに", "話しかけろ!!"], (27,17)),
             24: ([["次はアイテム「finalResult」を取得しましょう!!"], ["どうやら計算式にtestCheckという関数が含まれているそうですね、、、"]], ["アイテム「finalResult」を", "取得せよ!!"], (5,11)),
@@ -1328,7 +1333,7 @@ class Player(Character):
             3: ([["If you don't skip function, you warp to the room of function !!"]], ["Talk to the white", "character again !!"], (13,6)),
             4: ([["With talking to the black character, as like \"return\", you can go back to the room you came from !!"]], ["Talk to the black character to be back the room you came from !!"], (13,3)),
             9: ([["Welcome to the C Dungeon Game !!"], ["You are a character with a blue hat !!"], ["Let's begin tutorial !!"],["Move right with the right key onto the treasure box !!", "Then, open the box with \"f\" key for item !!"]], ["Get item \"test\" !!"], (27,27)),
-            11: ([["You got item !!"], ["You can check the item on the right-top window !!"], ["Get item left-top the next !! (dash moving with \"shift\" key)"]], ["Get item \"c\" !!"], (19,20)),
+            11: ([["You got item !!"], ["You can check the item on the right-top window !!"], ["Get item left-top the next !! (keep holding an arrow key or button to dash)"]], ["Get item \"c\" !!"], (19,20)),
             14: ([["There are types of items (variables)", "Different icons for different types !!"], ["Highlight is set to the item with new value, and you can check about the value clicking on the highlighted line !!"], ["Next, open the right door, and talk to the character with a correct C condition over the door !!"]], ["Talk to the right character !!"], (26,19)),
             20: ([["Talk to a white character next!!"], ["They are supervisers of C expressions, and do the expressions for you !!"], ["Similar to condition check, you can understand about the expressions on a red string !!"]], ["Talk to the white", "exp character !!"], (27,17)),
             24: ([["Open a treasure box after getting in the right warp zone !!"], ["It looks like the expression contains a function \"testCheck\"..."]], ["Get item \"finalResult\" !!"], (5,11)),
@@ -1346,6 +1351,12 @@ class Player(Character):
         # 向いている方向の1マス先を取得
         self.facing_directions = DIRECTION_DELTA
 
+        # 押し続けている矢印ボタンの名前 (メインループが毎フレーム設定する)
+        self.held_move_button: str | None = None
+        # 押し続けている移動の向き ('d', 'l', 'r', 'u') と押し始めた時刻
+        self.hold_direction: str | None = None
+        self.hold_start_ms = 0
+
         self.fp = open(PATH, mode='w')
 
     def update(self, mymap: Map):
@@ -1354,6 +1365,9 @@ class Player(Character):
         self.codeElementWindow_list = []
         self.is_foot_action_valid = False
         self.is_foward_action_valid = False
+
+        # 移動中も押し続けているかを追い、離したら押し始めの時刻をやり直す
+        is_dash = self.update_move_hold()
 
         # プレイヤーの移動処理
         if self.moving:
@@ -1388,12 +1402,16 @@ class Player(Character):
                 direction = cmd[0]
                 cmd = "\0"
 
+            # 矢印ボタンを押し続けている間は、長押しイベントを待たずにキーと同じく途切れずに移動する (待つとダッシュしても速くならない)
+            if direction is None and self.held_move_button is not None:
+                direction = self.held_move_button[0]
+
             # コマンドまたは矢印ボタンの入力(cmd入力)がなければキー移動だと考える
             if direction is None:
                 # キー入力 (cmd移動/自動移動がない時のみ許す => 同時入力は受け付けない)
                 pressed_keys = pygame.key.get_pressed()
 
-            self.set_speed(16 if pressed_keys and (pressed_keys[K_LSHIFT] or pressed_keys[K_RSHIFT]) else 8)
+            self.set_speed(16 if is_dash else 8)
 
             move_direction = None
 
@@ -1456,6 +1474,23 @@ class Player(Character):
         # キャラクターアニメーション（frameに応じて描画イメージを切り替える）
         self.frame += 1
         self.image = self.images[self.name][self.direction * 4+(self.frame // self.animcycle % 4)]
+
+    def update_move_hold(self) -> bool:
+        """移動の入力を押し続けている向きを記録し、ダッシュになる時間を過ぎたかを返す
+
+        矢印ボタンの移動入力(cmd)は長押しイベントのたびにしか届かず、1マスの移動の合間に途切れるため、
+        cmdではなくボタンとキーを押している状態から判定する
+        """
+        held_direction = self.held_move_button[0] if self.held_move_button is not None else None
+        if held_direction is None:
+            pressed_keys = pygame.key.get_pressed()
+            held_direction = next((key for key, keycode, *_ in self.directions if pressed_keys[keycode]), None)
+
+        now = pygame.time.get_ticks()
+        if held_direction != self.hold_direction:
+            self.hold_direction = held_direction
+            self.hold_start_ms = now
+        return held_direction is not None and now - self.hold_start_ms >= DASH_HOLD_MS
 
     def set_next_move(self, vx: int, vy: int):
         self.vx, self.vy = vx, vy
@@ -2601,7 +2636,7 @@ class PauseWindow(Window):
         guide_image_names = [("move", "dash"), ("door", "characheckcondition", "expression"), ("item_open", "warp"), ("commandwindow_on",), ("game_quit", "commandwindow_on"), ("status",), ("goal",)]
         self.guide_images_list = [tuple(pygame.transform.smoothscale(load_image("data", f"{name}.png"), (160, 128)) for name in names) for names in guide_image_names]
         self.guide_texts_list = [
-            [["矢印キー/ボタンで移動します"], ["shiftキーを押しながら移動でダッシュします"]],
+            [["矢印キー/ボタンで移動します"], ["矢印キー/ボタンを押し続けるとダッシュします"]],
             [["space/Enterキーは前方へのアクションです", "条件文のキャラに向かうドアを開けます"], ["条件文のキャラに話しかけます", "条件が合致しないとダメージです"], ["次の処理が計算式のとき", "白色のキャラに話しかけて実行します"]],
             [["fキーで足元のアクションを行います", "宝箱を開けると変数に応じたアイテム", "を取得できます"], ["ワープゾーンは条件文に対応しています", "合致する条件のワープゾーンに入りましょう"]],
             [["cキーでコマンドウィンドウを開きます", "\"rollback\"と打つと、過去の処理に戻れます"]],
@@ -2610,7 +2645,7 @@ class PauseWindow(Window):
             [["ダンジョンを進んでこの色の", "ゴールキャラを目指しましょう!!"]]
         ]
         self.guide_texts_list_en = [
-            [["move with arrow keys or buttons"], ["dash moving with shift key"]],
+            [["move with arrow keys or buttons"], ["keep holding an arrow key or button to dash"]],
             [["action to forward with space or Enter key", "open a door to a conditional character"], ["talk to conditional characters", "get damaged if the condition is incorrect"], ["if the next is expression,", "talk to a white character"]],
             [["f key for action on footf", "open treasure box,", "then get item of variable"], ["warp zones are for conditions", "get into a warp zone with correct condition"]],
             [["c key to open the command window", "type \"rollback\", then go back to the past"]],
@@ -4431,7 +4466,7 @@ class ControllerGuideWindow(ScrollableWindow):
             if PLAYER.is_foward_action_valid:
                 self.draw_string(x, y, "space: action to forward" if ISENGLISH else "space: 前方へのアクション")
                 y += self.font_size + 4
-            self.draw_string(x, y, "move with shift: dash" if ISENGLISH else "shift押下中に移動: ダッシュ")
+            self.draw_string(x, y, "hold an arrow: dash" if ISENGLISH else "矢印を押し続ける: ダッシュ")
             y += (self.font_size + 4) * 2
             self.draw_string(x, y, "In Windows" if ISENGLISH else "ウィンドウ内", Color(100, 248, 248, 255))
             y += self.font_size + 4
