@@ -3141,7 +3141,8 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 with open(f"{DATA_DIR}/{self.file_name[:-2]}/{self.file_name[:-2]}_line.json", 'r') as f:
                     self.line_data: dict[str, LineInfoDataByFunc] = json.load(f)
                     self.func_name = self.func_crnt_name
-                    self.frame_num: int = 1
+                    # main の呼び出し元 (start) のフレームも数えるので、1 に固定せず実際のフレーム数にする
+                    self.frame_num: int = self.next_frame_num
                     # 毎ステップfflushを式評価で呼ぶと1回数十msかかるので、起動時に標準出力のバッファリングを無効にしておく
                     if not disable_buffering(self.frame, "(void*)__stdoutp"):
                         self.use_fflush_every_step()

@@ -1620,13 +1620,15 @@ class AST2Flowchart:
                 # 演算子が && または || の場合、左項 (left_expr) の結果によって右項 (right_expr) が計算されるか決まるので、left_expr を expr_id型に変換して、その id を right_expr を作る際に渡す
                 # && の場合、左項が True なら右項は計算される
                 # || の場合、左項が False なら右項は計算される
+                # (&& / || の式自体は常に計算されるので、追加した条件は右項にだけ付ける)
                 if operator_spell in ("&&", "||"):
                     left_expr = self.parse_expr_to_id(expr_crs[0], expr_info, execution_condition)
-                    execution_condition = {**execution_condition, left_expr["expr_id"]: operator_spell == "&&"}
+                    right_execution_condition = {**execution_condition, left_expr["expr_id"]: operator_spell == "&&"}
                 else:
                     left_expr = self.parse_expr(expr_crs[0], expr_info, execution_condition)
+                    right_execution_condition = execution_condition
 
-                right_expr = self.parse_expr(expr_crs[1], expr_info, execution_condition, var_info_for_func)
+                right_expr = self.parse_expr(expr_crs[1], expr_info, right_execution_condition, var_info_for_func)
                 expr: list[ExprDescriptionPart] = [left_expr, TextPart(text = operator_spell), right_expr]
 
             description = expr_info.get_binary_operator_description(operator_spell, left_expr, right_expr)
