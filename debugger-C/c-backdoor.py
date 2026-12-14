@@ -2,9 +2,13 @@ from __future__ import annotations
 import faulthandler
 faulthandler.enable()
 import sys
+import os
+# スクリプトのディレクトリ (同梱の debugger-C/lldb) は PYTHONPATH より先に探されるため、
+# setup_mac.sh で検出した LLDB はここで先頭に追加して優先させる
+if os.environ.get("LLDB_PYTHONPATH"):
+    sys.path.insert(0, os.environ["LLDB_PYTHONPATH"])
 import lldb
 import argparse
-import os
 import struct
 import threading
 import socket

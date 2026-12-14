@@ -5,7 +5,7 @@ import uuid
 sys.path.append(os.path.dirname(os.path.dirname(__file__)))
 import import_lib
 
-import_lib.ensure_package("clang", "clang.cindex")
+import_lib.ensure_package("libclang", "clang.cindex")
 import_lib.ensure_dot_for_graphviz()
 import_lib.ensure_package("graphviz")
 

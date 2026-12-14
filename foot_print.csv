@@ -1,7 +1,0 @@
-start,14_recursion,54, 49
-itemget, 14_recursion,55, 47,fact5
-itemget, 14_recursion,55, 47,fact5
-itemget, 14_recursion,55, 47,fact5
-itemget, 14_recursion,45, 44,fib6
-itemget, 14_recursion,45, 44,fib6
-end, 14_recursion,45, 44

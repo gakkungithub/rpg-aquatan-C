@@ -9,3 +9,8 @@ settings.json
 rawmaps/
 python27/
 __pycache__
+.venv/
+.local_env
+# 実行時に書き込まれるファイル
+score.json
+foot_print.csv

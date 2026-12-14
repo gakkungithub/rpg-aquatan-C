@@ -30,6 +30,10 @@ from rpg_aquatan_utils.types.json_data_type import *
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = BASE_DIR + "/mapdata"
+# scripts/setup_mac.sh が書き出す、この Mac 用の LLDB サーバの設定
+LOCAL_ENV_FILE = os.path.join(BASE_DIR, ".local_env")
+# .local_env がない従来の環境向け (debugger-C/lldb の同梱 LLDB を使う)
+DEFAULT_LLDB_PYTHON = "/opt/homebrew/opt/python@3.13/bin/python3.13"
 # 文と閉じ波括弧が同じ行にあるとLLDBはその行で1回しか止まらず、void関数の終了を区別できないため、空の関数以外は1行にまとめない
 CLANG_FORMAT_STYLE = "--style={BasedOnStyle: LLVM, AllowShortFunctionsOnASingleLine: Empty}"
 
@@ -91,6 +95,22 @@ def resource_path(relative_path: str):
     if hasattr(sys, "_MEIPASS"):
         return os.path.join(sys._MEIPASS, relative_path)
     return os.path.join(os.path.abspath("."), relative_path)
+
+def load_debugger_settings() -> tuple[str, str | None]:
+    """LLDB サーバを動かす Python と LLDB の Python モジュールの場所を返す (環境変数 > .local_env > 従来の既定値)"""
+    settings: dict[str, str] = {}
+    if os.path.exists(LOCAL_ENV_FILE):
+        with open(LOCAL_ENV_FILE, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                key, sep, value = line.partition("=")
+                if sep:
+                    settings[key.strip()] = value.strip()
+    python = os.environ.get("LLDB_PYTHON") or settings.get("LLDB_PYTHON") or DEFAULT_LLDB_PYTHON
+    pythonpath = os.environ.get("LLDB_PYTHONPATH") or settings.get("LLDB_PYTHONPATH")
+    return python, pythonpath
 
 class DebuggerError(Exception):
     """デバッグシステムとの処理を続けられないエラー (ステージを終了し、メッセージをステージ選択画面に表示する)"""
@@ -237,7 +257,7 @@ def main():
             if stage_name not in ("tutorial", "tutorial_en"):
                 subprocess.run(["clang-format", CLANG_FORMAT_STYLE, "-i", cfile])
                 # cファイルを解析してマップデータを生成する (-u: カラーユニバーサルデザイン、-e: 英語)
-                cfcode = ["python3.13", "c-flowchart.py", "-p", stage_name, "-c", cfile]
+                cfcode = [sys.executable, "c-flowchart.py", "-p", stage_name, "-c", cfile]
                 if SBWND.color_support:
                     cfcode.append("-u")
                 if ISENGLISH:
@@ -257,14 +277,25 @@ def main():
             print("stderr:", e.stderr)
             continue
 
+        lldb_python, lldb_pythonpath = load_debugger_settings()
+        if not os.path.exists(lldb_python):
+            error_message_list = ([f"Python for the debugging system was not found: {lldb_python}",
+                                   "Run scripts/setup_mac.sh to set up the environment."] if ISENGLISH
+                                  else [f"デバッグシステム用の Python が見つかりません: {lldb_python}",
+                                        "scripts/setup_mac.sh を実行して環境を整えてください。"])
+            continue
+
         error_message_list = []
         SMANAGER.stop_bgm()
         SMANAGER.play_se("stage_entry")
         # サーバを立てる
-        c_backdoor_code = ["/opt/homebrew/opt/python@3.13/bin/python3.13", "c-backdoor.py", "--name", programpath]
+        c_backdoor_code = [lldb_python, "c-backdoor.py", "--name", programpath]
         if ISENGLISH:
             c_backdoor_code.append("--english")
-        server = subprocess.Popen(c_backdoor_code, cwd="debugger-C")
+        server_env = os.environ.copy()
+        if lldb_pythonpath:
+            server_env["LLDB_PYTHONPATH"] = lldb_pythonpath
+        server = subprocess.Popen(c_backdoor_code, cwd="debugger-C", env=server_env)
         # endregion
 
         # サーバとの通信を続けられないエラーではステージを終了し、エラー内容をステージ選択画面に表示する (スコアは記録しない)
@@ -3908,9 +3939,12 @@ class StageButtonWindow:
         self.stage_window = StageSelectWindow(side_margin, self.header_bottom + self.HEADER_TO_STAGE_WINDOW_GAP, SBW_WIDTH - side_margin * 2)
         self.stage_window.show()
 
+        # score.json は git 管理対象外のため、clone 直後などファイルがない場合は記録なしとして扱う (クリア時に作成される)
         try:
             with open(f"{BASE_DIR}/score.json", 'r') as f:
                 self.scores_dict: dict[str, int] = json.load(f)
+        except FileNotFoundError:
+            self.scores_dict = {}
         except:
             print("error in reading a score file")
             sys.exit(-1)

@@ -12,7 +12,7 @@ import_lib.ensure_package("pydot")
 import_lib.ensure_package("numpy")
 import_lib.ensure_package("scipy", "scipy.ndimage")
 import_lib.ensure_package("matplotlib", "matplotlib.pyplot")
-import_lib.ensure_package("astar", "astar.search")
+import_lib.ensure_package("python-astar", "astar.search")
 
 import pydot
 import numpy as np

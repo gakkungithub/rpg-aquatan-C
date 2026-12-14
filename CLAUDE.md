@@ -9,19 +9,21 @@
 ## 実行方法
 
 ```bash
-mv mapdata_for_distribute mapdata   # 初回のみ。mapdata/ は gitignore 対象で、ステージの読み書きはここで行われる
-python3.13 simple.py
+./scripts/setup_mac.sh        # 初回 (と依存を更新したとき)。詳細は INSTALL.md
+.venv/bin/python simple.py
 ```
 
-- 実質的に macOS + Homebrew 専用。Python **3.13** が必要。`simple.py` は LLDB サーバを `/opt/homebrew/opt/python@3.13/bin/python3.13` というハードコードされたインタプリタで起動し、`debugger-C/lldb/` は CPython 3.13/darwin 向けにビルドされた LLDB バインディングを同梱したもの。
+- 実質的に macOS (Apple Silicon) + Homebrew + Xcode Command Line Tools 専用。`setup_mac.sh` が `Brewfile`(python@3.13、graphviz、clang-format、llvm@20)を導入し、`.venv` に `requirements.txt` を入れ、`mapdata_for_distribute/` を `mapdata/` にコピーし、LLDB サーバ用の設定を `.local_env` に書き出す。
+- ゲーム本体とマップ生成部は同じ Python(`sys.executable`)で動く。LLDB サーバは LLDB の Python モジュールと同じバージョンの Python が必要なため別に起動し、その Python と `lldb -P` のパスは `load_debugger_settings()` が環境変数 `LLDB_PYTHON` / `LLDB_PYTHONPATH` > `.local_env` > 既定値(`/opt/homebrew/opt/python@3.13/bin/python3.13` と同梱の `debugger-C/lldb/`)の順に決める。`c-backdoor.py` は `LLDB_PYTHONPATH` を `sys.path` の先頭に入れ、同梱の LLDB より優先する。同梱の LLDB は Homebrew の `llvm` 20.1.3 にリンクされているため、新しい環境では読み込めない。
+- 共有型定義が `type` 文を使うため、LLDB サーバの Python は 3.12 以上が必要。
 - 実行時に呼び出される外部ツール: `clang-format`、`gcc`、`dot`(graphviz)。
-- Python の依存パッケージは import 時に `import_lib.ensure_package(...)` で自動インストールされる(pygame、clang、graphviz、pydot)。`generate_bit_map.py` は numpy、scipy、matplotlib、`astar`(python-astar)も必要とするが、これらは自動インストール *されない*。
+- Python の依存パッケージは `requirements.txt` で固定している。import 時の `import_lib.ensure_package(...)` による自動インストールも残っている。
 - テストスイート、lint 設定、ビルド手順は存在しない。
 
 特定ステージのマップ生成部のみを実行する場合(`mapdata_generator/` から実行し、`../mapdata/<stage>/` に出力される):
 
 ```bash
-cd mapdata_generator && python3.13 c-flowchart.py -p 04_conditional_branch -c ../mapdata/04_conditional_branch/04_conditional_branch.c
+cd mapdata_generator && ../.venv/bin/python c-flowchart.py -p 04_conditional_branch -c ../mapdata/04_conditional_branch/04_conditional_branch.c
 ```
 
 `-e` = 英語モード、`-u` = カラーユニバーサルデザインモード。
@@ -47,5 +49,5 @@ cd mapdata_generator && python3.13 c-flowchart.py -p 04_conditional_branch -c ..
 ## リポジトリに関する注意
 
 - `mapdata_for_distribute/` がステージの管理対象のソース(ステージごとに `<stage>.c` を含むディレクトリ)。`mapdata/` は作業用コピーで gitignore 対象のため、ステージの C ソースの変更は `mapdata_for_distribute/` に対して行う必要がある。
-- 元のあくあたんエンジン由来の Raspberry Pi(フレームバッファ)対応・マップエディタ・シェルスクリプトは削除済み。`INSTALL.md` はその当時の Raspberry Pi 向け手順で、現在の構成には対応していない。
+- 元のあくあたんエンジン由来の Raspberry Pi(フレームバッファ)対応・マップエディタ・シェルスクリプトは削除済み。`INSTALL.md` は現在の macOS 向けセットアップ手順。
 - `score.json`(ステージクリア記録)と `foot_print.csv` は実行時に書き込まれる。

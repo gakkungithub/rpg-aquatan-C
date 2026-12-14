@@ -3,22 +3,25 @@ C Programming Dungeon Game
 C言語プログラムダンジョン
 =========================
 ## how to execute this system
-Turn on this system after pulling the repository and changing the name of the folder "mapdata_for_distribute" to "mapdata." 
+This system runs on macOS (Apple Silicon) with [Homebrew](https://brew.sh/) and Xcode Command Line Tools (`xcode-select --install`).
+After cloning the repository, run the setup script once at the repository root.
+See [INSTALL.md](INSTALL.md) for details.
 
-「mapdata_for_distribute」フォルダの名前を「mapdata」に変えてから本システムを起動してください. 
+本システムは macOS (Apple Silicon) で動作し, [Homebrew](https://brew.sh/) と Xcode Command Line Tools (`xcode-select --install`) が必要です.
+リポジトリを clone したら, ルートでセットアップスクリプトを一度実行してください. 詳細は [INSTALL.md](INSTALL.md) を参照してください.
 
-The "mapdata" folder contains C source codes; this system generates a map data from the source code in order to depict the dungeon map.
+```bash
+./scripts/setup_mac.sh
+```
 
-「mapdata」フォルダにはcソースコードが含まれており,このソースコードからマップを生成し,ダンジョンを描画します. 
+The "mapdata" folder (copied from "mapdata_for_distribute" by the setup script) contains C source codes; this system generates a map data from the source code in order to depict the dungeon map.
 
-It is required to install "graphviz." (it may be already solved)
-
-graphvizをインストールする必要があります. (多分解決済みです.)
+「mapdata」フォルダ (セットアップスクリプトが「mapdata_for_distribute」からコピーします) にはcソースコードが含まれており,このソースコードからマップを生成し,ダンジョンを描画します. 
 
 ## how to play this game
-Input **python simple.py** on your terminal for executing this game system.
+Input **.venv/bin/python simple.py** on your terminal at the repository root for executing this game system.
 
-**python simple.py** とコマンドを打つことでゲームシステムが起動します.
+リポジトリのルートで **.venv/bin/python simple.py** とコマンドを打つことでゲームシステムが起動します.
 
 Click a white-blue stage button you would like to play this game.
 
