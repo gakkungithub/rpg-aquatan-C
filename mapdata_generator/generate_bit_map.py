@@ -1579,6 +1579,13 @@ class BitMapGenerator:
                 # 戻り値がある関数で、return文を通らずに関数の最後まで到達する経路がある場合 (void関数の終了には空の計算式が登録されている)
                 set_sys_exit_error_msg(f"function {self.func_name} has to end with return statement", f"関数 {self.func_name} は、どの経路を通ってもreturn文で終わるようにしてください")
 
+            ### ここで、previous_lineとexpr_node_info["line"]をくっつける
+            self.set_next_line(previous_line, expr_node_info["line"])
+
+            # breakやif文の終点など、複数の経路から同じreturnに到達する場合は、キャラクターを1体だけ置く
+            if expr_node_info["line"] in self.map_info.execution_comment_handler.return_comments:
+                return
+
             # void関数の終了 (閉じ波括弧またはreturn;) は戻り値の計算式を持たない
             is_void = len(expr_node_info["comments"]) == 0
 
@@ -1608,9 +1615,6 @@ class BitMapGenerator:
             )
 
             self.map_info.execution_comment_handler.register_return_comment(expr_node_info["line"], expr_node_info["comments"], is_void)
-
-            ### ここで、previous_lineとexpr_node_info["line"]をくっつける
-            self.set_next_line(previous_line, expr_node_info["line"])
         # 変数宣言ノードから遷移するノードの種類で変数のタイプを分ける
         elif self.get_node_shape(nodeID) == 'signature':
             if (var_info := self.var_info.get(nodeID)) is None:
