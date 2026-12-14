@@ -4813,11 +4813,12 @@ class ControllerGuideWindow(ScrollableWindow):
                 self.draw_string(x, y, "integer (-20 ~ 20)" if ISENGLISH else "整数 (-20 ~ 20)")
                 y += self.font_size + 4
             else:
-                self.draw_string(x, y, "input command:" if ISENGLISH else "入力コマンド:", Color(255, 0, 0, 255))
+                self.draw_string(x, y, "Available commands:" if ISENGLISH else "入力できるコマンド:", Color(255, 0, 0, 255))
                 y += self.font_size + 4
                 self.draw_string(x, y, "rollback: back to past" if ISENGLISH else "rollback: 過去に戻る")
                 y += self.font_size + 4
-            # self.draw_string(x, y, "input A B..." if ISENGLISH else "A B...を標準入力")
+                self.draw_string(x, y, "stdin A B: input to scanf" if ISENGLISH else "stdin A B: scanfに入力")
+                y += self.font_size + 4
         elif is_choice_messages:
             if INPUT_MODE == "touch":
                 draw_operation(("", ""), ("選択肢のボタン", "choice button"), ("その選択肢に決定", "decide on it"))
