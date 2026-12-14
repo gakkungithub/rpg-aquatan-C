@@ -50,6 +50,8 @@ cd mapdata_generator && ../.venv/bin/python c-flowchart.py -p 04_conditional_bra
 
 **多言語対応:** ユーザー向けの文字列は `"English" if ISENGLISH else "日本語"` の形でインラインに書かれている(マップ生成部/サーバでは `is_english` / `args.english`)。メッセージを追加する際は両言語を用意すること。
 
+**操作方法:** ゲーム本体のグローバル変数 `INPUT_MODE`(`"keyboard"`: キーボード・マウス(既定)、`"touch"`: タッチパネル)をステージ選択画面で選び(K / T キーまたはボタン)、ステージ中は変えない。キーボード・マウスでは画面上のボタンを出さず、キーとクリックの両方を受け付ける。タッチパネルでは画面上の矢印ボタンなど(`ArrowButtonWindow`)、ハイライトのない選択肢のボタン、コマンド入力用の画面キーボード(`OnScreenKeyboard`)を出し、ステージ中とポーズ画面ではパソコンのキーボードの入力を受け付けない(Cmd+W での終了を除く)。画面キーボードは `is_on_screen_key=True` を付けた KEYDOWN イベントを送り、文字の入力は実物のキーと同じく `CommandWindow.read_input` で処理する。操作ガイドウィンドウとポーズ画面のボタンの表示も操作方法に合わせて変わるので、操作を追加・変更する際は両方の操作方法を用意すること。選んだ操作方法は `foot_print.csv` に `input_mode,<値>` の行で記録する。
+
 ## リポジトリに関する注意
 
 - `mapdata_for_distribute/` がステージの管理対象のソース(ステージごとに `<stage>.c` を含むディレクトリ)。`mapdata/` は作業用コピーで gitignore 対象のため、ステージの C ソースの変更は `mapdata_for_distribute/` に対して行う必要がある。
