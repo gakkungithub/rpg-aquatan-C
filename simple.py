@@ -2953,7 +2953,8 @@ class ItemWindow(ScrollableWindow):
             color = self.RED
         else:
             color = self.CYAN if is_declared_comment else self.WHITE
-        pygame.draw.rect(self.surface, color, pygame.Rect(0, y, self.rect.width, 24))
+        # コードウィンドウの実行中の行と同じく、白枠に重ならないよう枠の内側だけを塗る
+        pygame.draw.rect(self.surface, color, pygame.Rect(5, y, self.rect.width - 10, 24))
 
     def draw_itemValue(self, itemValue: ItemValue, x: int, y: int, color: pygame.Color):
         '''値 (item.itemvalue.value) を描画する'''
