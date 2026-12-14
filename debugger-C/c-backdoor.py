@@ -2650,9 +2650,6 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                     var_node["is_analysis_completed"] = True
 
             for child_var_node in var_node["children"]:
-                if child_var_node["name"] == "*" and child_var_node["comments"] is None:
-                    address_str = var_node["comments"].get_result_by_id()
-
                 if (dynamic_comment_handler_w_index := self.analyze_var_expr_comments(child_var_node, skipped_function_list_by_part, frame)):
                     return dynamic_comment_handler_w_index
 
