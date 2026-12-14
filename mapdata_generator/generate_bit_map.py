@@ -706,9 +706,11 @@ class CustomTile(Tile):
             self.distance = current.distance + self.weight
 
 class CustomAStar(AStar):
-    def __init__(self, world, event_map):
+    def __init__(self, world, event_map, path_event_zone: NDArray[np.bool_]):
         super().__init__(world)
         self.event_map = event_map
+        # 通路上の扉・確認キャラの周囲3x3。ここに別の通路を通すと、イベントの横をすり抜けられる膨らんだ道になる
+        self.path_event_zone = path_event_zone
 
     '''
     start_posからtarget_posを結ぶ「最短の」通路を一つ探索し、見つかったらその通路を構成するマスのリストを返す
@@ -748,7 +750,7 @@ class CustomAStar(AStar):
                 continue
 
             # 通行可能マスであることを確認
-            if self.world[nx][ny] == 1 or self.event_map[nx][ny] == 2:
+            if self.world[nx][ny] == 1 or self.event_map[nx][ny] == 2 or self.path_event_zone[nx][ny]:
                 continue
 
             # 周りのマスが部屋を構成していないかを確認
@@ -796,6 +798,11 @@ class BitMapGenerator:
         self.is_english = is_english
 
     def trim_map_padding(self):
+        # 通路はマップの端から1マスの位置まで作られうるため、そのまま余白を残して切り出すと範囲が負になり、空の配列になる
+        # 先に余白分の壁を付け足しておき、切り出す範囲が必ずマップ内に収まるようにする
+        self.floor_map = np.pad(self.floor_map, ((self.PADDING, self.PADDING2), (self.PADDING, self.PADDING2)), mode='constant', constant_values=1)
+        self.map_info.offset["y"] += self.PADDING
+        self.map_info.offset["x"] += self.PADDING
         # 上方向
         top = np.argmax(~np.all(self.floor_map == 1, axis=1))
         # 下方向（反転して調べる）
@@ -2080,7 +2087,24 @@ class BitMapGenerator:
                 self.map_info.event_map = self.expand_map(self.map_info.event_map, map_size, new_shape, fill_value=0, direction=None)
                 return self.find_room_area(room_size, (new_height, new_width), kernel, prev_room_info, add_size)
 
-    def random_edge_point(self, dir: Literal['u', 'd', 'l', 'r'], room_pos: tuple[int, int, int, int], x_max: int, y_max: int):
+    def get_path_event_zone(self) -> NDArray[np.bool_]:
+        """通路上の扉・確認キャラ(部屋の外にあるイベント)を中心とした3x3のマスを返す"""
+        path_events = (self.map_info.event_map == self.map_info.ISEVENT) & (self.only_room_map == 1)
+        return ndimage.binary_dilation(path_events, structure=np.ones((3, 3), dtype=bool))
+
+    def has_floor_around_outside_rooms(self, pos: tuple[int, int]) -> bool:
+        """posを中心とした3x3のうち、部屋の外(通路)に既に床があるか
+        扉・確認キャラを置くマスの横に通路の床があると、そこを通ってイベントをすり抜けられてしまう"""
+        y, x = pos
+        height, width = self.floor_map.shape
+        for ny in range(max(y - 1, 0), min(y + 2, height)):
+            for nx in range(max(x - 1, 0), min(x + 2, width)):
+                if (ny, nx) != (y, x) and self.only_room_map[ny, nx] == 1 and self.floor_map[ny, nx] == 0:
+                    return True
+        return False
+
+    def random_edge_point(self, dir: Literal['u', 'd', 'l', 'r'], room_pos: tuple[int, int, int, int], x_max: int, y_max: int, has_path_event: bool):
+        """has_path_event: この点を端とする通路に扉・確認キャラを置くか"""
         local_ry, local_rx, rheight, rwidth = room_pos
         ry = local_ry + self.map_info.offset["y"]
         rx = local_rx + self.map_info.offset["x"]
@@ -2122,12 +2146,19 @@ class BitMapGenerator:
                     y+1 < y_max and self.map_info.event_map[y+1, x] == 0):
                     candidates.append((y, x))
 
+        # 既存の扉・確認キャラの横に通路の端を作らない。また、自身が扉・確認キャラを置く通路なら、既存の通路の横に端を作らない
+        path_event_zone = self.get_path_event_zone()
+        candidates = [
+            c for c in candidates
+            if not path_event_zone[c] and not (has_path_event and self.has_floor_around_outside_rooms(c))
+        ]
+
         if not candidates:
             return None
 
         return random.choice(candidates)
 
-    def get_edge_point(self, start, goal):
+    def get_edge_point(self, start, goal, has_path_event: bool):
         # start, goalはローカル座標
         h, w = self.floor_map.shape
 
@@ -2147,44 +2178,44 @@ class BitMapGenerator:
         # DOWN, LEFT, RIGHT, UP = 0, 1, 2, 3
         if abs(dy) > abs(dx):
             if dy > 0:
-                start_edge_point = self.random_edge_point('d', start, w, h)
+                start_edge_point = self.random_edge_point('d', start, w, h, has_path_event)
                 dir = 0
             else:
-                start_edge_point = self.random_edge_point('u', start, w, h)
+                start_edge_point = self.random_edge_point('u', start, w, h, has_path_event)
                 dir = 3
         else:
             if dx > 0:
-                start_edge_point = self.random_edge_point('r', start, w, h)
+                start_edge_point = self.random_edge_point('r', start, w, h, has_path_event)
                 dir = 2
             else:
-                start_edge_point = self.random_edge_point('l', start, w, h)
+                start_edge_point = self.random_edge_point('l', start, w, h, has_path_event)
                 dir = 1
 
         if start_edge_point is None:
             if abs(dy) > abs(dx):
                 if dx > 0:
-                    start_edge_point = self.random_edge_point('r', start, w, h)
+                    start_edge_point = self.random_edge_point('r', start, w, h, has_path_event)
                     dir = 2
                 else:
-                    start_edge_point = self.random_edge_point('l', start, w, h)
+                    start_edge_point = self.random_edge_point('l', start, w, h, has_path_event)
                     dir = 1
             else:
                 if dy > 0:
-                    start_edge_point = self.random_edge_point('d', start, w, h)
+                    start_edge_point = self.random_edge_point('d', start, w, h, has_path_event)
                     dir = 0
                 else:
-                    start_edge_point = self.random_edge_point('u', start, w, h)
+                    start_edge_point = self.random_edge_point('u', start, w, h, has_path_event)
                     dir = 3
 
         if start_edge_point is not None:
             if dir == 0:
-                goal_edge_point = self.random_edge_point('u', goal, w, h)
+                goal_edge_point = self.random_edge_point('u', goal, w, h, has_path_event)
             elif dir == 1:
-                goal_edge_point = self.random_edge_point('r', goal, w, h)
+                goal_edge_point = self.random_edge_point('r', goal, w, h, has_path_event)
             elif dir == 2:
-                goal_edge_point = self.random_edge_point('l', goal, w, h)
+                goal_edge_point = self.random_edge_point('l', goal, w, h, has_path_event)
             else: # dir == 3
-                goal_edge_point = self.random_edge_point('d', goal, w, h)
+                goal_edge_point = self.random_edge_point('d', goal, w, h, has_path_event)
 
         return start_edge_point, goal_edge_point, dir
 
@@ -2196,7 +2227,8 @@ class BitMapGenerator:
         self.map_info.set_move_event(start_nodeID, goal_nodeID, comment_window_info, self.func_name, warp_nodeID = warp_nodeID)
 
     def create_path(self, start_nodeID: str, goal_nodeID: str, comment_window_info: TempCommentWindowInfo | None):
-        start, goal, dir = self.get_edge_point(self.map_info.room_info[start_nodeID]["room_size"], self.map_info.room_info[goal_nodeID]["room_size"])
+        has_path_event = comment_window_info is not None
+        start, goal, dir = self.get_edge_point(self.map_info.room_info[start_nodeID]["room_size"], self.map_info.room_info[goal_nodeID]["room_size"], has_path_event)
 
         if start is None or goal is None:
             self.set_move_event_instead_of_path(start_nodeID, goal_nodeID, comment_window_info)
@@ -2233,7 +2265,7 @@ class BitMapGenerator:
         to_x = to_local_x + self.map_info.offset["x"]
         check_map[to_y:to_y+to_height, to_x:to_x+to_width] = 0
 
-        path_coordinates = CustomAStar(check_map, self.map_info.event_map).search(start, goal)
+        path_coordinates = CustomAStar(check_map, self.map_info.event_map, self.get_path_event_zone()).search(start, goal)
 
         '''
         ワープゾーンで部屋同士を繋げる必要がある場合は二通りある
@@ -2250,6 +2282,12 @@ class BitMapGenerator:
                 break
 
         if len(path_coordinates) == 0 or (len(path_coordinates) in (1, 2) and comment_window_info is not None):
+            self.set_move_event_instead_of_path(start_nodeID, goal_nodeID, comment_window_info)
+            return
+
+        # 扉(先頭)と確認キャラ(末尾)の横に既存の通路の床があると、イベントをすり抜けられる膨らんだ道になるので、ワープゾーンで代用する
+        # 末尾は部屋に接した時点で経路を切り詰めているため、選んだgoalとは異なるマスになりうる。そのため床を置く前にここで確認する
+        if has_path_event and (self.has_floor_around_outside_rooms(path_coordinates[0]) or self.has_floor_around_outside_rooms(path_coordinates[-1])):
             self.set_move_event_instead_of_path(start_nodeID, goal_nodeID, comment_window_info)
             return
 
