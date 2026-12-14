@@ -1245,6 +1245,9 @@ class BitMapGenerator:
                             )
                         )
 
+                    if is_true:
+                        self.set_do_while_true_next_line(expr_node_info["line"])
+
                     ### ここで(expr_node_info["line"], is_true)を渡す
                     self.track_function_body(to_nodeID, to_nodeID, previous_line = (expr_node_info["line"], int(is_true)))
             else: # switch
@@ -1985,6 +1988,17 @@ class BitMapGenerator:
 
         if not self.map_info.line_info_dict[self.func_name].set_next_line(previous_line, next_line):
             set_sys_exit_error_msg("failed in setting a next line")
+
+    # do-while文の条件が真のときの次の行を登録する
+    # ループ本体の入口ノードの接続は最初の1回(do文の行)の追跡で消費されるため、条件の真の分岐から辿っても登録されない。
+    # 真なら本体の先頭に戻るので、do文の行の次の行と同じになる
+    def set_do_while_true_next_line(self, condition_line: int):
+        line_info = self.map_info.line_info_dict[self.func_name]
+        if (do_line := line_info.loops.get(condition_line)) is None:
+            set_sys_exit_error_msg(f"start line of a do-while statement whose condition is in line {condition_line} is not found")
+        if not isinstance(body_start_line := line_info.next_lines.get(do_line), int):
+            set_sys_exit_error_msg(f"next line of a do-while statement in line {do_line} is not found")
+        self.set_next_line((condition_line, int(True)), body_start_line)
 
     def create_room(self, nodeID: str, prev_room_nodeID: str | None = None):
         if (size := self.room_size_info[self.func_name].pop(nodeID, None)) is None:
