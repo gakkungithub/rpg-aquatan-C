@@ -81,6 +81,8 @@ mouse_down = False
 LONGPRESS_EVENT = pygame.USEREVENT + 1
 # 矢印キーまたは矢印ボタンをこの時間(ミリ秒)押し続けるとダッシュになる
 DASH_HOLD_MS = 600
+# マウスホイール1目盛り分(トラックパッドでは同じ量の2本指スクロール)でスクロールするピクセル数
+WHEEL_SCROLL_PIXELS = 45
 
 @dataclass(frozen=True)
 class CheckedFuncLocation:
@@ -219,6 +221,15 @@ def scroll_offset(offset: int, d: int, view_size: int, content_size: int) -> int
     return offset
 
 
+def wheel_scroll_amount(event: pygame.event.Event) -> tuple[int, int]:
+    """MOUSEWHEEL イベントを、ドラッグと同じ向き (内容が指の動きについてくる向き) の移動量 (dx, dy) に変換する
+
+    トラックパッドの小さな動きは整数の x, y では 0 になるため、小数の precise_x, precise_y を使う。
+    SDL の x は右へスクロールするときに正なので、内容を左へ動かすよう符号を反転する
+    """
+    return round(-event.precise_x * WHEEL_SCROLL_PIXELS), round(event.precise_y * WHEEL_SCROLL_PIXELS)
+
+
 def main():
     """Main"""
     global MSGWND, PLAYER, DIMWND, STATUSWND, ITEMWND, ISENGLISH, SMANAGER, cmd
@@ -302,6 +313,13 @@ def main():
 
                             mouse_down = False
                             scroll_start = False
+
+                    # トラックパッドの2本指スクロールまたはマウスホイールでステージ一覧をスクロールする
+                    # 一覧は横にしか動かないので、縦ホイールしかないマウスでも動かせるよう縦の量も横に足す
+                    elif event.type == pygame.MOUSEWHEEL and SBWND.is_visible:
+                        if SBWND.stage_window.contains(pygame.mouse.get_pos()):
+                            wheel_dx, wheel_dy = wheel_scroll_amount(event)
+                            SBWND.stage_window.scroll(wheel_dx + wheel_dy)
 
                     if mouse_down and event.type == pygame.MOUSEMOTION:
                         scroll_start = True
@@ -481,6 +499,40 @@ def main():
             controllerGuideWindow_scroll_mouse_pos = None
             logWindow_scroll_mouse_pos = None
             codeElementWindow_scroll_mouse_pos = None
+
+            def scroll_game_window(target: str, dx: int, dy: int):
+                """ゲーム中のウィンドウを、ドラッグまたはホイールの量だけスクロールする"""
+                if target == "program code":
+                    PCODEWND.offset_y = scroll_offset(PCODEWND.offset_y, dy, PCODEWND.view_height, PCODEWND.maxY)
+                    PCODEWND.offset_x = scroll_offset(PCODEWND.offset_x, dx, PCODEWND.view_width, PCODEWND.local_right_edge_x)
+                elif target == "item":
+                    ITEMWND.offset_y = scroll_offset(ITEMWND.offset_y, dy, ITEMWND.view_height, ITEMWND.local_bottom_edge_y)
+                    ITEMWND.offset_x = scroll_offset(ITEMWND.offset_x, dx, ITEMWND.view_width, ITEMWND.local_right_edge_x)
+                elif target == "guide":
+                    CTRLGWND.offset_y = scroll_offset(CTRLGWND.offset_y, dy, CTRLGWND.view_height, CTRLGWND.local_bottom_edge_y)
+                elif target == "log":
+                    LOGWND.offset_y = scroll_offset(LOGWND.offset_y, dy, LOGWND.view_height, LOGWND.local_bottom_edge_y)
+                elif target == "code element":
+                    crnt_codeElementWindow = PLAYER.codeElementWindow_list[PLAYER.codeElementWindow_index]
+                    if dy < 0:
+                        crnt_codeElementWindow.offset_y = max(crnt_codeElementWindow.offset_y+dy, crnt_codeElementWindow.initial_offset_y)
+                    elif dy >= 0 and not crnt_codeElementWindow.is_bottom_edge:
+                        crnt_codeElementWindow.offset_y += dy
+                    if dx < 0:
+                        crnt_codeElementWindow.offset_x = max(crnt_codeElementWindow.offset_x+dx, crnt_codeElementWindow.initial_offset_x)
+                    elif dx >= 0 and not crnt_codeElementWindow.is_right_edge:
+                        crnt_codeElementWindow.offset_x += dx
+
+            def game_window_under_cursor(pos: tuple[int, int]) -> str | None:
+                """ホイールでスクロールする、カーソルの下にあるウィンドウ (クリック時の判定と違い、状態を変えない)"""
+                if PLAYER.codeElementWindow_list and not MSGWND.is_visible:
+                    crnt_codeElementWindow = PLAYER.codeElementWindow_list[PLAYER.codeElementWindow_index]
+                    if crnt_codeElementWindow.is_visible and crnt_codeElementWindow.contains(pos):
+                        return "code element"
+                for target, window in (("program code", PCODEWND), ("item", ITEMWND), ("guide", CTRLGWND), ("log", LOGWND)):
+                    if window.is_visible and window.contains(pos):
+                        return target
+                return None
 
             button_name = None
             while PLAYER.game_status == "playing":
@@ -702,40 +754,32 @@ def main():
                         codeElementWindow_scroll_mouse_pos = None
                         button_name = None
 
+                    # トラックパッドの2本指スクロールまたはマウスホイールで、カーソルの下のウィンドウをスクロールする
+                    elif event.type == pygame.MOUSEWHEEL:
+                        if (target := game_window_under_cursor(pygame.mouse.get_pos())) is not None:
+                            if target == "program code":
+                                # ドラッグと同じく、プレイヤーがスクロールしたら現在の行への自動スクロールを止める
+                                PCODEWND.is_auto_scroll = False
+                            scroll_game_window(target, *wheel_scroll_amount(event))
+                            if target == "item":
+                                ITEMWND.reset_click_areas()
+
                     if mouse_down:
                         if event.type == pygame.MOUSEMOTION:
                             if programCodeWindow_scroll_mouse_pos:
-                                dx, dy = event.pos[0] - programCodeWindow_scroll_mouse_pos[0], event.pos[1] - programCodeWindow_scroll_mouse_pos[1]
-                                PCODEWND.offset_y = scroll_offset(PCODEWND.offset_y, dy, PCODEWND.view_height, PCODEWND.maxY)
-                                PCODEWND.offset_x = scroll_offset(PCODEWND.offset_x, dx, PCODEWND.view_width, PCODEWND.local_right_edge_x)
+                                scroll_game_window("program code", event.pos[0] - programCodeWindow_scroll_mouse_pos[0], event.pos[1] - programCodeWindow_scroll_mouse_pos[1])
                                 programCodeWindow_scroll_mouse_pos = event.pos
                             elif itemWindow_scroll_mouse_pos:
-                                dx, dy = event.pos[0] - itemWindow_scroll_mouse_pos[0], event.pos[1] - itemWindow_scroll_mouse_pos[1]
-                                ITEMWND.offset_y = scroll_offset(ITEMWND.offset_y, dy, ITEMWND.view_height, ITEMWND.local_bottom_edge_y)
-                                ITEMWND.offset_x = scroll_offset(ITEMWND.offset_x, dx, ITEMWND.view_width, ITEMWND.local_right_edge_x)
+                                scroll_game_window("item", event.pos[0] - itemWindow_scroll_mouse_pos[0], event.pos[1] - itemWindow_scroll_mouse_pos[1])
                                 itemWindow_scroll_mouse_pos = event.pos
                             elif controllerGuideWindow_scroll_mouse_pos:
-                                dy = event.pos[1] - controllerGuideWindow_scroll_mouse_pos[1]
-                                CTRLGWND.offset_y = scroll_offset(CTRLGWND.offset_y, dy, CTRLGWND.view_height, CTRLGWND.local_bottom_edge_y)
+                                scroll_game_window("guide", 0, event.pos[1] - controllerGuideWindow_scroll_mouse_pos[1])
                                 controllerGuideWindow_scroll_mouse_pos = event.pos
                             elif logWindow_scroll_mouse_pos:
-                                dy = event.pos[1] - logWindow_scroll_mouse_pos[1]
-                                LOGWND.offset_y = scroll_offset(LOGWND.offset_y, dy, LOGWND.view_height, LOGWND.local_bottom_edge_y)
+                                scroll_game_window("log", 0, event.pos[1] - logWindow_scroll_mouse_pos[1])
                                 logWindow_scroll_mouse_pos = event.pos
                             elif codeElementWindow_scroll_mouse_pos:
-                                dy = event.pos[1] - codeElementWindow_scroll_mouse_pos[1]
-                                dx = event.pos[0] - codeElementWindow_scroll_mouse_pos[0]
-                                crnt_codeElementWindow = PLAYER.codeElementWindow_list[PLAYER.codeElementWindow_index]
-
-                                if dy < 0:
-                                    crnt_codeElementWindow.offset_y = max(crnt_codeElementWindow.offset_y+dy, crnt_codeElementWindow.initial_offset_y)
-                                elif dy >= 0 and not crnt_codeElementWindow.is_bottom_edge:
-                                    crnt_codeElementWindow.offset_y += dy
-                                if dx < 0:
-                                    crnt_codeElementWindow.offset_x = max(crnt_codeElementWindow.offset_x+dx, crnt_codeElementWindow.initial_offset_x)
-                                elif dx >= 0 and not crnt_codeElementWindow.is_right_edge:
-                                    crnt_codeElementWindow.offset_x += dx
-
+                                scroll_game_window("code element", event.pos[0] - codeElementWindow_scroll_mouse_pos[0], event.pos[1] - codeElementWindow_scroll_mouse_pos[1])
                                 codeElementWindow_scroll_mouse_pos = event.pos
 
                         if button_name is not None:
@@ -2050,6 +2094,10 @@ class Window:
         """ウィンドウを隠す"""
         self.is_visible = False
 
+    def contains(self, pos: tuple[int, int]) -> bool:
+        """画面上の座標 pos がウィンドウの範囲内にあるか"""
+        return pygame.Rect(self.x, self.y, self.width, self.height).collidepoint(pos)
+
 
 class ScrollableWindow(Window):
     STRING_COLOR = Color(255, 255, 255, 255)
@@ -2967,6 +3015,13 @@ class ItemWindow(ScrollableWindow):
             y = self.draw_values(var_path, itemvalue.children, y, icon_x, is_local)
 
         return y
+
+    def reset_click_areas(self):
+        """スクロールで位置がずれたクリック可能な行の情報を消し、次の描画で作り直させる (ドラッグでのスクロールと同じ扱い)"""
+        self.info_lines = {}
+        self.item_changed_lines = set()
+        self.children_toggle_button_dict = {}
+        self.is_in_action = True
 
     def is_cursor_in_window(self, pos: tuple[int, int]):
         # アクション中は操作できないようにする
