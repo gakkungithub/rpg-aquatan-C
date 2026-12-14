@@ -79,7 +79,7 @@ cmd = ""
 mouse_down = False
 # 操作方法 ("keyboard": キーボード・マウス、"touch": タッチ)。ステージ選択画面で選び、ステージ中は変えられない
 # タッチを選ぶと画面上の矢印ボタンなどを表示し、キーボード・マウスを選ぶと表示しない (どちらでもキーとクリックは受け付ける)
-INPUT_MODE = "touch"
+INPUT_MODE = "keyboard"
 
 LONGPRESS_EVENT = pygame.USEREVENT + 1
 # 矢印キーまたは矢印ボタンをこの時間(ミリ秒)押し続けるとダッシュになる
@@ -504,6 +504,8 @@ def main():
             # 画面上の矢印ボタンなどは、タッチを選んだときだけ表示する
             if INPUT_MODE == "touch":
                 BTNWND.show()
+            # タッチを選んだときにコマンドウィンドウの入力に使う画面上のキーボード。左側のウィンドウとソースコードの間 (マップの上) に置く
+            OSKWND = OnScreenKeyboard(SCR_WIDTH // 5, SCR_WIDTH - RIGHT_WND_WIDTH - 10, SCR_HEIGHT - TXTBOX_HEIGHT - 4, CMNDWND)
             mouse_down = False
             # endregion
 
@@ -565,6 +567,10 @@ def main():
                     fieldmap.restore_treasures(PLAYER.sender.removed_items)
                     PLAYER.sender.removed_items = []
 
+                # タッチを選んでいてコマンドウィンドウを開いている間は、画面キーボードを出し、重なる矢印ボタンなどは隠す
+                is_osk_active = INPUT_MODE == "touch" and CMNDWND.is_visible and not MSGWND.is_visible
+                BTNWND.is_visible = INPUT_MODE == "touch" and not is_osk_active
+
                 # 押し続けている矢印ボタンを伝え、長押しでダッシュになるようにする
                 PLAYER.held_move_button = button_name if button_name in ("down", "left", "right", "up") else None
 
@@ -603,11 +609,19 @@ def main():
 
                 if not MSGWND.is_visible:
                     CMNDWND.draw(screen)
+                if is_osk_active:
+                    OSKWND.draw(screen)
 
                 for event in pygame.event.get():
                     if event.type == QUIT:
                         quit_game(server, mapname)
                     elif event.type == KEYDOWN:
+                        # タッチパネルを選んだときは、パソコンのキーボードからの入力を受け付けない (画面キーボードの入力だけを使う)
+                        # ただし Cmd+W でのゲームの終了は、ゲームの操作ではなくアプリの操作なので残す
+                        if INPUT_MODE == "touch" and not getattr(event, "is_on_screen_key", False):
+                            if event.key == K_w and (event.mod & KMOD_META):
+                                quit_game(server, mapname)
+                            continue
                         if CMNDWND.is_visible and not MSGWND.is_visible:
                             cmd = ""
                             mouse_down = False
@@ -712,15 +726,20 @@ def main():
                         elif event.key == K_SPACE or event.key == K_RETURN or event.key == K_z:
                             # メッセージウィンドウ表示中なら次ページへ、そうでなければドアを開けるか話す
                             if MSGWND.is_visible:
-                                MSGWND.next(fieldmap)
+                                if not MSGWND.is_choice_by_button_only():
+                                    MSGWND.next(fieldmap)
                             elif not PLAYER.unlock(fieldmap):
                                 PLAYER.talk(fieldmap)
-                        elif event.key in [K_LEFT, K_RIGHT] and bool(MSGWND.choice_messages):
+                        elif event.key in [K_LEFT, K_RIGHT] and bool(MSGWND.choice_messages) and not MSGWND.is_choice_by_button_only():
                             MSGWND.change_choice_message(-1 if event.key == K_LEFT else 1)
                         elif event.key in [K_DOWN, K_UP] and PCODEWND.rollback_index is not None:
                             PCODEWND.select_rollback_line(-1 if event.key == K_UP else 1)
                     # マウス押下時のアクション
                     elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                        # 画面キーボードの上のクリックは、キー入力だけに使う
+                        if is_osk_active and OSKWND.press(event.pos):
+                            continue
+                        MSGWND.pressed_choice_index = MSGWND.choice_index_at(event.pos)
                         mouse_down = True
                         start_timer()
                         if PCODEWND.is_visible:
@@ -749,6 +768,15 @@ def main():
                             if cmd not in ("action", "foot"):
                                 button_name = cmd
 
+                        # メッセージの表示中は、矢印ボタンで選択肢(←/→)と巻き戻す行(↑/↓)を選ぶ (移動には使わない)
+                        if cmd in ("left", "right", "up", "down") and MSGWND.is_visible:
+                            if cmd in ("left", "right") and MSGWND.choice_messages and not MSGWND.is_choice_by_button_only():
+                                MSGWND.change_choice_message(-1 if cmd == "left" else 1)
+                            elif cmd in ("up", "down") and PCODEWND.rollback_index is not None:
+                                PCODEWND.select_rollback_line(-1 if cmd == "up" else 1)
+                            cmd = ""
+                            button_name = None
+
                     # マウスを離した時のアクション
                     elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
                         mouse_down = False
@@ -756,6 +784,12 @@ def main():
                             ITEMWND.is_in_action = True
 
                         end_timer()
+
+                        # 押したときと同じ選択肢の上で離したら、その選択肢に決める
+                        if MSGWND.pressed_choice_index is not None and MSGWND.pressed_choice_index == MSGWND.choice_index_at(event.pos):
+                            MSGWND.selecting_choice_index = MSGWND.pressed_choice_index
+                            MSGWND.next(fieldmap)
+                        MSGWND.pressed_choice_index = None
 
                         if cmd == BTNWND.is_clicked(event.pos):
                             if cmd == "pause":
@@ -814,7 +848,8 @@ def main():
                     elif cmd == "action":
                         cmd = ""
                         if MSGWND.is_visible:
-                            MSGWND.next(fieldmap)
+                            if not MSGWND.is_choice_by_button_only():
+                                MSGWND.next(fieldmap)
                         elif not PLAYER.unlock(fieldmap):
                             PLAYER.talk(fieldmap)
 
@@ -826,6 +861,17 @@ def main():
                             stop_server(server)
                             print("Game was terminated" if ISENGLISH else "ゲームを終了しました")
                             sys.exit()
+
+                        # キーボード・マウスを選んだときは、p でゲームに戻り (ポーズを開くキーと同じなので、押し間違えてもゲームに戻るだけ)、
+                        # Q でステージ選択画面に戻る (進み具合を失うので、p とは離れたキーにして押し間違いを防ぐ)
+                        if event.type == KEYDOWN and INPUT_MODE == "keyboard" and PAUSEWND.is_visible:
+                            if event.key == K_p:
+                                SMANAGER.play_se("pause_close")
+                                PAUSEWND.hide()
+                            elif event.key == K_q:
+                                SMANAGER.play_se("pause_close")
+                                PAUSEWND.hide()
+                                PLAYER.game_status = "quitted"
 
                         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1 and PAUSEWND.is_visible:
                             if (button_name := PAUSEWND.sm_window.scroll_knob(event.pos)):
@@ -1467,8 +1513,8 @@ class Player(Character):
             if direction is None and self.held_move_button is not None:
                 direction = self.held_move_button[0]
 
-            # コマンドまたは矢印ボタンの入力(cmd入力)がなければキー移動だと考える
-            if direction is None:
+            # コマンドまたは矢印ボタンの入力(cmd入力)がなければキー移動だと考える (タッチパネルを選んだときはキーで動かさない)
+            if direction is None and INPUT_MODE == "keyboard":
                 # キー入力 (cmd移動/自動移動がない時のみ許す => 同時入力は受け付けない)
                 pressed_keys = pygame.key.get_pressed()
 
@@ -1543,7 +1589,7 @@ class Player(Character):
         cmdではなくボタンとキーを押している状態から判定する
         """
         held_direction = self.held_move_button[0] if self.held_move_button is not None else None
-        if held_direction is None:
+        if held_direction is None and INPUT_MODE == "keyboard":
             pressed_keys = pygame.key.get_pressed()
             held_direction = next((key for key, keycode, *_ in self.directions if pressed_keys[keycode]), None)
 
@@ -2314,6 +2360,14 @@ class MessageWindow(Window):
 
     TEXT_MARGIN = 4
 
+    # タッチパネルを選んだときの選択肢のボタン
+    CHOICE_BUTTON_COLOR = (60, 60, 60)
+    CHOICE_BUTTON_PRESSED_COLOR = (120, 120, 160)
+    CHOICE_BUTTON_PADDING_X = 14
+    CHOICE_BUTTON_PADDING_Y = 7
+    CHOICE_BUTTON_MARGIN_TOP = 8  # 指で押しやすいよう、本文との間を空ける
+    CHOICE_BUTTON_GAP = 16
+
     def __init__(self, rect: pygame.Rect, sender: EventSender):
         Window.__init__(self, rect, 18)
         self.color = self.WHITE
@@ -2341,6 +2395,10 @@ class MessageWindow(Window):
         self.choice_messages: list[str] = []
         self.choice_type: str = ""
         self.selecting_choice_index: int = 0
+        # 画面上の選択肢の範囲 (クリックで選ぶため、描画のたびに作り直す)
+        self.choice_rects: list[pygame.Rect] = []
+        # クリックし始めた選択肢 (同じ選択肢の上で離したときに決定する)
+        self.pressed_choice_index: int | None = None
         # スキップ中にscanfへの入力を求められ、入力待ちで中断しているスキップの種類
         self.pending_skip_type: Literal["loop_skip", "func_skip"] | None = None
 
@@ -2450,6 +2508,7 @@ class MessageWindow(Window):
             dy = self.text_rect[1] + (self.LINE_HEIGHT + self.font_size) * (i // self.max_chars_per_line)
             self.draw_character(self.surface, (dx, dy), ch)
 
+        self.choice_rects = []
         # 最後のページでない場合は▼を表示
         if (not self.hide_flag) and self.next_flag:
             if int(self.frame // self.animcycle) % 2 == 0:
@@ -2460,13 +2519,25 @@ class MessageWindow(Window):
             dx = 5
             dy += self.font_size
             for i, text in enumerate(self.choice_messages):
-                text_length = len(text)
-                if i == self.selecting_choice_index:
-                    bg_rect = pygame.Rect(dx, dy, text_length * self.FONT_WIDTH, self.font_size + 4)
-                    pygame.draw.rect(self.surface, self.HIGHLIGHT_COLOR, bg_rect)
+                text_width = len(text) * self.FONT_WIDTH
+                if INPUT_MODE == "touch":
+                    # 押して選ぶボタンとして描く。まだ選んでいないので、選択中の印(ハイライト)は付けない
+                    choice_rect = pygame.Rect(dx, dy + self.CHOICE_BUTTON_MARGIN_TOP, text_width + self.CHOICE_BUTTON_PADDING_X * 2, self.font_size + self.CHOICE_BUTTON_PADDING_Y * 2)
+                    is_pressed = i == self.pressed_choice_index and choice_rect.move(self.x, self.y).collidepoint(pygame.mouse.get_pos())
+                    pygame.draw.rect(self.surface, self.CHOICE_BUTTON_PRESSED_COLOR if is_pressed else self.CHOICE_BUTTON_COLOR, choice_rect, border_radius=6)
+                    pygame.draw.rect(self.surface, self.WHITE, choice_rect, 2, border_radius=6)
+                    text_x, text_y = choice_rect.x + self.CHOICE_BUTTON_PADDING_X, choice_rect.y + self.CHOICE_BUTTON_PADDING_Y
+                    next_dx = choice_rect.right + self.CHOICE_BUTTON_GAP
+                else:
+                    choice_rect = pygame.Rect(dx, dy, text_width, self.font_size + 4)
+                    if i == self.selecting_choice_index:
+                        pygame.draw.rect(self.surface, self.HIGHLIGHT_COLOR, choice_rect)
+                    text_x, text_y = dx, dy
+                    next_dx = dx + text_width + self.FONT_WIDTH
                 for j, ch in enumerate(text):
-                    self.draw_character(self.surface, (dx + j * self.FONT_WIDTH, dy), ch)
-                dx += (text_length + 1) * self.FONT_WIDTH
+                    self.draw_character(self.surface, (text_x + j * self.FONT_WIDTH, text_y), ch)
+                self.choice_rects.append(choice_rect.move(self.x, self.y))
+                dx = next_dx
 
         Window.blit(self, screen)
 
@@ -2481,6 +2552,23 @@ class MessageWindow(Window):
             screen.blit(surf, (x, y+(self.font_size//2) - rect[3]//2))
         except KeyError:
             print(f"描画できない文字があります:{ch}")
+
+    def is_waiting_for_choice(self) -> bool:
+        """選択肢を表示して、プレイヤーが選ぶのを待っているか"""
+        return self.is_visible and self.hide_flag and bool(self.choice_messages)
+
+    def is_choice_by_button_only(self) -> bool:
+        """選択肢をボタンを押すことでしか選べない状態か
+
+        タッチパネルを選んだときは選択中の印を付けないので、印のない選択肢がキーや Forward ボタンで決まってしまわないようにする
+        """
+        return INPUT_MODE == "touch" and self.is_waiting_for_choice()
+
+    def choice_index_at(self, pos: tuple[int, int]) -> int | None:
+        """画面上の座標 pos にある選択肢の番号 (選択肢を表示していない、または選択肢の上でなければ None)"""
+        if not self.is_waiting_for_choice():
+            return None
+        return next((i for i, rect in enumerate(self.choice_rects) if rect.collidepoint(pos)), None)
 
     def change_choice_message(self, dir: int):
         self.selecting_choice_index = (self.selecting_choice_index + dir) % len(self.choice_messages)
@@ -2735,13 +2823,20 @@ class PauseWindow(Window):
         self.font.size = self.font_size
         self.surface.blit(surf, ((self.rect.width - rect[2]) // 2, self.rect.height // 3 - 100))
 
-        # ゲームに戻るボタンとステージ選択メニューに戻るボタン
-        for button_rect, bg_color, label, font_color in (
-            (self.button_toGame_rect, self.TO_GAME_BG_COLOR, "Back to game" if ISENGLISH else "ゲームに戻る", self.TO_GAME_FONT_COLOR),
-            (self.button_toStageSelect_rect, self.TO_SSELECT_BG_COLOR, "Back to Stage select" if ISENGLISH else "ステージ選択画面に戻る", self.TO_SSELECT_FONT_COLOR),
+        # ゲームに戻るボタンとステージ選択メニューに戻るボタン (キーボード・マウスを選んだときは、括弧内に使うキーを添える)
+        is_keyboard = INPUT_MODE == "keyboard"
+        for button_rect, bg_color, label, key_name, font_color in (
+            (self.button_toGame_rect, self.TO_GAME_BG_COLOR, "Back to game" if ISENGLISH else "ゲームに戻る", "P", self.TO_GAME_FONT_COLOR),
+            (self.button_toStageSelect_rect, self.TO_SSELECT_BG_COLOR, "Back to Stage select" if ISENGLISH else "ステージ選択画面に戻る", "Q", self.TO_SSELECT_FONT_COLOR),
         ):
             pygame.draw.rect(self.surface, bg_color, button_rect)
+            if is_keyboard:
+                label = f"{label} ({key_name})"
+            # ボタン幅に収まらない場合は収まるまで文字を小さくする
+            while self.font.size > 8 and self.font.get_rect(label).width > button_rect.width - 12:
+                self.font.size -= 1
             label_surf, _ = self.font.render(label, font_color)
+            self.font.size = self.font_size
             self.surface.blit(label_surf, label_surf.get_rect(center=button_rect.center))
 
         y = self.rect.height // 3 + 50
@@ -4526,7 +4621,9 @@ class CommandWindow(Window):
         elif event.key == K_TAB and len(self.text) < self.MAX_LEN - 4:
             self.text += "    "
         elif len(self.text) < self.MAX_LEN:
-            shift_held = bool(pygame.key.get_mods() & (KMOD_LSHIFT | KMOD_RSHIFT))
+            # 画面キーボードは Shift をイベントの mod で伝えるので、そのときは実物のキーの状態を見ない
+            mods = event.mod if getattr(event, "is_on_screen_key", False) else pygame.key.get_mods()
+            shift_held = bool(mods & (KMOD_LSHIFT | KMOD_RSHIFT))
             capslock_on = bool(event.mod & KMOD_CAPS)
             is_upper = shift_held | capslock_on
 
@@ -4567,6 +4664,106 @@ class CommandWindow(Window):
         screen.blit(text_surface, [label_width+5, SCR_HEIGHT-TXTBOX_HEIGHT+text_surface.get_height()//2])
 
 
+class OnScreenKeyboard:
+    """タッチパネル用の画面上のキーボード (コマンドウィンドウへの入力用)
+
+    押したキーは KEYDOWN イベントとして送り、実物のキーボードと同じく CommandWindow.read_input で処理させる
+    """
+    KEY_SIZE = 36
+    KEY_GAP = 4
+    PADDING = 6
+    BG_COLOR = (0, 0, 0, 180)
+    KEY_COLOR = (70, 70, 70)
+    KEY_ACTIVE_COLOR = (230, 230, 230)  # 押した直後のキーと、オンの Shift
+    LABEL_COLOR = (255, 255, 255)
+    LABEL_ACTIVE_COLOR = (0, 0, 0)
+    PRESSED_MS = 120  # 押したキーを明るく表示する時間
+    FONT_SIZE = 16
+    # 各行のキー。1文字のキーは文字そのもの、それ以外は (表示名, キーコード, 幅(キー何個分))
+    ROWS = (
+        "1234567890-=",
+        tuple("qwertyuiop") + (("Back", K_BACKSPACE, 2),),
+        tuple("asdfghjkl") + (("Enter", K_RETURN, 3),),
+        (("Shift", None, 3),) + tuple("zxcvbnm,."),
+        (("Esc", K_ESCAPE, 2), ("Space", K_SPACE, 10)),
+    )
+    CHAR_KEYCODES = {"-": K_MINUS, "=": K_EQUALS, ",": K_COMMA, ".": K_PERIOD}
+
+    def __init__(self, area_left: int, area_right: int, bottom: int, cmndwnd: CommandWindow):
+        self.cmndwnd = cmndwnd
+        self.font = pygame.freetype.Font(resource_path(FONT_DIR + FONT_NAME), self.FONT_SIZE)
+        # render_to の座標を文字の基準線(ベースライン)の位置として扱う
+        self.font.origin = True
+        pitch = self.KEY_SIZE + self.KEY_GAP
+        columns = max(sum(1 if isinstance(key, str) else key[2] for key in row) for row in self.ROWS)
+        width = columns * pitch - self.KEY_GAP + self.PADDING * 2
+        height = len(self.ROWS) * pitch - self.KEY_GAP + self.PADDING * 2
+        # 指定された左右の範囲の中央に置く
+        self.rect = pygame.Rect((area_left + area_right - width) // 2, bottom - height, width, height)
+
+        # (画面上の範囲, 表示名, キーコード, 文字キーか)
+        self.keys: list[tuple[pygame.Rect, str, int | None, bool]] = []
+        for row_index, row in enumerate(self.ROWS):
+            x = self.rect.x + self.PADDING
+            y = self.rect.y + self.PADDING + row_index * pitch
+            for key in row:
+                if isinstance(key, str):
+                    label, keycode, units, is_char = key, self._char_keycode(key), 1, True
+                else:
+                    (label, keycode, units), is_char = key, False
+                self.keys.append((pygame.Rect(x, y, units * pitch - self.KEY_GAP, self.KEY_SIZE), label, keycode, is_char))
+                x += units * pitch
+
+        self.is_shift_on = False
+        self.pressed_label: str | None = None
+        self.pressed_at = 0
+
+    def _char_keycode(self, ch: str) -> int:
+        if ch.isalpha():
+            return K_a + ord(ch) - ord("a")
+        if ch.isdigit():
+            return K_0 + int(ch)
+        return self.CHAR_KEYCODES[ch]
+
+    def _shifted_label(self, label: str, keycode: int) -> str:
+        """Shift がオンのときに入力される文字 (CommandWindow の対応表と同じ)"""
+        if label.isalpha():
+            return label.upper()
+        return self.cmndwnd.key_char_map[keycode][1]
+
+    def press(self, pos: tuple[int, int]) -> bool:
+        """pos のキーを押す。キーボードの範囲内なら (キーの間の隙間でも) True を返し、ほかの操作に使わせない"""
+        if not self.rect.collidepoint(pos):
+            return False
+        for rect, label, keycode, is_char in self.keys:
+            if not rect.collidepoint(pos):
+                continue
+            self.pressed_label, self.pressed_at = label, pygame.time.get_ticks()
+            if label == "Shift":
+                self.is_shift_on = not self.is_shift_on
+            else:
+                pygame.event.post(pygame.event.Event(KEYDOWN, key=keycode, mod=KMOD_LSHIFT if self.is_shift_on else KMOD_NONE, is_on_screen_key=True))
+                # Shift は次の1文字だけに効かせる
+                self.is_shift_on = False
+            break
+        return True
+
+    def draw(self, screen: pygame.Surface):
+        surface = pygame.Surface(self.rect.size, pygame.SRCALPHA)
+        surface.fill(self.BG_COLOR)
+        screen.blit(surface, self.rect)
+
+        is_recently_pressed = pygame.time.get_ticks() - self.pressed_at < self.PRESSED_MS
+        for rect, label, keycode, is_char in self.keys:
+            is_active = (label == "Shift" and self.is_shift_on) or (is_recently_pressed and label == self.pressed_label)
+            pygame.draw.rect(screen, self.KEY_ACTIVE_COLOR if is_active else self.KEY_COLOR, rect, border_radius=4)
+            shown_label = self._shifted_label(label, keycode) if is_char and self.is_shift_on and keycode is not None else label
+            # 「_」が「-」に見えないよう、文字ごとに中央に寄せず、全キー共通の基準線にそろえて描く
+            label_rect = self.font.get_rect(shown_label)
+            self.font.render_to(screen, (rect.centerx - label_rect.width // 2, rect.centery + self.FONT_SIZE * 2 // 5),
+                                shown_label, self.LABEL_ACTIVE_COLOR if is_active else self.LABEL_COLOR)
+
+
 class ControllerGuideWindow(ScrollableWindow):
     SCROLL_X = False
 
@@ -4584,15 +4781,32 @@ class ControllerGuideWindow(ScrollableWindow):
         x = 0
         y = self.TITLE_FONT_SIZE + 4
 
+        # 操作の名前 (キー/ボタン) と説明を、ボタン名は長いので2行に分けて表示する
+        def draw_operation(key_label: tuple[str, str], button_label: tuple[str, str], description: tuple[str, str]):
+            nonlocal y
+            if INPUT_MODE == "keyboard":
+                self.draw_string(x, y, f"{key_label[ISENGLISH]}: {description[ISENGLISH]}")
+            else:
+                self.draw_string(x, y, f"{button_label[ISENGLISH]}:")
+                y += self.font_size
+                self.draw_string(x, y, description[ISENGLISH])
+            y += self.font_size + 4
+
         if self.cmndwnd.is_visible:
             self.draw_string(x, y, "Command Window" if ISENGLISH else "コマンドウィンドウ", Color(100, 248, 248, 255))
             y += self.font_size + 4
-            self.draw_string(x, y, "escape:")
-            y += self.font_size
-            self.draw_string(x, y, "close the Command Window" if ISENGLISH else "コマンドウィンドウを閉じる")
+            if INPUT_MODE == "keyboard":
+                self.draw_string(x, y, "escape:")
+                y += self.font_size
+                self.draw_string(x, y, "close the Command Window" if ISENGLISH else "コマンドウィンドウを閉じる")
+                y += self.font_size + 4
+                self.draw_string(x, y, "return: execute command" if ISENGLISH else "return: コマンドを実行")
+                y += self.font_size + 4
+            else:
+                # 画面キーボードのキーの名前で説明する
+                draw_operation(("", ""), ("Escキー", "Esc key"), ("コマンドウィンドウを閉じる", "close the Command Window"))
+                draw_operation(("", ""), ("Enterキー", "Enter key"), ("コマンドを実行", "execute command"))
             y += self.font_size + 4
-            self.draw_string(x, y, "return: execute command" if ISENGLISH else "return: コマンドを実行")
-            y += (self.font_size + 4) * 2
             if has_offset_command:
                 self.draw_string(x, y, "input value:" if ISENGLISH else "入力する値:", Color(255, 0, 0, 255))
                 y += self.font_size + 4
@@ -4605,25 +4819,14 @@ class ControllerGuideWindow(ScrollableWindow):
                 y += self.font_size + 4
             # self.draw_string(x, y, "input A B..." if ISENGLISH else "A B...を標準入力")
         elif is_choice_messages:
-            self.draw_string(x, y, "←/→: select" if ISENGLISH else "←/→: 選択")
-            y += self.font_size + 4
-            self.draw_string(x, y, "space: decide" if ISENGLISH else "space: 決定")
+            if INPUT_MODE == "touch":
+                draw_operation(("", ""), ("選択肢のボタン", "choice button"), ("その選択肢に決定", "decide on it"))
+            else:
+                draw_operation(("←/→", "←/→"), ("", ""), ("選択", "select"))
+                draw_operation(("space", "space"), ("", ""), ("決定", "decide"))
             if PLAYER.sender.programCodeWindow.rollback_index is not None:
-                y += self.font_size + 4
-                self.draw_string(x, y, "↑/↓: choose line" if ISENGLISH else "↑/↓: 行を選ぶ")
-            y += self.font_size + 4
+                draw_operation(("↑/↓", "↑/↓"), ("↑/↓ボタン", "↑/↓ button"), ("行を選ぶ", "choose line"))
         else:
-            # 操作の名前 (キー/ボタン) と説明を、ボタン名は長いので2行に分けて表示する
-            def draw_operation(key_label: tuple[str, str], button_label: tuple[str, str], description: tuple[str, str]):
-                nonlocal y
-                if INPUT_MODE == "keyboard":
-                    self.draw_string(x, y, f"{key_label[ISENGLISH]}: {description[ISENGLISH]}")
-                else:
-                    self.draw_string(x, y, f"{button_label[ISENGLISH]}:")
-                    y += self.font_size
-                    self.draw_string(x, y, description[ISENGLISH])
-                y += self.font_size + 4
-
             if INPUT_MODE == "keyboard":
                 self.draw_string(x, y, "cmd+w: quit game" if ISENGLISH else "cmd+w: ゲームを終了する")
                 y += self.font_size + 4
