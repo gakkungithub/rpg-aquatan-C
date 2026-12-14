@@ -5035,6 +5035,13 @@ class MiniMapWindow(Window, Map):
     HINT_ARROW_COLOR = (255, 140, 0)
     HINT_ARROW_WIDTH = 3
     HINT_ARROW_HEAD_SIZE = 10
+    # 対象が近いときに縮めてよい矢じりの最小の大きさ (これも描けないほど近いときは輪だけで示す)
+    HINT_ARROW_MIN_HEAD_SIZE = 6
+    # 床のタイルの上でも目立つように、矢印と輪に付ける縁取り
+    HINT_OUTLINE_COLOR = (0, 0, 0)
+    # 目標の輪の半径は、点の半径にこの幅を足して点を隠さないようにする
+    HINT_RING_GAP = 3
+    HINT_RING_WIDTH = 2
 
     def __init__(self, rect, name):
         Window.__init__(self, rect, 12)
@@ -5078,18 +5085,20 @@ class MiniMapWindow(Window, Map):
                 image.set_alpha(128)
                 screen.blit(image, (int(x * self.tile_size + self.offset_x), int(y * self.tile_size + self.offset_y)))
 
+        # ヒントの輪と矢印は、隣接したときにプレイヤーなどの点を隠さないように点より先に描く
+        if (hint_target := PLAYER.nearest_hint_target()) is not None:
+            self.draw_hint_arrow(screen, hint_target)
+
         # Treasureの場所を青丸、ワープゾーンの場所を緑丸で表示
         for event in map.events:
             if not isinstance(event, (Treasure, MoveEvent)):
                 continue
-            ex = event.x * MIN_MAP_SIZE // self.tile_num + self.offset_x + MIN_MAP_SIZE // self.tile_num // 2
-            ey = event.y * MIN_MAP_SIZE // self.tile_num + self.offset_y + MIN_MAP_SIZE // self.tile_num // 2
+            ex, ey = self.tile_center(event.x, event.y)
             if self.y <= ey <= self.y + self.rect[3] and self.x <= ex <= self.x + self.rect[2]:
                 pygame.draw.circle(screen, self.BLUE if isinstance(event, Treasure) else self.GREEN, (ex, ey), self.radius)
 
         for chara in map.charas:
-            cx = chara.x * MIN_MAP_SIZE // self.tile_num + self.offset_x + MIN_MAP_SIZE // self.tile_num // 2
-            cy = chara.y * MIN_MAP_SIZE // self.tile_num + self.offset_y + MIN_MAP_SIZE // self.tile_num // 2
+            cx, cy = self.tile_center(chara.x, chara.y)
             if not (self.y <= cy <= self.y + self.rect[3] and self.x <= cx <= self.x + self.rect[2]):
                 continue
 
@@ -5100,9 +5109,6 @@ class MiniMapWindow(Window, Map):
             else:
                 pygame.draw.circle(screen, self.YELLOW if chara.name == "15161" else self.BLACK, (cx, cy), self.radius)
 
-        if (hint_target := PLAYER.nearest_hint_target()) is not None:
-            self.draw_hint_arrow(screen, hint_target)
-
         if self.is_auto_scroll:
             return
 
@@ -5112,31 +5118,59 @@ class MiniMapWindow(Window, Map):
         screen.blit(label_surf, label_rect)
 
     def tile_center(self, x: int, y: int) -> tuple[int, int]:
-        """マップの座標(x, y)のマスの、画面上の中心"""
-        tile_pixels = MIN_MAP_SIZE // self.tile_num
-        return (x * tile_pixels + self.offset_x + tile_pixels // 2, y * tile_pixels + self.offset_y + tile_pixels // 2)
+        """マップの座標(x, y)のマスの、画面上の中心 (点・矢印の位置に共通して使う)"""
+        # 1マスの幅(MIN_MAP_SIZE / tile_num)は整数にならないことが多いので、幅を先に切り捨てずに掛けてから割る
+        # (先に切り捨てると、座標が大きいほど左上にずれる)
+        return (
+            x * MIN_MAP_SIZE // self.tile_num + self.offset_x + MIN_MAP_SIZE // self.tile_num // 2,
+            y * MIN_MAP_SIZE // self.tile_num + self.offset_y + MIN_MAP_SIZE // self.tile_num // 2,
+        )
 
     def draw_hint_arrow(self, screen: pygame.Surface, target: Character | Event):
-        """プレイヤーからヒントの対象への直線の矢印を描く
+        """ヒントの対象に輪を付け、プレイヤーからその輪への直線の矢印を描く
         (通路に沿った経路を毎フレーム求めると重いので、向きだけを示す)"""
         window_rect = pygame.Rect(self.x, self.y, self.rect[2], self.rect[3])
+        player_x, player_y = self.tile_center(PLAYER.x, PLAYER.y)
+        target_x, target_y = self.tile_center(target.x, target.y)
+        ring_radius = self.radius + self.HINT_RING_GAP
+
+        # 対象が近くて矢印が短くなっても場所が分かるように、対象の点を隠さない輪で囲む
+        if window_rect.collidepoint(target_x, target_y):
+            pygame.draw.circle(screen, self.HINT_OUTLINE_COLOR, (target_x, target_y), ring_radius + 1, self.HINT_RING_WIDTH + 2)
+            pygame.draw.circle(screen, self.HINT_ARROW_COLOR, (target_x, target_y), ring_radius, self.HINT_RING_WIDTH)
+
+        if (distance := math.hypot(target_x - player_x, target_y - player_y)) < 1:
+            return
+
+        # 点と輪に重ならないように、プレイヤーの点の縁から対象の輪の縁までを結ぶ
+        unit_x, unit_y = (target_x - player_x) / distance, (target_y - player_y) / distance
+        # 矢じりの先は輪に触れる位置にする
+        start_gap, end_gap = self.radius + 1, ring_radius + 1
+        # 最小の矢じりも描けないほど近いときは、輪だけで示す (1マスが4px程度のミニマップでは、4マス以内が該当する)
+        if distance - start_gap - end_gap < self.HINT_ARROW_MIN_HEAD_SIZE:
+            return
+
+        start = (player_x + unit_x * start_gap, player_y + unit_y * start_gap)
+        end = (target_x - unit_x * end_gap, target_y - unit_y * end_gap)
         # 対象がミニマップの表示範囲の外にあるときは、矢印をウィンドウの縁で切って向きだけを示す
-        if not (clipped := window_rect.clipline(self.tile_center(PLAYER.x, PLAYER.y), self.tile_center(target.x, target.y))):
+        if not (clipped := window_rect.clipline(start, end)):
             return
 
         (start_x, start_y), (end_x, end_y) = clipped
         if (length := math.hypot(end_x - start_x, end_y - start_y)) < 1:
             return
 
-        unit_x, unit_y = (end_x - start_x) / length, (end_y - start_y) / length
         head_size = min(self.HINT_ARROW_HEAD_SIZE, length)
         base_x, base_y = end_x - unit_x * head_size, end_y - unit_y * head_size
-        pygame.draw.line(screen, self.HINT_ARROW_COLOR, (start_x, start_y), (base_x, base_y), self.HINT_ARROW_WIDTH)
-        pygame.draw.polygon(screen, self.HINT_ARROW_COLOR, [
+        head = [
             (end_x, end_y),
             (base_x - unit_y * head_size / 2, base_y + unit_x * head_size / 2),
             (base_x + unit_y * head_size / 2, base_y - unit_x * head_size / 2),
-        ])
+        ]
+        pygame.draw.line(screen, self.HINT_OUTLINE_COLOR, (start_x, start_y), (base_x, base_y), self.HINT_ARROW_WIDTH + 2)
+        pygame.draw.line(screen, self.HINT_ARROW_COLOR, (start_x, start_y), (base_x, base_y), self.HINT_ARROW_WIDTH)
+        pygame.draw.polygon(screen, self.HINT_ARROW_COLOR, head)
+        pygame.draw.polygon(screen, self.HINT_OUTLINE_COLOR, head, 1)
 
     def is_cursor_in_window(self, pos: tuple[int, int]):
         # アイテムウィンドウの拡大
