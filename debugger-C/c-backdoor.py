@@ -342,6 +342,8 @@ class StandardFunctionIO(Protocol):
     stdin_buffer: str
     # ループ・関数のスキップを実行中か (ゲームはスキップの完了を待っているので、通常の応答を個別に送れない)
     is_skipping: bool
+    # 入力を待っている間にヒントを求められたときに、次に取るべき行動を返す (Noneなら今はヒントを出せない)
+    hint_provider: Callable[[], tuple[NextActionHint, AnalyzedComments | None]] | None
 
     def event_receiver(self) -> Game2DebuggerEvent | None: ...
     def event_sender(self, send_event: Debugger2GameEvent, get_line: bool = True) -> None: ...
@@ -1010,6 +1012,8 @@ class DynamicCommentHandler:
         process = get_process_from_thread(get_thread(frame))
         error_count = 0
 
+        io.hint_provider = lambda: (NextActionHint(kind = "stdin", scanf_format = scanf_format), None)
+
         while True:
             if (event := io.event_receiver()) is None:
                 continue
@@ -1517,6 +1521,10 @@ class DynamicNonVarStatusHandler:
     def get_analyzed_comments(self) -> AnalyzedComments | None:
         return None
 
+    # 次に取るべき行動 (ヒント)。分岐の結果が未確定 (関数の解析待ち) ならresultを含めない
+    def get_next_action_hint(self) -> NextActionHint | None:
+        return None
+
     # 値が変わった変数ごとのコメントの取得に用いる副作用値 (計算式を持たない処理では空)
     def get_side_effect_values(self) -> dict[str, SideEffectValue]:
         return {}
@@ -1638,6 +1646,12 @@ class IfStatusHandler(DynamicNonVarStatusHandler):
 
         return AnalyzedComments(type = "if", line = self.line, comments = comments)
 
+    def get_next_action_hint(self):
+        hint = NextActionHint(kind = "execution", type = "if", line = self.line)
+        if self.true_condition is not None:
+            hint["result"] = self.true_condition[0]
+        return hint
+
 
 class WhileStatusHandler(DynamicNonVarStatusHandler):
     def __init__(self, line: int, condition: list[Comment], is_english: bool):
@@ -1703,6 +1717,12 @@ class WhileStatusHandler(DynamicNonVarStatusHandler):
 
         return AnalyzedComments(type = "while", line = self.line, comments = [ExecutionAndResult(execution = execution, result = result)])
 
+    def get_next_action_hint(self):
+        hint = NextActionHint(kind = "execution", type = "while", line = self.line)
+        if self.result is not None:
+            hint["result"] = self.result
+        return hint
+
 
 class DoWhileInitializerStatusHandler(DynamicNonVarStatusHandler):
     def __init__(self, line: int, is_english: bool):
@@ -1711,6 +1731,10 @@ class DoWhileInitializerStatusHandler(DynamicNonVarStatusHandler):
     def check_arrival(self, send_event: Debugger2GameEvent):
         send_event["analyzed_comments"] = None
         return "correct"
+
+    def get_next_action_hint(self):
+        # doの位置への到達は、条件を持たない(condition = None)do_whileのアクションで確認する
+        return NextActionHint(kind = "execution", type = "do_while", line = self.line, result = None)
 
 
 class DoWhileStatusHandler(DynamicNonVarStatusHandler):
@@ -1776,6 +1800,12 @@ class DoWhileStatusHandler(DynamicNonVarStatusHandler):
             result = f"so, the condition is {'True' if self.result else 'False'}" if self.is_english else f"ゆえに、{'真' if self.result else '偽'}です"
 
         return AnalyzedComments(type = "do_while", line = self.line, comments = [ExecutionAndResult(execution = execution, result = result)])
+
+    def get_next_action_hint(self):
+        hint = NextActionHint(kind = "execution", type = "do_while", line = self.line)
+        if self.result is not None:
+            hint["result"] = self.result
+        return hint
 
 
 class ForStatusHandler(DynamicNonVarStatusHandler):
@@ -2112,6 +2142,23 @@ class ForStatusHandler(DynamicNonVarStatusHandler):
             ]
         ) if (dynamic_comment_handler := self.condition["dynamic_expr"]) else None
 
+    # check_statusなどと同じ順 (初期化式の変数の取得 → 初期化式 → 更新式 → 条件式) で、次に確認すべきものを返す
+    def get_next_action_hint(self):
+        if (var_status := self.get_var_to_acquire()) is not None:
+            var_info = var_status["var_info"]
+            return NextActionHint(kind = "item", item = ItemInfo(name = var_info["var_node"]["name"], line = var_info["start"]))
+
+        if self.initializer is not None:
+            return NextActionHint(kind = "execution", type = "for_initializer", line = self.line)
+
+        if self.change is not None and self.change["dynamic_expr"] is not None:
+            return NextActionHint(kind = "execution", type = "for_change", line = self.line)
+
+        hint = NextActionHint(kind = "execution", type = "for", line = self.line)
+        if (result := self.condition["result"]) is not None:
+            hint["result"] = result
+        return hint
+
 class ForInitializerStatus(TypedDict):
     expr: list[Comment]
     dynamic_expr: DynamicCommentHandler
@@ -2278,6 +2325,20 @@ class SwitchStatusHandler(DynamicNonVarStatusHandler):
 
         return AnalyzedComments(type = "switch", line = self.line, comments = [ExecutionAndResult(execution = execution_str, result = result_str)])
 
+    def get_next_action_hint(self):
+        hint = NextActionHint(kind = "execution", type = "switch", line = self.line)
+        if self.dynamic_condition.current_function_comment is not None:
+            return hint
+
+        # check_statusと同じく、合致したcase → default → どれにも合致しない(-1)の順
+        if self.matched_case is not None:
+            hint["result"] = self.matched_case[0]
+        elif self.default_index is not None:
+            hint["result"] = self.default_index
+        else:
+            hint["result"] = -1
+        return hint
+
 class CaseStatus(TypedDict):
     case_expr: list[Comment]
     dynamic_case_expr: DynamicCommentHandler
@@ -2295,6 +2356,9 @@ class ControlFlowStatusHandler(DynamicNonVarStatusHandler):
         # lineがあっている時点で正しい → 正しいcontinueまたはbreakを選んでいる
         send_event["analyzed_comments"] = None
         return "correct"
+
+    def get_next_action_hint(self):
+        return NextActionHint(kind = "execution", type = self.type, line = self.line)
 
 
 class ExpressionStatusHandler(DynamicNonVarStatusHandler):
@@ -2348,6 +2412,9 @@ class ExpressionStatusHandler(DynamicNonVarStatusHandler):
                 )
             ]
         )
+
+    def get_next_action_hint(self):
+        return NextActionHint(kind = "execution", type = "expression", line = self.line)
 
 
 class ReturnStatusHandler(DynamicNonVarStatusHandler):
@@ -2452,6 +2519,9 @@ class ReturnStatusHandler(DynamicNonVarStatusHandler):
             result_str = "???"
 
         return AnalyzedComments(type = "return", line = self.line, comments = [ExecutionAndResult(execution = execution_str, result = result_str)])
+
+    def get_next_action_hint(self):
+        return NextActionHint(kind = "execution", type = "return", line = self.line)
 
 
 class SideEffectValue(TypedDict):
@@ -3113,6 +3183,8 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             # 行の実行後に送信する、標準ライブラリ関数の実行結果のメッセージ
             self.std_function_notifications: list[str] = []
             self.is_skipping = False
+            # 入力を待つ箇所ごとに、その待ちの間にヒントを求められたときの次の行動を返す関数を設定する
+            self.hint_provider: Callable[[], tuple[NextActionHint, AnalyzedComments | None]] | None = None
             self.is_line_completed_by_std_function_call = False
             self.skipped_var_declaration_lines: list[str] = []
             self.expr_status_handler_dict_by_frame: list[dict[int, DynamicNonVarStatusHandler]] = [{}]
@@ -3571,6 +3643,8 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 var = (dynamic_variable_info["dynamic_var_node"]["name"], line_number)
                 error_count = 0
                 while True:
+                    # 関数のスキップの選択でNoneにされるので、受信のたびに設定する
+                    self.hint_provider = lambda var = var: (NextActionHint(kind = "item", item = ItemInfo(name = var[0], line = var[1])), None)
                     # 異なる変数の取得、または関数のスキップの後はメッセージを受信する
                     if (event := self.event_receiver()) is None:
                         continue
@@ -3929,6 +4003,8 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 )
             )
 
+            # スキップするかの選択中はヒントを出さない
+            self.hint_provider = None
             event = self.event_receiver()
 
             if self.next_frame_num > self.frame_num:
@@ -4095,6 +4171,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
         def analyze_frame(self, line_number_to_back: int | None = None) -> int: # Literal[PROGRESS, CONTINUE]
             if (current_expr_status_handler := self.get_expr_status_handler(False)) is not None:
+                self.hint_provider = lambda: self.get_hint_of_expr_status_handler(current_expr_status_handler)
                 if (event := self.event_receiver()) is None:
                     return CONTINUE
 
@@ -4164,6 +4241,14 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
             event: Game2DebuggerEvent = json.loads(data.decode())
 
+            # ヒントの要求はプログラムの状態を進めないので、events_historyに記録せずに応答し、次のメッセージを待つ
+            while "hint_request" in event:
+                self.send_next_action_hint()
+                data = conn.recv(1024)
+                if not data:
+                    raise NoConnection()
+                event = json.loads(data.decode())
+
             if "rollback_request" in event:
                 self.event_sender(Debugger2GameEvent(message = "", status = "rollback_accept"))
                 data = conn.recv(1024)
@@ -4183,6 +4268,21 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             self.events_history.append(event)
 
             return event
+
+        def get_hint_of_expr_status_handler(self, expr_status_handler: DynamicNonVarStatusHandler) -> tuple[NextActionHint, AnalyzedComments | None] | None:
+            if (hint := expr_status_handler.get_next_action_hint()) is None:
+                return None
+            # アイテム取得待ち (for文の初期化式の変数) には解説がない
+            return hint, (expr_status_handler.get_analyzed_comments() if hint["kind"] == "execution" else None)
+
+        def send_next_action_hint(self) -> None:
+            send_event = Debugger2GameEvent(message = "", status = "hint")
+            if self.hint_provider is not None and (hint_info := self.hint_provider()) is not None:
+                send_event["hint"], send_event["analyzed_comments"] = hint_info
+            else:
+                send_event["message"] = "No hint is available now" if self.is_english else "今はヒントを出せません"
+            # event_senderは正しいアクションの応答に変数などの情報を加えるため使わない
+            conn.sendall(json.dumps(send_event).encode('utf-8'))
 
         def event_sender(self, send_event: Debugger2GameEvent, get_line: bool = True) -> None:
             if self.rollback_index is not None:
@@ -4343,6 +4443,8 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
             line_number_to_back = current_expr_status_handler.line
 
+            # スキップするかの選択中はヒントを出さない
+            self.hint_provider = None
             if (event := self.event_receiver()) is None:
                 raise ProgramFinished()
 

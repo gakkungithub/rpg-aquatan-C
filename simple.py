@@ -86,6 +86,10 @@ LONGPRESS_EVENT = pygame.USEREVENT + 1
 DASH_HOLD_MS = 600
 # マウスホイール1目盛り分(トラックパッドでは同じ量の2本指スクロール)でスクロールするピクセル数
 WHEEL_SCROLL_PIXELS = 45
+# 次に取るべき行動のヒントを得るのに消費するMP
+HINT_MP_COST = 1
+# ヒントの対象を照合するときに、分岐の結果と比べるExecutionInfoの項目 (ここにない処理は種類と行番だけで照合する)
+HINT_RESULT_KEYS = {"if": "true_condition_index", "while": "condition", "do_while": "condition", "for": "condition", "switch": "true_case_index"}
 
 @dataclass(frozen=True)
 class CheckedFuncLocation:
@@ -719,6 +723,9 @@ def main():
                         elif event.key == K_p:
                             SMANAGER.play_se("pause_open")
                             PAUSEWND.show()
+                        elif event.key == K_m:
+                            # MPを消費して次に取るべき行動のヒントを得るかを確認する
+                            PLAYER.request_hint()
                         elif event.key == K_f:
                             # 足元にあるのが宝箱かワープゾーンかを調べる
                             if not MSGWND.is_visible and PLAYER.search(fieldmap):
@@ -790,6 +797,9 @@ def main():
                             MSGWND.selecting_choice_index = MSGWND.pressed_choice_index
                             MSGWND.next(fieldmap)
                         MSGWND.pressed_choice_index = None
+
+                        if STATUSWND.is_hint_button_clicked(event.pos):
+                            PLAYER.request_hint()
 
                         if cmd == BTNWND.is_clicked(event.pos):
                             if cmd == "pause":
@@ -1139,22 +1149,22 @@ class Map:
                 else:
                     screen.blit(self.images[self.map[y][x]], (x*GS-offset_x, y*GS-offset_y))
 
-        if self.name in ("tutorial", "tutorial_en"):
-            is_visible = (pygame.time.get_ticks() // 300) % 5 != 0
-            # このマップにあるイベントを描画
-            for event in self.events:
-                if is_visible or not (PLAYER.sender.programCodeWindow.linenum in PLAYER.help_dict and event.pos() == PLAYER.help_dict[PLAYER.sender.programCodeWindow.linenum][2]):
-                    event.draw(screen, offset)
-            # このマップにいるキャラクターを描画
-            for chara in self.charas:
-                if isinstance(chara, Player) or is_visible or not (PLAYER.sender.programCodeWindow.linenum in PLAYER.help_dict and chara.pos() == PLAYER.help_dict[PLAYER.sender.programCodeWindow.linenum][2]):
-                    chara.draw(screen, offset)
-        else:
-            # このマップにあるイベントを描画
-            for event in self.events:
+        # チュートリアルの次の行動の対象と、MPを消費して得たヒントの対象を点滅させる
+        is_visible = (pygame.time.get_ticks() // 300) % 5 != 0
+        tutorial_help_pos = None
+        if self.name in ("tutorial", "tutorial_en") and PLAYER.sender.programCodeWindow.linenum in PLAYER.help_dict:
+            tutorial_help_pos = PLAYER.help_dict[PLAYER.sender.programCodeWindow.linenum][2]
+
+        def is_hidden_by_blink(target: Character | Event) -> bool:
+            return not is_visible and (target.pos() == tutorial_help_pos or any(target is hint_target for hint_target in PLAYER.hint_targets))
+
+        # このマップにあるイベントを描画
+        for event in self.events:
+            if not is_hidden_by_blink(event):
                 event.draw(screen, offset)
-            # このマップにいるキャラクターを描画
-            for chara in self.charas:
+        # このマップにいるキャラクターを描画
+        for chara in self.charas:
+            if isinstance(chara, Player) or not is_hidden_by_blink(chara):
                 chara.draw(screen, offset)
 
         # 条件・関数ウィンドウはイベント・キャラクターより上に描画したいので、上のループの後に描画する
@@ -1202,6 +1212,35 @@ class Map:
             if event.pos() == (x, y):
                 return event
         return None
+
+    def find_hint_targets(self, hint: NextActionHint) -> list[Character | Event]:
+        """ヒントの次の行動に対応するキャラクター・イベントを返す"""
+        if hint["kind"] == "item":
+            item = hint["item"]
+            return [event for event in self.events if isinstance(event, Treasure) and (event.name, event.start) == (item["name"], item["line"])]
+
+        if hint["kind"] != "execution":
+            return []
+
+        targets: list[Character | Event] = []
+        for target in (*self.charas, *self.events):
+            if isinstance(target, CharaExpression):
+                execution_info = expression_detail["execution_info"] if (expression_detail := target.comments.get(str(hint["line"]))) else None
+            elif isinstance(target, (CharaCheckCondition, CharaReturn, MoveEvent)):
+                execution_info = target.execution_info
+            else:
+                continue
+
+            if execution_info is None or execution_info["type"] != hint["type"] or execution_info["line"] != hint["line"]:
+                continue
+
+            # 分岐の結果が未確定 (関数の解析待ち) なら、その行のどのキャラクターでも関数のスキップの確認に進むので全て対象にする
+            if "result" in hint and (result_key := HINT_RESULT_KEYS.get(hint["type"])) is not None and execution_info.get(result_key) != hint["result"]:
+                continue
+
+            targets.append(target)
+
+        return targets
 
     def remove_event(self, event: Event):
         """eventを削除する"""
@@ -1398,6 +1437,8 @@ class Player(Character):
 
         # 間違えた時に、次に進むべき処理内容をヒントとして登録しておき、プレイヤーが参照するときに表示できるようにする
         self.analyzed_comments: AnalyzedComments | None = None
+        # MPを消費して得たヒントの対象 (点滅させ、ミニマップで矢印を向ける)。プログラムの状態が進んだら消す
+        self.hint_targets: list[Character | Event] = []
 
         self.game_status = "playing"
         self.codeElementWindow_list: list[CodeElementWindow] = []
@@ -2078,6 +2119,68 @@ class Player(Character):
     def toggle_analyzed_comments(self, to_set: bool, analyzed_comments: AnalyzedComments | None):
         self.analyzed_comments = analyzed_comments if to_set else None
 
+    def request_hint(self):
+        """MPを消費して次に取るべき行動のヒントを得るかを確認する"""
+        if MSGWND.is_visible:
+            return
+
+        if self.status["MP"] < HINT_MP_COST:
+            MSGWND.set("Not enough MP for a hint..." if ISENGLISH else "ヒントを得るためのMPが足りません、、、")
+            return
+
+        MSGWND.set(
+            f"Use {HINT_MP_COST} MP to get a hint for the next action ?" if ISENGLISH else f"MPを{HINT_MP_COST}消費して、次に取るべき行動のヒントを得ますか?",
+            (["Yes", "No"] if ISENGLISH else ["はい", "いいえ"], 'hint')
+        )
+
+    def receive_hint(self, mymap: Map):
+        """サーバから次に取るべき行動を受け取り、その対象を点滅させる"""
+        self.sender.send_event(Game2DebuggerEvent(hint_request = True))
+        result = self.sender.receive_json()
+
+        # スキップの選択中など、ヒントを出せないときはMPを消費しない
+        if (hint := result.get("hint")) is None:
+            MSGWND.set(result["message"])
+            return
+
+        self.status["MP"] -= HINT_MP_COST
+        self.toggle_analyzed_comments(True, result.get("analyzed_comments"))
+        self.hint_targets = mymap.find_hint_targets(hint)
+        self.fp.write(f"hint, {mymap.name},{self.x}, {self.y}, {hint['kind']}\n")
+
+        nearest_target = self.nearest_hint_target()
+        if hint["kind"] == "stdin":
+            message = (
+                f"Next, input values for scanf !!\nUse the stdin command in the format ({hint['scanf_format']}) !!"
+                if ISENGLISH else
+                f"次はscanfへの入力です!!\nstdinコマンドで、フォーマット({hint['scanf_format']})\nに沿って値を入力しましょう!!"
+            )
+        elif hint["kind"] == "item":
+            message = (
+                f"Next, get item \"{hint['item']['name']}\" of line {hint['item']['line']} !!"
+                if ISENGLISH else
+                f"次は{hint['item']['line']}行目のアイテム「{hint['item']['name']}」を取得しましょう!!"
+            )
+            if nearest_target is not None:
+                message += "\nOpen the blinking treasure box !!" if ISENGLISH else "\n点滅している宝箱を開けましょう!!"
+        else:
+            message = f"Next is the step of line {hint['line']} !!" if ISENGLISH else f"次は{hint['line']}行目の処理です!!"
+            if isinstance(nearest_target, Character):
+                message += "\nTalk to the blinking character !!" if ISENGLISH else "\n点滅しているキャラクターに話しかけましょう!!"
+            elif nearest_target is not None:
+                message += "\nCheck your feet on the blinking place !!" if ISENGLISH else "\n点滅している場所の上で足元を調べましょう!!"
+
+        if nearest_target is not None:
+            message += "\fThe arrow on the mini map points to it !!" if ISENGLISH else "\fミニマップの矢印の先にあります!!"
+
+        MSGWND.set(message)
+
+    def nearest_hint_target(self) -> Character | Event | None:
+        """ヒントの対象のうち、プレイヤーに最も近いもの (分岐の結果が未確定のときは対象が複数ある)"""
+        if not self.hint_targets:
+            return None
+        return min(self.hint_targets, key=lambda target: (target.x - self.x) ** 2 + (target.y - self.y) ** 2)
+
     def add_log(self, log: str):
         count = 0
         text = ""
@@ -2738,8 +2841,14 @@ class MessageWindow(Window):
                     self.sender.receive_json()
                     MSGWND.set("巻き戻しを取り止めました")
                 self.sender.programCodeWindow.rollback_index = None
+            elif self.choice_type == 'hint':
+                if self.choice_messages[self.selecting_choice_index] in ("はい", "Yes"):
+                    PLAYER.receive_hint(fieldmap)
+                else:
+                    self.set("Stopped getting a hint" if ISENGLISH else "ヒントの取得を取り止めました")
             elif self.choice_type == 'rollback_to_init':
                 if self.choice_messages[self.selecting_choice_index] in ("はい", "Yes"):
+                    PLAYER.hint_targets = []
                     player_history = self.sender.programCodeWindow.history[0]
                     PLAYER.restore_history(player_history)
                     del self.sender.programCodeWindow.history[1:]
@@ -3194,6 +3303,9 @@ class StatusWindow(Window):
     GREEN = pygame.Color(31, 255, 31, 255)
     BLUE = pygame.Color(31, 31, 255, 255)
     CYAN = pygame.Color(100, 248, 248, 255)
+    HINT_BUTTON_COLOR = pygame.Color(0, 120, 200, 255)
+    HINT_BUTTON_DISABLED_COLOR = pygame.Color(100, 100, 100, 255)
+    HINT_BUTTON_FONT_SIZE = 12
 
     def __init__(self, rect: pygame.Rect, player: Player, stage_index: int):
         Window.__init__(self, rect, 16)
@@ -3201,6 +3313,9 @@ class StatusWindow(Window):
         self.player = player
         self.name = "AQUATAN" + self.player.name if ISENGLISH else "あくあたん" + self.player.name
         self.stage_index = stage_index
+        # MPを消費して次に取るべき行動のヒントを得るボタン (ウィンドウ内の座標)
+        self.hint_button_font = pygame.freetype.Font(resource_path(FONT_DIR + FONT_NAME), self.HINT_BUTTON_FONT_SIZE)
+        self.hint_button_rect = pygame.Rect(self.width - 82, 8, 72, 22)
 
     def draw_string(self, x: int, y: int, string: str, color: pygame.Color):
         """文字列出力"""
@@ -3227,7 +3342,15 @@ class StatusWindow(Window):
         self.draw_status(10, 70, "ATK")
         self.draw_status(100, 70, "DEF")
 
+        button_color = self.HINT_BUTTON_COLOR if self.player.status["MP"] >= HINT_MP_COST else self.HINT_BUTTON_DISABLED_COLOR
+        pygame.draw.rect(self.surface, button_color, self.hint_button_rect, border_radius=4)
+        label_surf, _ = self.hint_button_font.render(f"Hint (MP{HINT_MP_COST})" if ISENGLISH else f"ヒント(MP{HINT_MP_COST})", self.WHITE)
+        self.surface.blit(label_surf, label_surf.get_rect(center=self.hint_button_rect.center))
+
         Window.blit(self, screen)
+
+    def is_hint_button_clicked(self, pos: tuple[int, int]) -> bool:
+        return self.is_visible and self.hint_button_rect.collidepoint(pos[0] - self.x, pos[1] - self.y)
 
 
 def draw_comment_icon(screen: pygame.Surface, rect: pygame.Rect, offset: tuple[int, int]):
@@ -4833,6 +4956,7 @@ class ControllerGuideWindow(ScrollableWindow):
                 self.draw_string(x, y, "cmd+w: quit game" if ISENGLISH else "cmd+w: ゲームを終了する")
                 y += self.font_size + 4
             draw_operation(("p", "p"), ("Pauseボタン", "Pause button"), ("ポーズ", "pause"))
+            draw_operation(("m", "m"), ("ステータスのヒントボタン", "Hint button in Status"), (f"MP{HINT_MP_COST}でヒントを得る", f"get a hint with {HINT_MP_COST} MP"))
             if PLAYER.is_foot_action_valid:
                 draw_operation(("f", "f"), ("Footボタン", "Foot button"), ("足元へのアクション", "action on foot"))
             if PLAYER.is_foward_action_valid:
@@ -4908,6 +5032,9 @@ class MiniMapWindow(Window, Map):
     BLACK = (0, 0, 0)
     GREEN = (0, 255, 0)
     YELLOW = (255, 255, 0)
+    HINT_ARROW_COLOR = (255, 140, 0)
+    HINT_ARROW_WIDTH = 3
+    HINT_ARROW_HEAD_SIZE = 10
 
     def __init__(self, rect, name):
         Window.__init__(self, rect, 12)
@@ -4973,6 +5100,9 @@ class MiniMapWindow(Window, Map):
             else:
                 pygame.draw.circle(screen, self.YELLOW if chara.name == "15161" else self.BLACK, (cx, cy), self.radius)
 
+        if (hint_target := PLAYER.nearest_hint_target()) is not None:
+            self.draw_hint_arrow(screen, hint_target)
+
         if self.is_auto_scroll:
             return
 
@@ -4980,6 +5110,33 @@ class MiniMapWindow(Window, Map):
         label_surf, _ = self.font.render("auto scroll" if ISENGLISH else "自動スクロール", (255, 255, 255))
         label_rect = label_surf.get_rect(center=self.auto_scroll_button_rect.center)
         screen.blit(label_surf, label_rect)
+
+    def tile_center(self, x: int, y: int) -> tuple[int, int]:
+        """マップの座標(x, y)のマスの、画面上の中心"""
+        tile_pixels = MIN_MAP_SIZE // self.tile_num
+        return (x * tile_pixels + self.offset_x + tile_pixels // 2, y * tile_pixels + self.offset_y + tile_pixels // 2)
+
+    def draw_hint_arrow(self, screen: pygame.Surface, target: Character | Event):
+        """プレイヤーからヒントの対象への直線の矢印を描く
+        (通路に沿った経路を毎フレーム求めると重いので、向きだけを示す)"""
+        window_rect = pygame.Rect(self.x, self.y, self.rect[2], self.rect[3])
+        # 対象がミニマップの表示範囲の外にあるときは、矢印をウィンドウの縁で切って向きだけを示す
+        if not (clipped := window_rect.clipline(self.tile_center(PLAYER.x, PLAYER.y), self.tile_center(target.x, target.y))):
+            return
+
+        (start_x, start_y), (end_x, end_y) = clipped
+        if (length := math.hypot(end_x - start_x, end_y - start_y)) < 1:
+            return
+
+        unit_x, unit_y = (end_x - start_x) / length, (end_y - start_y) / length
+        head_size = min(self.HINT_ARROW_HEAD_SIZE, length)
+        base_x, base_y = end_x - unit_x * head_size, end_y - unit_y * head_size
+        pygame.draw.line(screen, self.HINT_ARROW_COLOR, (start_x, start_y), (base_x, base_y), self.HINT_ARROW_WIDTH)
+        pygame.draw.polygon(screen, self.HINT_ARROW_COLOR, [
+            (end_x, end_y),
+            (base_x - unit_y * head_size / 2, base_y + unit_x * head_size / 2),
+            (base_x + unit_y * head_size / 2, base_y - unit_x * head_size / 2),
+        ])
 
     def is_cursor_in_window(self, pos: tuple[int, int]):
         # アイテムウィンドウの拡大
@@ -5177,6 +5334,14 @@ class EventSender:
 
                 if msg["status"] == "error":
                     raise DebuggerError(msg["message"])
+
+                # ヒントの応答はプログラムの状態を進めないので、履歴などは変えない
+                if msg["status"] == "hint":
+                    return msg
+
+                # プログラムの状態が進んだ(または巻き戻った)ら、ヒントの対象は次の行動の対象ではなくなる
+                if msg["status"] in ("ok", "stdin_request", "rollback_success"):
+                    PLAYER.hint_targets = []
 
                 if msg["status"] == "ng" and PLAYER.status["HP"] > 0:
                     PLAYER.damage()

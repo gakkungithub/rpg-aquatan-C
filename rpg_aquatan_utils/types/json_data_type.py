@@ -126,7 +126,8 @@ class Debugger2GameEvent(TypedDict):
     message: str
     # stdin_request: スキップ中にscanfへ到達し、入力が揃い次第スキップを再開することを示す
     # error: デバッグシステムがエラーで終了することを示す (messageに表示用のエラー内容を入れる)
-    status: Literal["ok", "ng", "rollback_accept", "rollback_success", "rollback_fail", "stdin_request", "error"]
+    # hint: hint_requestへの応答。プログラムの状態は進めない (hintがない場合は今はヒントを出せない)
+    status: Literal["ok", "ng", "rollback_accept", "rollback_success", "rollback_fail", "stdin_request", "error", "hint"]
     first_func: NotRequired[str]
     line: NotRequired[int]
     from_line: NotRequired[int]
@@ -152,6 +153,7 @@ class Debugger2GameEvent(TypedDict):
     str: NotRequired[list[StrcpyInfo]]
     removed: list[VariableDeclarationInfo]
     analyzed_comments: AnalyzedComments | None
+    hint: NotRequired[NextActionHint]
 
 class DeclaredVariableInfo(TypedDict):
     name: str
@@ -201,6 +203,21 @@ class AnalyzedComments(TypedDict):
     line: int
     comments: list[ExecutionAndResult]
 
+# 次に取るべき行動 (MPを消費して得るヒント)
+class NextActionHint(TypedDict):
+    # execution: 構文・計算式のキャラまたはイベント, item: 宝箱 (変数の宣言), stdin: stdinコマンドでのscanfへの入力
+    kind: Literal["execution", "item", "stdin"]
+    # executionの場合のみ。ExecutionInfoのtypeとline
+    type: NotRequired[Literal["if", "while", "do_while", "for", "for_initializer", "for_change", "switch", "continue", "break", "expression", "return"]]
+    line: NotRequired[int]
+    # executionの場合で分岐の結果が確定しているときのみ
+    # (ifはtrue_condition_index, while/do_while/forはcondition, switchはtrue_case_index。関数の解析待ちで未確定ならキーを持たない)
+    result: NotRequired[int | bool | None]
+    # itemの場合のみ
+    item: NotRequired[ItemInfo]
+    # stdinの場合のみ
+    scanf_format: NotRequired[str]
+
 class ExecutionAndResult(TypedDict):
     execution: str
     result: str | None
@@ -242,6 +259,7 @@ class Game2DebuggerEvent(TypedDict):
     rollback_request: NotRequired[Literal[True]]
     rollback: NotRequired[bool]
     index: NotRequired[int]
+    hint_request: NotRequired[Literal[True]]
 
 
 class ItemInfo(TypedDict):
