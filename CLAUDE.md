@@ -15,10 +15,14 @@
 
 - 実質的に macOS (Apple Silicon) + Homebrew + Xcode Command Line Tools 専用。`setup_mac.sh` が `Brewfile`(python@3.13、graphviz、clang-format、llvm@20)を導入し、`.venv` に `requirements.txt` を入れ、`mapdata_for_distribute/` を `mapdata/` にコピーし、LLDB サーバ用の設定を `.local_env` に書き出す。
 - ゲーム本体とマップ生成部は同じ Python(`sys.executable`)で動く。LLDB サーバは LLDB の Python モジュールと同じバージョンの Python が必要なため別に起動し、その Python と `lldb -P` のパスは `load_debugger_settings()` が環境変数 `LLDB_PYTHON` / `LLDB_PYTHONPATH` > `.local_env` > 既定値(`/opt/homebrew/opt/python@3.13/bin/python3.13` と同梱の `debugger-C/lldb/`)の順に決める。`c-backdoor.py` は `LLDB_PYTHONPATH` を `sys.path` の先頭に入れ、同梱の LLDB より優先する。同梱の LLDB は Homebrew の `llvm` 20.1.3 にリンクされているため、新しい環境では読み込めない。
-- 共有型定義が `type` 文を使うため、LLDB サーバの Python は 3.12 以上が必要。
+- **LLDB サーバ (`c-backdoor.py`) と共有型定義は Python 3.9 で動く書き方を保つこと。** 配布版のアプリは Xcode Command Line Tools の LLDB (`xcrun lldb -P`) と `/usr/bin/python3` (3.9) でサーバを動かすため。f-string の中で外側と同じ引用符を使わない、`type` 文・`match` 文を使わない、`X | Y` は `from __future__ import annotations` のある注釈内だけ、`NotRequired` は `TYPE_CHECKING` の中で読み込む。ゲーム本体とマップ生成部は 3.13 のままでよい。
 - 実行時に呼び出される外部ツール: `clang-format`、`gcc`、`dot`(graphviz)。
 - Python の依存パッケージは `requirements.txt` で固定している。import 時の `import_lib.ensure_package(...)` による自動インストールも残っている。
-- テストスイート、lint 設定、ビルド手順は存在しない。
+- 配布版の macOS アプリは `scripts/build_app.sh` で作る (`scripts/prebuild_maps.py` で C の解析だけを事前に行い、`packaging/CProgrammingDungeon.spec` で PyInstaller を実行)。詳細は INSTALL.md。
+- ファイルの場所は `app_paths.py` で決める。素材は `resource_path()`(アプリでは展開先)、書き込むデータ(`DATA_DIR` = `mapdata/`、`score.json`、`foot_print.csv`、デバッグ対象の作業フォルダ `DEBUGGEE_WORK_DIR`)は開発時はリポジトリ直下と `debugger-C/`、アプリでは `~/Library/Application Support/CProgrammingDungeon/`。起動フォルダからの相対パスでファイルを読み書きしないこと。サーバとマップ生成部はマップデータの場所を環境変数 `RPG_DATA_DIR` で受け取る。
+- `resource_path("prebuilt_mapdata")` があるとき(アプリ)は、同梱の解析結果(`<stage>.dot`、`<stage>_parsed.pickle`)をコピーし、部屋の配置だけをゲームのプロセス内で生成する(`prepare_prebuilt_mapdata` → `generate_map_layout`。アプリの `sys.executable` はアプリ本体なので c-flowchart.py を別プロセスで動かせない)。マップ生成部の `sys.exit` は `MapPreparationError` に変換してステージ選択画面に表示する。アプリでは確認用画像 `fc_*.png` / `bm_*.png` を作らない。
+- マップ生成部は scipy を使わない(畳み込みと膨張処理は `generate_bit_map.py` の numpy 実装)。matplotlib は開発時の `bm_*.png` の出力にだけ使い、必要になったときに import する。
+- テストスイートと lint 設定は存在しない。
 
 特定ステージのマップ生成部のみを実行する場合(`mapdata_generator/` から実行し、`../mapdata/<stage>/` に出力される):
 
@@ -32,9 +36,9 @@ cd mapdata_generator && ../.venv/bin/python c-flowchart.py -p 04_conditional_bra
 
 3つのプロセス/コンポーネントが、`rpg_aquatan_utils/types/` の型定義を共有しながら連携する:
 
-1. **マップ生成部** (`mapdata_generator/`): `c-flowchart.py` → `parse.py`(`AST2Flowchart`。libclang の `clang.cindex` で C の AST を走査し、Graphviz の制御フローグラフ `<stage>.dot` と、関数・変数・式・行のメタデータを出力)→ `generate_bit_map.py`(`BitMapGenerator`。dot グラフから A* で部屋と通路を配置し、`<stage>.json`(マップ + イベント)、`<stage>_expression.json`(ローカル変数 `local`・グローバル変数 `global`・変数以外の計算式 `expr` の情報)、`<stage>_line.json`、`<stage>.ini` を書き出す)。
+1. **マップ生成部** (`mapdata_generator/`): `c-flowchart.py`(`--parse-only` で解析結果だけを保存。保存・読み込みと配置の呼び出しは `parsed_flowchart.py`)→ `parse.py`(`AST2Flowchart`。libclang の `clang.cindex` で C の AST を走査し、Graphviz の制御フローグラフ `<stage>.dot` と、関数・変数・式・行のメタデータを出力)→ `generate_bit_map.py`(`BitMapGenerator`。dot グラフから A* で部屋と通路を配置し、`<stage>.json`(マップ + イベント)、`<stage>_expression.json`(ローカル変数 `local`・グローバル変数 `global`・変数以外の計算式 `expr` の情報)、`<stage>_line.json`、`<stage>.ini` を書き出す)。
 2. **ゲーム本体** (`simple.py`、約4500行の単一ファイル): `main()` 内のタイトル/ステージ選択ループ。ステージが選ばれると `clang-format -i`、マップ生成部(`tutorial`/`tutorial_en` はマップデータが生成済みでコミットされているためスキップ)、`gcc -g` を順に実行し、LLDB サーバを起動して `EventSender` 経由で接続する。モジュールレベルのグローバル変数(`PLAYER`、`MSGWND`、`ITEMWND`、`ISENGLISH` など)を多用している。大きなセクションは `# region` コメントで区切られている。
-3. **LLDB サーバ** (`debugger-C/c-backdoor.py`、`cwd=debugger-C` で実行): `<stage>_expression.json` / `<stage>_line.json` を読み込み、LLDB Python API でコンパイル済みバイナリを操作し、プレイヤーの各アクションを実際のプログラム状態と照合して判定する。構文ごとのロジックは `*StatusHandler` クラス群(`If`、`While`、`DoWhile`、`For`、`Switch`、`ControlFlow`、`Expression`、`Return`)と `DynamicCommentHandler`(プレイヤーに表示する式の動的な解説を組み立てる)にある。
+3. **LLDB サーバ** (`debugger-C/c-backdoor.py`。作業フォルダ `app_paths.DEBUGGEE_WORK_DIR` で実行し、そこがデバッグ対象プログラムの作業フォルダになる): `<stage>_expression.json` / `<stage>_line.json` を読み込み、LLDB Python API でコンパイル済みバイナリを操作し、プレイヤーの各アクションを実際のプログラム状態と照合して判定する。構文ごとのロジックは `*StatusHandler` クラス群(`If`、`While`、`DoWhile`、`For`、`Switch`、`ControlFlow`、`Expression`、`Return`)と `DynamicCommentHandler`(プレイヤーに表示する式の動的な解説を組み立てる)にある。
 
 **ゲーム ↔ サーバ間プロトコル:** TCP `localhost:9999`、改行区切りの JSON。メッセージの形は `rpg_aquatan_utils/types/json_data_type.py` の `TypedDict` である `Game2DebuggerEvent` / `Debugger2GameEvent` で定義される。レスポンスの `status` は `"ok"`、`"ng"`(誤ったアクション → プレイヤーがダメージを受ける)、`"rollback_accept"`、`"rollback_success"`、`"rollback_fail"`、`"stdin_request"`(ループ・関数のスキップ中に scanf に到達した。ゲームはスキップを中断し、`stdin` コマンドの入力を送るとサーバがスキップを再開して、次の `stdin_request` かスキップ完了を返す)、`"error"`(サーバがエラーで終了する。`message` が表示用のエラー内容)のいずれか。
 

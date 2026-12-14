@@ -27,7 +27,8 @@ from rpg_aquatan_utils.types.map_data_generator import ErrorMsgExit, format_erro
 
 # break pointを打ってスキップすることも考えられる
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DATA_DIR = BASE_DIR + "/mapdata"
+# 配布版のアプリではマップデータを書き込み可能な場所に置くため、ゲームが RPG_DATA_DIR で場所を指定する
+DATA_DIR = os.environ.get("RPG_DATA_DIR") or BASE_DIR + "/mapdata"
 CONTINUE = 1
 PROGRESS = 0
 
@@ -422,7 +423,7 @@ class DynamicCommentHandler:
                     for arg_expr_part in expr_description["expr"]
                 ]
 
-                raw_operand_list.append(f"{expr_description["func_name"]}({','.join(arg_list)})")
+                raw_operand_list.append(f"{expr_description['func_name']}({','.join(arg_list)})")
             else:
                 raw_operand_parts_list: list[str] = []
 
@@ -436,15 +437,15 @@ class DynamicCommentHandler:
                     elif "operator" in expr_part:
                         if "is_front_operator" in expr_part:
                             expr_str_base = (
-                                f"{expr_part["operator"]}{raw_operand_list[expr_part["operand_id"]]}" # 前置
+                                f"{expr_part['operator']}{raw_operand_list[expr_part['operand_id']]}" # 前置
                                 if expr_part["is_front_operator"] else
-                                f"{raw_operand_list[expr_part["operand_id"]]}{expr_part["operator"]}" # 後置
+                                f"{raw_operand_list[expr_part['operand_id']]}{expr_part['operator']}" # 後置
                             )
                         else:
-                            expr_str_base = f"{raw_operand_list[expr_part["left_operand_id"]]} {expr_part["operator"]} {raw_operand_list[expr_part["right_operand_id"]]}"
+                            expr_str_base = f"{raw_operand_list[expr_part['left_operand_id']]} {expr_part['operator']} {raw_operand_list[expr_part['right_operand_id']]}"
                         raw_operand_parts_list.append(expr_str_base)
                     elif "addr_operator" in expr_part:
-                        raw_operand_parts_list.append(f"{expr_part["addr_operator"]}{raw_operand_list[expr_part["operand_id"]]}")
+                        raw_operand_parts_list.append(f"{expr_part['addr_operator']}{raw_operand_list[expr_part['operand_id']]}")
                     else: # expr_id
                         raw_operand_parts_list.append(raw_operand_list[expr_part["expr_id"]])
 
@@ -469,9 +470,9 @@ class DynamicCommentHandler:
         else: # array
             # 計算結果を含めていない、計算式の文字列
             reference_index_base_list: list[str] = [
-                f"[{raw_operand_by_id[index_part["expr_id"]]}]"
+                f"[{raw_operand_by_id[index_part['expr_id']]}]"
                 if "expr_id" in index_part else
-                f"[{index_part["text"]}]"
+                f"[{index_part['text']}]"
                 for index_part in expr_part["indexes"]
             ]
             array_base = self.get_raw_reference_operand(expr_part["parent"], raw_operand_by_id)
@@ -534,7 +535,7 @@ class DynamicCommentHandler:
                 std_function_result = self.analyze_std_function(comment, frame)
                 # 親の計算式で評価できるように、ポインタの戻り値は型を明示する (例: fgets(...) != NULL)
                 operand = (
-                    f"({comment["expr_type"]}){std_function_result}"
+                    f"({comment['expr_type']}){std_function_result}"
                     if std_function_result is not None and comment["expr_type"].count('*') + comment["expr_type"].count('[') else
                     std_function_result
                 )
@@ -559,7 +560,7 @@ class DynamicCommentHandler:
                     elif "text" in expr_part:
                         description_parts_list.append(expr_part["text"])
                     elif "macro" in expr_part: # 今はスカラー値のみを考えるが、後々、関数やifdefも考えられると良いかも
-                        description_parts_list.append(f"{expr_part["macro"]}(={evaluate_expression(frame, expr_part["macro"])})")
+                        description_parts_list.append(f"{expr_part['macro']}(={evaluate_expression(frame, expr_part['macro'])})")
                     # 型定義でdescriptionの方だけ取り除くのは面倒なので、ここでエラーを出させる
                     elif "operator" in expr_part:
                         sys.exit("description parts cannot include unary or binary part")
@@ -604,7 +605,7 @@ class DynamicCommentHandler:
                         str_to_show_list.append(expr_part["text"])
                     elif "macro" in expr_part: # 今はスカラー値のみを考えるが、後々、関数やifdefも考えられると良いかも
                         operand_parts_list.append(expr_part["macro"])
-                        str_to_show_list.append(f"{expr_part["macro"]}(={evaluate_expression(frame, expr_part["macro"])})")
+                        str_to_show_list.append(f"{expr_part['macro']}(={evaluate_expression(frame, expr_part['macro'])})")
                     elif "operator" in expr_part:
                         if "is_front_operator" in expr_part:
                             str_to_show_base = self.get_raw_operand_by_id(expr_part["operand_id"] + 1)
@@ -621,11 +622,11 @@ class DynamicCommentHandler:
                                     sys.exit("undefined expression is found")
 
                                 if expr_part["is_front_operator"]:
-                                    current_value_str = f"{variable_value_w_side_effect["current_value_str"] if variable_value_w_side_effect is not None else operand_result} {'+' if operator == "++" else '-'} 1"
+                                    current_value_str = f"{variable_value_w_side_effect['current_value_str'] if variable_value_w_side_effect is not None else operand_result} {'+' if operator == '++' else '-'} 1"
                                     result_value_str = current_value_str
                                 else:
                                     current_value_str = variable_value_w_side_effect["current_value_str"] if variable_value_w_side_effect is not None else operand_result
-                                    result_value_str = f"{current_value_str} {'+' if operator == "++" else '-'} 1"
+                                    result_value_str = f"{current_value_str} {'+' if operator == '++' else '-'} 1"
 
                                 if variable_value_w_side_effect:
                                     variable_value_w_side_effect["current_value_str"] = current_value_str
@@ -654,10 +655,10 @@ class DynamicCommentHandler:
                                 current_value_str = right_operand_result
                             else:
                                 if (left_operand_result := self.get_result_by_id(expr_part["left_operand_id"])) is None:
-                                    sys.exit(f"result of right operand of \"{expr_part["operator"]}\" operator is not found")
+                                    sys.exit(f"result of right operand of \"{expr_part['operator']}\" operator is not found")
                                 if (right_operand_result := self.get_result_by_id(expr_part["right_operand_id"])) is None:
-                                    sys.exit(f"result of right operand of \"{expr_part["operator"]}\" operator is not found")
-                                current_value_str = f"{left_operand_result} {expr_part["operator"][:-1]} {right_operand_result}"
+                                    sys.exit(f"result of right operand of \"{expr_part['operator']}\" operator is not found")
+                                current_value_str = f"{left_operand_result} {expr_part['operator'][:-1]} {right_operand_result}"
 
                             if variable_value_w_side_effect:
                                 variable_value_w_side_effect["current_value_str"] = current_value_str
@@ -680,13 +681,13 @@ class DynamicCommentHandler:
                                 sys.exit("result of operand of unary expression is not found")
                             object_reference = ObjectReference(
                                 address = normalize_address(pointer_value),
-                                name = f"*{self.get_object_name_by_id(expr_part["operand_id"])}"
+                                name = f"*{self.get_object_name_by_id(expr_part['operand_id'])}"
                             )
                             object_reference_in_expr = object_reference
 
                             # 参照先のオブジェクトの値が副作用演算子によって変わっている場合は、登録されている値を参照する
                             if (side_effect_value := self.side_effect_values.get(get_side_effect_key(object_reference))) is not None:
-                                value = f"({side_effect_value["current_value_str"]})"
+                                value = f"({side_effect_value['current_value_str']})"
                             else:
                                 value = self.get_value_at_address(frame, expr_part)
                         elif (operand_reference := self.object_reference_by_id[expr_part["operand_id"]]) is not None and operand_reference["address"] is not None:
@@ -694,7 +695,7 @@ class DynamicCommentHandler:
                             # (aの値が副作用値に置き換えられている場合でも、式 "&(値)" を評価せずに済む)
                             value = operand_reference["address"]
                         else:
-                            value = evaluate_expression(frame, f"{expr_part["addr_operator"]}{self.get_operand_by_id(expr_part["operand_id"])}")
+                            value = evaluate_expression(frame, f"{expr_part['addr_operator']}{self.get_operand_by_id(expr_part['operand_id'])}")
 
                         operand_parts_list.append(value)
                         str_to_show_list.append(f"{str_to_show_base}(={value})")
@@ -844,9 +845,9 @@ class DynamicCommentHandler:
             )
             if errors["incomplete"]:
                 message += (
-                    f"\fset random values for variables in\n{", ".join(errors["incomplete"])}"
+                    f"\fset random values for variables in\n{', '.join(errors['incomplete'])}"
                     if io.is_english else
-                    f"\f{", ".join(errors["incomplete"])}\nに該当する変数にはランダムな値が設定されます"
+                    f"\f{', '.join(errors['incomplete'])}\nに該当する変数にはランダムな値が設定されます"
                 )
         io.add_std_function_notification(message)
 
@@ -1150,7 +1151,7 @@ class DynamicCommentHandler:
     def get_allocation_vartype(self, comment: Comment) -> str:
         func_comment = self.get_std_function_comment(comment)
         if (vartype := func_comment.get("std_info", {}).get("vartype")) is None:
-            sys.exit(f"element type of memory allocated by {func_comment["func_name"]} is not found")
+            sys.exit(f"element type of memory allocated by {func_comment['func_name']} is not found")
         return vartype.strip()
 
     # 確保したメモリのバイト数を要素数に変換する (要素の型のサイズが取得できない場合はバイト数のまま返す)
@@ -1195,12 +1196,12 @@ class DynamicCommentHandler:
             for index_part in expr_part["indexes"]:
                 if "expr_id" in index_part:
                     # expr_id
-                    reference_index_to_show_list.append(f"[<{self.get_raw_operand_by_id(index_part["expr_id"])}>(={self.get_result_by_id(index_part["expr_id"])})]")
-                    reference_index_base_list.append(f"[{self.get_raw_operand_by_id(index_part["expr_id"])}]")
+                    reference_index_to_show_list.append(f"[<{self.get_raw_operand_by_id(index_part['expr_id'])}>(={self.get_result_by_id(index_part['expr_id'])})]")
+                    reference_index_base_list.append(f"[{self.get_raw_operand_by_id(index_part['expr_id'])}]")
                 else:
                     # text
-                    reference_index_to_show_list.append(f"[{index_part["text"]}]")
-                    reference_index_base_list.append(f"[{index_part["text"]}]")
+                    reference_index_to_show_list.append(f"[{index_part['text']}]")
+                    reference_index_base_list.append(f"[{index_part['text']}]")
             reference_top, reference_top_w_result = self.get_reference_expr_comments(expr_part["parent"], frame)
             reference = ''.join([reference_top, *reference_index_base_list])
             reference_w_result = ''.join([reference_top_w_result, *reference_index_to_show_list])
@@ -1380,7 +1381,7 @@ class DynamicCommentHandler:
         for i in range(pointer_count):
             sb_type = sb_type.GetPointerType()
             if not (isinstance(sb_type, lldb.SBType) and sb_type.IsValid()):
-                sys.exit(f"invalid type: {base_type_name}{"*" * (i+1)}")
+                sys.exit(f"invalid type: {base_type_name}{'*' * (i+1)}")
 
         if (operand_address_str := self.get_result_by_id(addr_operand_part["operand_id"])) is None:
             sys.exit("result of operand of unary expression is not found")
@@ -1677,7 +1678,7 @@ class WhileStatusHandler(DynamicNonVarStatusHandler):
             comments = [
                 ExecutionAndResult(
                     execution = self.dynamic_condition.get_str_of_analyzed_comments(),
-                    result = f"so, the condition is {"True" if self.result else "False"}" if self.is_english else f"ゆえに、{"真" if self.result else "偽"}です"
+                    result = f"so, the condition is {'True' if self.result else 'False'}" if self.is_english else f"ゆえに、{'真' if self.result else '偽'}です"
                 )
             ]
         )
@@ -1698,7 +1699,7 @@ class WhileStatusHandler(DynamicNonVarStatusHandler):
             result = "???"
         else:
             execution = self.dynamic_condition.get_str_of_analyzed_comments()
-            result = f"so, the condition is {"True" if self.result else "False"}" if self.is_english else f"ゆえに、{"真" if self.result else "偽"}です"
+            result = f"so, the condition is {'True' if self.result else 'False'}" if self.is_english else f"ゆえに、{'真' if self.result else '偽'}です"
 
         return AnalyzedComments(type = "while", line = self.line, comments = [ExecutionAndResult(execution = execution, result = result)])
 
@@ -1751,7 +1752,7 @@ class DoWhileStatusHandler(DynamicNonVarStatusHandler):
             comments = [
                 ExecutionAndResult(
                     execution = self.dynamic_condition.get_str_of_analyzed_comments(),
-                    result = f"so, the condition is {"True" if self.result else "False"}" if self.is_english else f"ゆえに、{"真" if self.result else "偽"}です"
+                    result = f"so, the condition is {'True' if self.result else 'False'}" if self.is_english else f"ゆえに、{'真' if self.result else '偽'}です"
                 )
             ]
         )
@@ -1772,7 +1773,7 @@ class DoWhileStatusHandler(DynamicNonVarStatusHandler):
             result = "???"
         else:
             execution = self.dynamic_condition.get_str_of_analyzed_comments()
-            result = f"so, the condition is {"True" if self.result else "False"}" if self.is_english else f"ゆえに、{"真" if self.result else "偽"}です"
+            result = f"so, the condition is {'True' if self.result else 'False'}" if self.is_english else f"ゆえに、{'真' if self.result else '偽'}です"
 
         return AnalyzedComments(type = "do_while", line = self.line, comments = [ExecutionAndResult(execution = execution, result = result)])
 
@@ -1936,8 +1937,8 @@ class ForStatusHandler(DynamicNonVarStatusHandler):
                 continue
 
             # 副作用値は "1 + 1" のような計算式の文字列なので、変数の型に変換して評価する
-            if (value := evaluate_expression(frame, f"({var_info["var_node"]["type"]})({side_effect_value["current_value_str"]})")) is None:
-                sys.exit(f"value of variable {var_info["var_node"]["name"]} after the change expression of for statement in line {self.line} cannot be evaluated")
+            if (value := evaluate_expression(frame, f"({var_info['var_node']['type']})({side_effect_value['current_value_str']})")) is None:
+                sys.exit(f"value of variable {var_info['var_node']['name']} after the change expression of for statement in line {self.line} cannot be evaluated")
 
             self.declared_var_change_results[(var_info["var_node"]["name"], var_info["start"])] = (value, side_effect_value["comment"])
 
@@ -2005,7 +2006,7 @@ class ForStatusHandler(DynamicNonVarStatusHandler):
                 execution_str = dynamic_comment_handler.get_str_of_analyzed_comments()
             else:
                 execution_str = "no condition expression" if self.is_english else "条件式がない"
-            result_str = f"so, the condition is {"True" if result else "False"}" if self.is_english else f"ゆえに、{"真" if result else "偽"}です"
+            result_str = f"so, the condition is {'True' if result else 'False'}" if self.is_english else f"ゆえに、{'真' if result else '偽'}です"
         elif execution_info["type"] == "for_initializer":
             if self.initializer is None:
                 return "incorrect"
@@ -2103,7 +2104,7 @@ class ForStatusHandler(DynamicNonVarStatusHandler):
                 ExecutionAndResult(
                     execution = dynamic_comment_handler.get_str_of_analyzed_comments(result is not None),
                     result = (
-                        (f"so, the condition is {"True" if result else "False"}" if self.is_english else f"ゆえに、{"真" if result else "偽"}です")
+                        (f"so, the condition is {'True' if result else 'False'}" if self.is_english else f"ゆえに、{'真' if result else '偽'}です")
                         if result is not None else
                         "???"
                     )
@@ -4331,12 +4332,12 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 sys.exit(f"loop line info is not found in line of {current_expr_status_handler.line}")
 
             send_event["message"] = (
-                f"Will you skip {loop_line_info["type"]} loop of line {loop_line_info["top_edge"]} to {loop_line_info["bottom_edge"]} ?"
+                f"Will you skip {loop_line_info['type']} loop of line {loop_line_info['top_edge']} to {loop_line_info['bottom_edge']} ?"
                 if self.is_english else
-                f"{loop_line_info["top_edge"]}から{loop_line_info["bottom_edge"]}行の{loop_line_info["type"]}文の処理をスキップしますか?"
+                f"{loop_line_info['top_edge']}から{loop_line_info['bottom_edge']}行の{loop_line_info['type']}文の処理をスキップしますか?"
             )
             if self.has_stdin_in_lines(self.func_name, range(loop_line_info["top_edge"], loop_line_info["bottom_edge"] + 1), set()):
-                send_event["message"] = f"{self.get_stdin_notice_before_skip()}\f{send_event["message"]}"
+                send_event["message"] = f"{self.get_stdin_notice_before_skip()}\f{send_event['message']}"
             send_event["skipped_function_list"] = current_expr_status_handler.get_skipped_functions()
             send_event["loop_skip"] = True
 

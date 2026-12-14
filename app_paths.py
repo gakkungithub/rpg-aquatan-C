@@ -1,0 +1,39 @@
+"""ゲームが読み込む素材と、書き込むデータの場所
+
+開発時はどちらもリポジトリのルートを基準にする (従来どおり)。
+PyInstaller で作ったアプリでは、素材はアプリ内の展開先から読み、
+書き込むデータは書き込み可能な ~/Library/Application Support/ に置く (.app の中に書き込むと署名が壊れるため)。
+"""
+import os
+import sys
+
+APP_NAME = "CProgrammingDungeon"
+IS_FROZEN = bool(getattr(sys, "frozen", False))
+
+# 素材 (画像・フォント・音・事前生成マップ・サーバのソース)
+RESOURCE_DIR = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+
+# 書き込むデータ (mapdata・score.json・foot_print.csv)
+USER_DATA_DIR = (os.path.join(os.path.expanduser("~/Library/Application Support"), APP_NAME)
+                 if IS_FROZEN else RESOURCE_DIR)
+
+# ステージごとの C ソース・マップデータ・コンパイル済みバイナリ
+DATA_DIR = os.path.join(USER_DATA_DIR, "mapdata")
+
+# デバッグ対象のプログラムの作業フォルダ (fopen で作るファイルの置き場所で、ゲームもここから読む)
+DEBUGGEE_WORK_DIR = (os.path.join(USER_DATA_DIR, "work") if IS_FROZEN
+                     else os.path.join(RESOURCE_DIR, "debugger-C"))
+
+
+def resource_path(relative_path: str) -> str:
+    return os.path.join(RESOURCE_DIR, relative_path)
+
+
+def user_data_path(relative_path: str) -> str:
+    return os.path.join(USER_DATA_DIR, relative_path)
+
+
+def ensure_user_dirs() -> None:
+    """書き込み先のフォルダを作る (アプリの初回起動時にはまだない)"""
+    os.makedirs(DATA_DIR, exist_ok=True)
+    os.makedirs(DEBUGGEE_WORK_DIR, exist_ok=True)

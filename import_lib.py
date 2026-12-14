@@ -27,6 +27,9 @@ def ensure_package(package_name, import_name=None):
     try:
         importlib.import_module(import_name)
     except ImportError:
+        # 配布版のアプリ (PyInstaller) の sys.executable はアプリ本体なので pip は使えない。同梱漏れとして止める
+        if getattr(sys, "frozen", False):
+            raise
         print(f"🔧 {package_name} が見つかりません。インストールします...")
         if not ensure_pip():
             print(f"❌ pipが利用できないため {package_name} をインストールできません。")

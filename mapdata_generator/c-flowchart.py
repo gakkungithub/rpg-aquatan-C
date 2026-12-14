@@ -1,6 +1,7 @@
 import argparse
-from parse import AST2Flowchart
-from generate_bit_map import BitMapGenerator
+import os
+from parse import AST2Flowchart, DATA_DIR
+from parsed_flowchart import PARSED_SUFFIX, PARSED_ATTRS, save_parsed, generate_map
 from rpg_aquatan_utils.types.map_data_generator import set_error_msg_language
 
 parser = argparse.ArgumentParser()
@@ -8,6 +9,8 @@ parser.add_argument('-p', required=True)
 parser.add_argument('-c', nargs='+', required=True)
 parser.add_argument('-u', action='store_true', help='Enable color universal design mode')
 parser.add_argument('-e', action='store_true', help='Enable english mode')
+parser.add_argument('--parse-only', action='store_true',
+                    help='Only parse the source and save the result as <stage>_parsed.pickle (used for the distributed app)')
 
 args = parser.parse_args()
 
@@ -20,18 +23,12 @@ set_error_msg_language(is_english)
 
 ast_to_flowchart = AST2Flowchart(program_name, c_files, is_english)
 
-genBitMap = BitMapGenerator(
-    program_name, 
-    ast_to_flowchart.func_info_dict, 
-    ast_to_flowchart.gvar_info, 
-    ast_to_flowchart.var_info, 
-    ast_to_flowchart.expr_node_info, 
-    ast_to_flowchart.room_size_info, 
-    ast_to_flowchart.gotoRoom_list, 
-    ast_to_flowchart.execution_info,
-    ast_to_flowchart.line_info_dict,
-    is_english,
-    is_universal
-)
-
-genBitMap.start_tracking()
+if args.parse_only:
+    save_parsed(ast_to_flowchart, os.path.join(DATA_DIR, program_name, program_name + PARSED_SUFFIX))
+else:
+    generate_map(
+        program_name,
+        {name: getattr(ast_to_flowchart, name) for name in PARSED_ATTRS},
+        is_english,
+        is_universal
+    )

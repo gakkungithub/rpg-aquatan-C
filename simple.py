@@ -4,6 +4,7 @@ from __future__ import annotations
 import codecs
 import os
 import subprocess
+import shutil
 import random
 import sys
 import socket
@@ -13,6 +14,8 @@ import traceback
 import math
 from configparser import ConfigParser
 import import_lib
+import app_paths
+from app_paths import resource_path
 import unicodedata
 from typing import TypedDict, Literal
 from dataclasses import dataclass
@@ -29,7 +32,12 @@ from rpg_aquatan_utils.types.execution_info import *
 from rpg_aquatan_utils.types.json_data_type import *
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-DATA_DIR = BASE_DIR + "/mapdata"
+# 書き込むデータの場所は app_paths で決める (配布版のアプリでは ~/Library/Application Support/ 以下)
+DATA_DIR = app_paths.DATA_DIR
+SCORE_FILE = app_paths.user_data_path("score.json")
+# 配布版のアプリに同梱する、ビルド時に解析済みのステージ (scripts/prebuild_maps.py が生成する)。
+# ある場合は libclang・graphviz を使う解析を行わず、プレイ時は部屋の配置だけを生成する
+PREBUILT_MAPDATA_DIR = resource_path("prebuilt_mapdata")
 # scripts/setup_mac.sh が書き出す、この Mac 用の LLDB サーバの設定
 LOCAL_ENV_FILE = os.path.join(BASE_DIR, ".local_env")
 # .local_env がない従来の環境向け (debugger-C/lldb の同梱 LLDB を使う)
@@ -65,7 +73,7 @@ ITEMWND = None
 PLAYER = None
 
 BUTTON_WIDTH = 50
-PATH = "foot_print.csv"
+PATH = app_paths.user_data_path("foot_print.csv")
 
 cmd = ""
 mouse_down = False
@@ -91,13 +99,27 @@ def start_timer():
 def end_timer():
     pygame.time.set_timer(LONGPRESS_EVENT, 0)
 
-def resource_path(relative_path: str):
-    if hasattr(sys, "_MEIPASS"):
-        return os.path.join(sys._MEIPASS, relative_path)
-    return os.path.join(os.path.abspath("."), relative_path)
+class DebuggerSetupError(Exception):
+    """デバッグシステムを起動する環境が整っていない (メッセージをステージ選択画面に表示する)"""
+
+def apple_lldb_settings() -> tuple[str, str]:
+    """Xcode Command Line Tools の LLDB と、それに対応する /usr/bin/python3 を使う (配布版のアプリの既定)"""
+    # Command Line Tools がないと /usr/bin/python3 や gcc はインストールを促すだけなので、先に確かめる
+    if subprocess.run(["xcode-select", "-p"], capture_output=True).returncode != 0:
+        raise DebuggerSetupError(
+            "Xcode Command Line Tools is required.\nRun \"xcode-select --install\" in Terminal, then choose the stage again." if ISENGLISH
+            else "Xcode Command Line Tools が必要です。\nターミナルで「xcode-select --install」を実行してから、もう一度ステージを選んでください。")
+    result = subprocess.run(["xcrun", "lldb", "-P"], capture_output=True, text=True)
+    pythonpath = result.stdout.strip()
+    if result.returncode != 0 or not pythonpath:
+        raise DebuggerSetupError(
+            f"Failed to find LLDB of Xcode Command Line Tools: {result.stderr.strip()}" if ISENGLISH
+            else f"Xcode Command Line Tools の LLDB が見つかりません: {result.stderr.strip()}")
+    return "/usr/bin/python3", pythonpath
 
 def load_debugger_settings() -> tuple[str, str | None]:
-    """LLDB サーバを動かす Python と LLDB の Python モジュールの場所を返す (環境変数 > .local_env > 従来の既定値)"""
+    """LLDB サーバを動かす Python と LLDB の Python モジュールの場所を返す
+    (環境変数 > .local_env > 配布版のアプリでは Apple の LLDB、開発時は従来の既定値)"""
     settings: dict[str, str] = {}
     if os.path.exists(LOCAL_ENV_FILE):
         with open(LOCAL_ENV_FILE, "r", encoding="utf-8") as f:
@@ -108,9 +130,54 @@ def load_debugger_settings() -> tuple[str, str | None]:
                 key, sep, value = line.partition("=")
                 if sep:
                     settings[key.strip()] = value.strip()
-    python = os.environ.get("LLDB_PYTHON") or settings.get("LLDB_PYTHON") or DEFAULT_LLDB_PYTHON
+    python = os.environ.get("LLDB_PYTHON") or settings.get("LLDB_PYTHON")
     pythonpath = os.environ.get("LLDB_PYTHONPATH") or settings.get("LLDB_PYTHONPATH")
-    return python, pythonpath
+    if python is None and pythonpath is None and app_paths.IS_FROZEN:
+        return apple_lldb_settings()
+    return python or DEFAULT_LLDB_PYTHON, pythonpath
+
+class MapPreparationError(Exception):
+    """配布版のアプリでマップデータを用意できなかった (メッセージをステージ選択画面に表示する)"""
+
+def prepare_prebuilt_mapdata(stage_name: str, color_support: bool):
+    """配布版のアプリで、同梱の解析結果から DATA_DIR にステージのマップデータを用意する
+
+    チュートリアルは固定のマップデータをコピーする。他のステージは言語に合う解析結果 (C ソース・.dot・解析結果) を
+    コピーしてから部屋の配置を生成するので、遊ぶたびに異なるマップになる (色覚サポートは配置の段階で反映される)
+    """
+    is_tutorial = stage_name in ("tutorial", "tutorial_en")
+    variant = "fixed" if is_tutorial else ("en" if ISENGLISH else "ja")
+    src = os.path.join(PREBUILT_MAPDATA_DIR, variant, stage_name)
+    if not os.path.isdir(src):
+        raise MapPreparationError(f"The map data for this stage was not found: {src}" if ISENGLISH
+                                  else f"このステージのマップデータが見つかりません: {src}")
+    shutil.copytree(src, os.path.join(DATA_DIR, stage_name), dirs_exist_ok=True)
+    if not is_tutorial:
+        generate_map_layout(stage_name, color_support)
+
+def generate_map_layout(stage_name: str, color_support: bool):
+    """解析結果から部屋・通路・イベントを配置する (マップ生成部をゲームと同じプロセスで動かす)"""
+    # アプリでは sys.executable がアプリ本体なので c-flowchart.py を別プロセスで動かせない
+    generator_dir = resource_path("mapdata_generator")
+    if generator_dir not in sys.path:
+        sys.path.insert(0, generator_dir)
+    import generate_bit_map
+    from parsed_flowchart import PARSED_SUFFIX, load_parsed, generate_map
+    from rpg_aquatan_utils.types.map_data_generator import set_error_msg_language
+
+    set_error_msg_language(ISENGLISH)
+    generate_bit_map.DATA_DIR = DATA_DIR
+    try:
+        parsed = load_parsed(os.path.join(DATA_DIR, stage_name, stage_name + PARSED_SUFFIX))
+        # 確認用のマップ画像は出力しない (アプリには matplotlib を入れていない)
+        generate_map(stage_name, parsed, ISENGLISH, color_support, save_image=False)
+    except SystemExit as e:
+        # マップ生成部は set_sys_exit_error_msg (SystemExit) で利用者向けのメッセージを出して終了する
+        raise MapPreparationError(str(e.code)) from e
+    except Exception as e:
+        traceback.print_exc()
+        raise MapPreparationError(f"Failed to generate the map data: {e!r}" if ISENGLISH
+                                  else f"マップ生成に失敗しました: {e!r}") from e
 
 class DebuggerError(Exception):
     """デバッグシステムとの処理を続けられないエラー (ステージを終了し、メッセージをステージ選択画面に表示する)"""
@@ -155,6 +222,7 @@ def main():
     global MSGWND, PLAYER, DIMWND, STATUSWND, ITEMWND, ISENGLISH, SMANAGER, cmd
     global SCR_RECT, SCR_WIDTH, SCR_HEIGHT, MIN_MAP_SIZE, TXTBOX_HEIGHT
 
+    app_paths.ensure_user_dirs()
     pygame.init()
     SMANAGER = SoundManager()
 
@@ -248,13 +316,29 @@ def main():
             continue
         # endregion
 
+        # デバッグシステムを動かせるかを先に確かめる (Command Line Tools がないと gcc がインストールを促すダイアログを出すため)
+        try:
+            lldb_python, lldb_pythonpath = load_debugger_settings()
+        except DebuggerSetupError as e:
+            error_message_list = str(e).split("\n")
+            continue
+        if not os.path.exists(lldb_python):
+            error_message_list = ([f"Python for the debugging system was not found: {lldb_python}",
+                                   "Run scripts/setup_mac.sh to set up the environment."] if ISENGLISH
+                                  else [f"デバッグシステム用の Python が見つかりません: {lldb_python}",
+                                        "scripts/setup_mac.sh を実行して環境を整えてください。"])
+            continue
+
         # region マップデータ生成
         programpath = f"{DATA_DIR}/{stage_name}/{stage_name}"
         cfile = f"{programpath}.c"
 
         try:
+            if os.path.isdir(PREBUILT_MAPDATA_DIR):
+                # 配布版のアプリは C の解析をビルド時に済ませているので、配置だけを生成する
+                prepare_prebuilt_mapdata(stage_name, SBWND.color_support)
             # チュートリアルマップは固定のマップデータを既に生成しているのでマップデータ生成システムを起動する必要はない
-            if stage_name not in ("tutorial", "tutorial_en"):
+            elif stage_name not in ("tutorial", "tutorial_en"):
                 subprocess.run(["clang-format", CLANG_FORMAT_STYLE, "-i", cfile])
                 # cファイルを解析してマップデータを生成する (-u: カラーユニバーサルデザイン、-e: 英語)
                 cfcode = [sys.executable, "c-flowchart.py", "-p", stage_name, "-c", cfile]
@@ -276,33 +360,33 @@ def main():
             print("stdout:", e.stdout)
             print("stderr:", e.stderr)
             continue
-
-        lldb_python, lldb_pythonpath = load_debugger_settings()
-        if not os.path.exists(lldb_python):
-            error_message_list = ([f"Python for the debugging system was not found: {lldb_python}",
-                                   "Run scripts/setup_mac.sh to set up the environment."] if ISENGLISH
-                                  else [f"デバッグシステム用の Python が見つかりません: {lldb_python}",
-                                        "scripts/setup_mac.sh を実行して環境を整えてください。"])
+        except MapPreparationError as e:
+            error_message_list = str(e).split('\n')
             continue
 
         error_message_list = []
         SMANAGER.stop_bgm()
         SMANAGER.play_se("stage_entry")
         # サーバを立てる
-        c_backdoor_code = [lldb_python, "c-backdoor.py", "--name", programpath]
+        c_backdoor_code = [lldb_python, resource_path("debugger-C/c-backdoor.py"), "--name", programpath]
         if ISENGLISH:
             c_backdoor_code.append("--english")
         server_env = os.environ.copy()
         if lldb_pythonpath:
             server_env["LLDB_PYTHONPATH"] = lldb_pythonpath
-        server = subprocess.Popen(c_backdoor_code, cwd="debugger-C", env=server_env)
+        server_env["RPG_DATA_DIR"] = DATA_DIR
+        if app_paths.IS_FROZEN:
+            # サーバのソースはアプリの中にあるので、__pycache__ を書き込んで署名を壊さないようにする
+            server_env["PYTHONDONTWRITEBYTECODE"] = "1"
+        # サーバの作業フォルダがデバッグ対象のプログラムの作業フォルダになる
+        server = subprocess.Popen(c_backdoor_code, cwd=app_paths.DEBUGGEE_WORK_DIR, env=server_env)
         # endregion
 
         # サーバとの通信を続けられないエラーではステージを終了し、エラー内容をステージ選択画面に表示する (スコアは記録しない)
         try:
             # region マップの初期設定
             config = ConfigParser()
-            config.read(f"mapdata/{stage_name}/{stage_name}.ini")
+            config.read(f"{DATA_DIR}/{stage_name}/{stage_name}.ini")
             SCR_WIDTH = int(config.get('screen', 'width'))
             SCR_HEIGHT = int(config.get('screen', 'height'))
 
@@ -707,7 +791,7 @@ def main():
                 pygame.display.flip()
 
             if PLAYER.game_status == "goaled" and mapname not in ("tutorial", "tutorial_en"):
-                with open(f"{BASE_DIR}/score.json", 'w') as f:
+                with open(SCORE_FILE, 'w') as f:
                     SBWND.scores_dict[mapname] = max(PLAYER.status["HP"] // 20, 1) if PLAYER.status["HP"] > 0 else 0
                     json.dump(SBWND.scores_dict, f)
         except (DebuggerError, ConnectionError, TimeoutError) as e:
@@ -732,7 +816,7 @@ def draw_string(screen, x, y, string, color):
 
 def read_dat(file: str) -> list[list[str]]:
     """data/*.datを読み、コメント行を除いた各行をカンマで分割して返す"""
-    with open(os.path.join("data", file), "r", encoding="utf-8") as fp:
+    with open(resource_path(os.path.join("data", file)), "r", encoding="utf-8") as fp:
         return [line.rstrip().split(",") for line in fp if not line.startswith("#")]
 
 
@@ -1024,7 +1108,7 @@ class Map:
 
     def load_map_data(self, name: str):
         """json形式のマップ・イベントを読み込む"""
-        file = os.path.join(BASE_DIR, "mapdata", name.lower(), name.lower() + ".json")
+        file = os.path.join(DATA_DIR, name.lower(), name.lower() + ".json")
         with codecs.open(file, "r", "utf-8") as fp:
             json_data: MapData = json.load(fp)
 
@@ -2607,7 +2691,7 @@ class FileWindow(Window):
             return
 
         time.sleep(0.1)
-        with open(f"debugger-C/{self.filename[1:-1]}", "r", encoding="utf-8") as f:
+        with open(os.path.join(app_paths.DEBUGGEE_WORK_DIR, self.filename[1:-1]), "r", encoding="utf-8") as f:
             self.filelines = f.read().splitlines()
 
     def draw_string(self, x, y, string):
@@ -3941,7 +4025,7 @@ class StageButtonWindow:
 
         # score.json は git 管理対象外のため、clone 直後などファイルがない場合は記録なしとして扱う (クリア時に作成される)
         try:
-            with open(f"{BASE_DIR}/score.json", 'r') as f:
+            with open(SCORE_FILE, 'r') as f:
                 self.scores_dict: dict[str, int] = json.load(f)
         except FileNotFoundError:
             self.scores_dict = {}
@@ -4108,7 +4192,7 @@ class StageButton:
         self.code_explanation: str = code_explanation
         self.stage_num = stage_num + 1
         self.font = pygame.freetype.Font(resource_path(FONT_DIR + FONT_NAME), self.STAGE_NAME_FONT_SIZE)
-        self.star_image = pygame.transform.smoothscale(pygame.image.load("star.png").convert_alpha(), (self.STAR_SIZE, self.STAR_SIZE))
+        self.star_image = pygame.transform.smoothscale(pygame.image.load(resource_path("star.png")).convert_alpha(), (self.STAR_SIZE, self.STAR_SIZE))
         self.score = score
 
     def draw(self, surface: pygame.Surface, offset: tuple[int, int] = (0, 0)):
@@ -4525,7 +4609,7 @@ class ProgramCodeWindow(ScrollableWindow):
     def __init__(self, rect, name):
         ScrollableWindow.__init__(self, rect, 12)
 
-        self.c_file_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mapdata", name.lower(), name.lower() + ".c")
+        self.c_file_path = os.path.join(DATA_DIR, name.lower(), name.lower() + ".c")
         self.lines = self.load_code_lines()
         self.maxY = len(self.lines) * (self.font_size + 4) + self.TITLE_FONT_SIZE + 4
         self.linenum: int = 1
@@ -4794,7 +4878,7 @@ class SoundManager:
             self.load(name)
 
     def load(self, name: str):
-        self.sounds[name] = pygame.mixer.Sound(os.path.join(os.path.dirname(os.path.abspath(__file__)), "sound_effect", f"{name}.wav"))
+        self.sounds[name] = pygame.mixer.Sound(resource_path(os.path.join("sound_effect", f"{name}.wav")))
 
     def set_all_se_volume(self, vol: float):
         for s in self.sounds.values():
@@ -4814,7 +4898,7 @@ class SoundManager:
             self.sounds[name].stop()
 
     def play_bgm(self, name: str, vol: float = 1.0):
-        pygame.mixer.music.load(os.path.join(os.path.dirname(os.path.abspath(__file__)), "sound_effect", f"{name}.wav"))
+        pygame.mixer.music.load(resource_path(os.path.join("sound_effect", f"{name}.wav")))
         self.crnt_bgm_volume = vol
         pygame.mixer.music.set_volume(vol * self.bgm_volume)
         pygame.mixer.music.play(-1)

@@ -2,7 +2,18 @@ C Programming Dungeon Game
 
 C言語プログラムダンジョン
 =========================
-## how to execute this system
+## how to play (download version)
+Download `CProgrammingDungeon-<version>-macos-arm64.zip`, unzip it, and open "C Programming Dungeon.app" (Apple Silicon Mac only).
+Xcode Command Line Tools is required once: run `xcode-select --install` in Terminal.
+The app is not signed, so the first time macOS blocks it; open "System Settings > Privacy & Security" and click "Open Anyway".
+Scores are saved in `~/Library/Application Support/CProgrammingDungeon/`.
+
+配布版の `CProgrammingDungeon-<版>-macos-arm64.zip` を展開し, 「C Programming Dungeon.app」を開いてください (Apple Silicon の Mac のみ).
+最初に一度だけ, ターミナルで `xcode-select --install` を実行して Xcode Command Line Tools を入れる必要があります.
+アプリは署名していないため, 初回は macOS に止められます. 「システム設定 > プライバシーとセキュリティ」で「このまま開く」を押してください.
+スコアは `~/Library/Application Support/CProgrammingDungeon/` に保存されます.
+
+## how to execute this system (for developers)
 This system runs on macOS (Apple Silicon) with [Homebrew](https://brew.sh/) and Xcode Command Line Tools (`xcode-select --install`).
 After cloning the repository, run the setup script once at the repository root.
 See [INSTALL.md](INSTALL.md) for details.

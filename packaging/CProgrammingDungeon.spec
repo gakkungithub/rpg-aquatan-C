@@ -1,0 +1,57 @@
+# -*- mode: python ; coding: utf-8 -*-
+# 配布版の macOS アプリ (C Programming Dungeon.app) を作る PyInstaller の設定。
+# scripts/build_app.sh から実行する (先に scripts/prebuild_maps.py で build/prebuilt_mapdata を作っておく)。
+import os
+
+ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))
+PREBUILT = os.path.join(ROOT, "build", "prebuilt_mapdata")
+if not os.path.isdir(PREBUILT):
+    raise SystemExit("build/prebuilt_mapdata がありません。先に scripts/prebuild_maps.py を実行してください")
+
+# 素材 (読み込み専用)。app_paths.RESOURCE_DIR からの相対パスで配置する
+RESOURCE_DIRS = ["font", "data", "mapchip", "charachip", "itemchip", "backgroundchip", "sound_effect"]
+ROOT_IMAGES = ["arrow.png", "command.png", "comment.png", "foot.png", "forward.png", "info.png",
+               "item_info_close.png", "item_info_open.png", "pause.png", "reaction.png", "star.png"]
+
+datas = [(os.path.join(ROOT, d), d) for d in RESOURCE_DIRS]
+datas += [(os.path.join(ROOT, f), ".") for f in ROOT_IMAGES]
+datas += [(PREBUILT, "prebuilt_mapdata")]
+# LLDB サーバは /usr/bin/python3 (Apple の LLDB 用) でソースのまま実行するので、.py をそのまま入れる。
+# debugger-C/lldb (開発用の同梱 LLDB) は入れない
+datas += [(os.path.join(ROOT, "debugger-C", "c-backdoor.py"), "debugger-C")]
+datas += [(os.path.join(ROOT, "rpg_aquatan_utils", "types", f), os.path.join("rpg_aquatan_utils", "types"))
+          for f in os.listdir(os.path.join(ROOT, "rpg_aquatan_utils", "types")) if f.endswith(".py")]
+if os.path.exists(os.path.join(ROOT, "rpg_aquatan_utils", "__init__.py")):
+    datas += [(os.path.join(ROOT, "rpg_aquatan_utils", "__init__.py"), "rpg_aquatan_utils")]
+
+a = Analysis(
+    [os.path.join(ROOT, "simple.py")],
+    # マップ生成部の配置の段階 (generate_bit_map.py) はプレイ時にゲームの中で動かす
+    pathex=[ROOT, os.path.join(ROOT, "mapdata_generator")],
+    hiddenimports=["generate_bit_map", "parsed_flowchart"],
+    datas=datas,
+    # 解析の段階 (parse.py: libclang・graphviz) はビルド時に済ませるので入れない。
+    # matplotlib は開発時の確認用画像にだけ使う。scipy は使っていない
+    excludes=["scipy", "matplotlib", "clang", "graphviz", "parse", "tkinter"],
+)
+pyz = PYZ(a.pure)
+exe = EXE(
+    pyz,
+    a.scripts,
+    [],
+    exclude_binaries=True,
+    name="CProgrammingDungeon",
+    console=False,
+    target_arch="arm64",
+)
+coll = COLLECT(exe, a.binaries, a.datas, name="CProgrammingDungeon")
+app = BUNDLE(
+    coll,
+    name="C Programming Dungeon.app",
+    bundle_identifier="io.github.gakkungithub.c-programming-dungeon",
+    info_plist={
+        "CFBundleShortVersionString": os.environ.get("APP_VERSION", "0.1.0"),
+        "LSMinimumSystemVersion": "12.0",
+        "NSHighResolutionCapable": True,
+    },
+)

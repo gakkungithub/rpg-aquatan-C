@@ -1,5 +1,8 @@
 from __future__ import annotations
-from typing import TypedDict, Literal
+from typing import TYPE_CHECKING, TypedDict, Literal
+# Python 3.9 で動く LLDB サーバからも読み込むため、NotRequired は型チェック時だけ読み込む (expr_descriptions.py を参照)
+if TYPE_CHECKING:
+    from typing import NotRequired
 from rpg_aquatan_utils.types.expr_descriptions import *
 from rpg_aquatan_utils.types.execution_info import *
 

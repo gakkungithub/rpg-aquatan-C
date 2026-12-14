@@ -1,17 +1,18 @@
-from typing import TypedDict, Literal
+from __future__ import annotations
+from typing import TypedDict, Literal, Union
 
-type ExecutionInfo = (
-    IfExecutionInfo 
-    | WhileExecutionInfo
-    | DoWhileExecutionInfo
-    | ForExecutionInfo
-    | ForInitializerInfo
-    | ForChangeInfo
-    | SwitchCaseExecutionInfo
-    | ControlFlowInfo
-    | ExpressionExecutionInfo
-    | ReturnExecutionInfo
-)
+ExecutionInfo = Union[
+    "IfExecutionInfo",
+    "WhileExecutionInfo",
+    "DoWhileExecutionInfo",
+    "ForExecutionInfo",
+    "ForInitializerInfo",
+    "ForChangeInfo",
+    "SwitchCaseExecutionInfo",
+    "ControlFlowInfo",
+    "ExpressionExecutionInfo",
+    "ReturnExecutionInfo",
+]
 
 class IfExecutionInfo(TypedDict):
     type: Literal["if"]

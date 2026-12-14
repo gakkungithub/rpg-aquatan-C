@@ -1,0 +1,3 @@
+# 配布版のアプリを作るときだけ使う (scripts/build_app.sh)
+-r requirements.txt
+pyinstaller==6.22.3

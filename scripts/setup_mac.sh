@@ -57,9 +57,9 @@ LLDB_SO="$(ls "$LLDB_PYTHONPATH"/lldb/_lldb.cpython-*-darwin.so 2>/dev/null | he
 
 LLDB_PY_TAG="$(basename "$LLDB_SO" | sed -E 's/^_lldb\.cpython-([0-9]+)-darwin\.so$/\1/')"
 LLDB_PY_VERSION="${LLDB_PY_TAG:0:1}.${LLDB_PY_TAG:1}"
-# 共有型定義 (rpg_aquatan_utils/types) が `type` 文を使うため 3.12 以上が必要
-if (( ${LLDB_PY_TAG:1} < 12 )); then
-    fail "LLDB が Python $LLDB_PY_VERSION 用です。LLDB サーバには Python 3.12 以上が必要です"
+# LLDB サーバと共有型定義 (rpg_aquatan_utils/types) は、配布版が使う Apple の LLDB に合わせて Python 3.9 以上で動く
+if (( ${LLDB_PY_TAG:1} < 9 )); then
+    fail "LLDB が Python $LLDB_PY_VERSION 用です。LLDB サーバには Python 3.9 以上が必要です"
 fi
 
 if ! brew list --versions "python@$LLDB_PY_VERSION" >/dev/null 2>&1; then

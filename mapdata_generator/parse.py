@@ -20,7 +20,8 @@ from rpg_aquatan_utils.types.execution_info import *
 from rpg_aquatan_utils.types.map_data_generator import *
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DATA_DIR = ROOT_DIR + '/mapdata'
+# 出力先は RPG_DATA_DIR で変えられる (generate_bit_map.py と同じ)
+DATA_DIR = os.environ.get("RPG_DATA_DIR") or ROOT_DIR + '/mapdata'
 
 class BreakerPos(TypedDict):
     nodeID: str

@@ -1,3 +1,4 @@
+from __future__ import annotations
 from rpg_aquatan_utils.types.expr_descriptions import *
 import sys
 import unicodedata

@@ -10,15 +10,12 @@ import import_lib
 
 import_lib.ensure_package("pydot")
 import_lib.ensure_package("numpy")
-import_lib.ensure_package("scipy", "scipy.ndimage")
-import_lib.ensure_package("matplotlib", "matplotlib.pyplot")
 import_lib.ensure_package("python-astar", "astar.search")
 
 import pydot
 import numpy as np
 from numpy.typing import NDArray
-import scipy.ndimage as ndimage
-import matplotlib.pyplot as plt
+from numpy.lib.stride_tricks import sliding_window_view
 from astar.search import AStar, Tile
 
 from rpg_aquatan_utils.types.expr_descriptions import *
@@ -28,7 +25,29 @@ from rpg_aquatan_utils.types.map_data_generator import *
 
 # condition_line_trackerを修正する必要がある
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DATA_DIR = BASE_DIR + '/mapdata'
+# 出力先は RPG_DATA_DIR で変えられる (scripts/prebuild_maps.py が配布用のマップを別の場所に生成するため)
+DATA_DIR = os.environ.get("RPG_DATA_DIR") or BASE_DIR + '/mapdata'
+
+# scipy.ndimage の代わり (配布版のアプリに scipy を入れないため)。scipy と同じ結果になることを確認済み
+def convolve_constant_zero(image: NDArray, kernel: NDArray) -> NDArray:
+    """scipy.ndimage.convolve(image, kernel, mode='constant', cval=0) と同じ結果を返す"""
+    flipped = kernel[::-1, ::-1]
+    # scipy は長さが偶数の軸ではカーネルの中心を1つ手前にずらす
+    centers = [size // 2 - (1 if size % 2 == 0 else 0) for size in kernel.shape]
+    pad_width = [(center, size - 1 - center) for center, size in zip(centers, kernel.shape)]
+    padded = np.pad(image.astype(np.float64), pad_width, mode="constant", constant_values=0)
+    result = np.einsum("ijkl,kl->ij", sliding_window_view(padded, kernel.shape), flipped.astype(np.float64))
+    return result.astype(image.dtype)
+
+def binary_dilation_3x3(mask: NDArray) -> NDArray[np.bool_]:
+    """scipy.ndimage.binary_dilation(mask, structure=np.ones((3, 3), dtype=bool)) と同じ結果を返す"""
+    padded = np.pad(mask.astype(bool), 1, mode="constant", constant_values=False)
+    height, width = mask.shape
+    dilated = np.zeros((height, width), dtype=bool)
+    for dy in range(3):
+        for dx in range(3):
+            dilated |= padded[dy:dy + height, dx:dx + width]
+    return dilated
 
 class RoomInfo(TypedDict):
     room_size: tuple[int, int, int, int]
@@ -428,7 +447,7 @@ class MapInfo:
         self.chara_expressions[crnt_room_nodeID].detail_by_line[line] = detail
 
     # マップデータの生成
-    def mapdata_generator(self, gvar_infos: list[VarInfo], floor_map: NDArray[np.float64], wall_chip_type: int):
+    def mapdata_generator(self, gvar_infos: list[VarInfo], floor_map: NDArray[np.float64], wall_chip_type: int, save_image: bool):
         default_mapchips = [503, 343, 160, 32]
         floor_mapchip = random.choice([390, 43, 402, 31])
         floor_map = np.where(floor_map == 0, floor_mapchip, floor_map)
@@ -438,9 +457,13 @@ class MapInfo:
         self.write_map_data_file(floor_map, default_mapchips[wall_chip_type], floor_mapchip, gvar_infos)
         self.write_line_file()
 
-        plt.imshow(floor_map, cmap='gray', interpolation='nearest')
-        plt.title(self.program_name)
-        plt.savefig(f'{DATA_DIR}/{self.program_name}/bm_{self.program_name}.png')
+        # マップの確認用画像は開発時だけ出力する (配布版のアプリには matplotlib を入れない)
+        if save_image:
+            import_lib.ensure_package("matplotlib", "matplotlib.pyplot")
+            import matplotlib.pyplot as plt
+            plt.imshow(floor_map, cmap='gray', interpolation='nearest')
+            plt.title(self.program_name)
+            plt.savefig(f'{DATA_DIR}/{self.program_name}/bm_{self.program_name}.png')
 
     def create_func_warp(self, func_references: list[FuncReference]) -> list[FuncWarp]:
         func_warps: list[FuncWarp] = []
@@ -780,8 +803,10 @@ class BitMapGenerator:
             execution_info: dict[str, ExecutionInfo],
             line_info_dict: dict[str, LineInfo],
             is_english: bool,
-            is_universal: bool
+            is_universal: bool,
+            save_image: bool = True
         ):
+        self.save_image = save_image
         # このフローチャートを辿ってデータを作成していく
         (self.graph, ) = pydot.core.graph_from_dot_file(f'{DATA_DIR}/{program_name}/{program_name}.dot')
         self.nextNodeInfo: dict[str, list[tuple[str, str]]] = {}
@@ -909,7 +934,7 @@ class BitMapGenerator:
 
             self.floor_map = bit_map_padded[1:height+1, 1:width+1]
 
-        self.map_info.mapdata_generator(self.get_gvar_infos(), self.floor_map, wall_chip_type)
+        self.map_info.mapdata_generator(self.get_gvar_infos(), self.floor_map, wall_chip_type, self.save_image)
 
     def get_floor_chipID(self, arr: NDArray[np.int_], wall_chip_type: int):
         floorChipID =  {
@@ -1999,7 +2024,7 @@ class BitMapGenerator:
 
     def find_room_area(self, room_size: tuple[int, int], map_size: tuple[int, int], kernel: NDArray[np.float64], prev_room_info: tuple[str, str] | None, add_size: dict = {"x": 0, "y": 0}):
         candidate_squares: list[tuple[int, int]] = []
-        convolved = ndimage.convolve(self.floor_map, kernel, mode='constant', cval=0)
+        convolved = convolve_constant_zero(self.floor_map, kernel)
 
         # なるべく一つ前の部屋の近くに今回の部屋を作る。連続で同じ向きに部屋を作らないように、
         # 一つ前の部屋が二つ前の部屋のどの位置に作られたかに応じて、その向きを取得して、それとは違う向きに作る
@@ -2090,7 +2115,7 @@ class BitMapGenerator:
     def get_path_event_zone(self) -> NDArray[np.bool_]:
         """通路上の扉・確認キャラ(部屋の外にあるイベント)を中心とした3x3のマスを返す"""
         path_events = (self.map_info.event_map == self.map_info.ISEVENT) & (self.only_room_map == 1)
-        return ndimage.binary_dilation(path_events, structure=np.ones((3, 3), dtype=bool))
+        return binary_dilation_3x3(path_events)
 
     def has_floor_around_outside_rooms(self, pos: tuple[int, int]) -> bool:
         """posを中心とした3x3のうち、部屋の外(通路)に既に床があるか

@@ -1,18 +1,22 @@
 '''計算式コメントの型情報'''
 from __future__ import annotations
-from typing import TypedDict, Literal, NotRequired
+from typing import TYPE_CHECKING, TypedDict, Literal, Union
+# LLDB サーバは Apple の LLDB に合わせて Python 3.9 で動くため、3.11 で追加された NotRequired は型チェック時だけ読み込む
+# (from __future__ import annotations により注釈は実行時に評価されない)
+if TYPE_CHECKING:
+    from typing import NotRequired
 
-type ExprDescriptionPart = (
-    ExprIdPart
-    | TextPart
-    | ScalarVariablePart
-    | StructVariablePart
-    | ArrayVariablePart
-    | MacroPart
-    | UnaryExprPart
-    | AddressOperandPart
-    | AssignmentExprPart
-)
+ExprDescriptionPart = Union[
+    "ExprIdPart",
+    "TextPart",
+    "ScalarVariablePart",
+    "StructVariablePart",
+    "ArrayVariablePart",
+    "MacroPart",
+    "UnaryExprPart",
+    "AddressOperandPart",
+    "AssignmentExprPart",
+]
 
 class FuncReference(TypedDict):
     name: str
@@ -121,16 +125,16 @@ class ExprNodeInfo(TypedDict):
     comments: list[Comment]
     line: int
 
-type NonVarComment = (
-    IfConditionsComment
-    | WhileConditionComment
-    | DoWhileConditionComment
-    | ForComment
-    | SwitchConditionComment
-    | ControlFlowComment
-    | ExpressionComment
-    | ReturnComment
-)
+NonVarComment = Union[
+    "IfConditionsComment",
+    "WhileConditionComment",
+    "DoWhileConditionComment",
+    "ForComment",
+    "SwitchConditionComment",
+    "ControlFlowComment",
+    "ExpressionComment",
+    "ReturnComment",
+]
 
 # # IfExecutionInfo 
 # # 最初の if の行をキーとして登録する
