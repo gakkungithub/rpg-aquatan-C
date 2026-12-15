@@ -82,8 +82,30 @@ mouse_down = False
 INPUT_MODE = "keyboard"
 
 LONGPRESS_EVENT = pygame.USEREVENT + 1
-# 矢印キーまたは矢印ボタンをこの時間(ミリ秒)押し続けるとダッシュになる
+# 矢印キー・WASDキーまたは矢印ボタンをこの時間(ミリ秒)押し続けるとダッシュになる
 DASH_HOLD_MS = 600
+# キーボード・マウスでは、移動と、選択肢・巻き戻す行・ポーズ画面のページの選択に、矢印キーと WASD キーの両方を使える
+# (向き 'd', 'l', 'r', 'u' → (矢印キー, 文字のキー))
+MOVE_KEYS = {"d": (K_DOWN, K_s), "l": (K_LEFT, K_a), "r": (K_RIGHT, K_d), "u": (K_UP, K_w)}
+
+
+def move_key_direction(key: int) -> str | None:
+    """押されたキーが表す向きを返す (矢印キーと WASD キーのどちらでもなければ None)"""
+    return next((direction for direction, keys in MOVE_KEYS.items() if key in keys), None)
+
+
+def held_move_key_direction(allow_letter_keys: bool) -> str | None:
+    """押し続けている矢印キー・WASD キーの向きを返す
+
+    コマンドウィンドウに文字を打っている間 (allow_letter_keys が偽) と、Cmd などを押している間は、
+    WASD キーを移動に使わない (矢印キーは文字の入力に使わないので、そのまま移動に使う)
+    """
+    pressed_keys = pygame.key.get_pressed()
+    allow_letter_keys = allow_letter_keys and not (pygame.key.get_mods() & (KMOD_META | KMOD_CTRL | KMOD_ALT))
+    for direction, (arrow_key, letter_key) in MOVE_KEYS.items():
+        if pressed_keys[arrow_key] or (allow_letter_keys and pressed_keys[letter_key]):
+            return direction
+    return None
 # マウスホイール1目盛り分(トラックパッドでは同じ量の2本指スクロール)でスクロールするピクセル数
 WHEEL_SCROLL_PIXELS = 45
 # 次に取るべき行動のヒントを得るのに消費するMP
@@ -594,6 +616,7 @@ def main():
 
                 # 押し続けている矢印ボタンを伝え、長押しでダッシュになるようにする
                 PLAYER.held_move_button = button_name if button_name in ("down", "left", "right", "up") else None
+                PLAYER.is_command_window_open = CMNDWND.is_visible
 
                 # メッセージウィンドウ表示中は更新を中止
                 if not MSGWND.is_visible:
@@ -746,10 +769,10 @@ def main():
                                 close_item_popups()
                                 if not PLAYER.unlock(fieldmap):
                                     PLAYER.talk(fieldmap)
-                        elif event.key in [K_LEFT, K_RIGHT] and bool(MSGWND.choice_messages) and not MSGWND.is_choice_by_button_only():
-                            MSGWND.change_choice_message(-1 if event.key == K_LEFT else 1)
-                        elif event.key in [K_DOWN, K_UP] and PCODEWND.rollback_index is not None:
-                            PCODEWND.select_rollback_line(-1 if event.key == K_UP else 1)
+                        elif move_key_direction(event.key) in ("l", "r") and bool(MSGWND.choice_messages) and not MSGWND.is_choice_by_button_only():
+                            MSGWND.change_choice_message(-1 if move_key_direction(event.key) == "l" else 1)
+                        elif move_key_direction(event.key) in ("d", "u") and PCODEWND.rollback_index is not None:
+                            PCODEWND.select_rollback_line(-1 if move_key_direction(event.key) == "u" else 1)
                     # マウス押下時のアクション
                     elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                         # 画面キーボードの上のクリックは、キー入力だけに使う
@@ -887,7 +910,7 @@ def main():
                             sys.exit()
 
                         # キーボード・マウスを選んだときは、p でゲームに戻り (ポーズを開くキーと同じなので、押し間違えてもゲームに戻るだけ)、
-                        # Q でステージ選択画面に戻る (進み具合を失うので、p とは離れたキーにして押し間違いを防ぐ)。←/→ で操作説明のページを切り替える
+                        # Q でステージ選択画面に戻る (進み具合を失うので、p とは離れたキーにして押し間違いを防ぐ)。←/→ (a/d) で操作説明のページを切り替える
                         if event.type == KEYDOWN and INPUT_MODE == "keyboard" and PAUSEWND.is_visible:
                             if event.key == K_p:
                                 SMANAGER.play_se("pause_close")
@@ -896,8 +919,8 @@ def main():
                                 SMANAGER.play_se("pause_close")
                                 PAUSEWND.hide()
                                 PLAYER.game_status = "quitted"
-                            elif event.key in (K_LEFT, K_RIGHT):
-                                PAUSEWND.change_guide_page(-1 if event.key == K_LEFT else 1)
+                            elif move_key_direction(event.key) in ("l", "r"):
+                                PAUSEWND.change_guide_page(-1 if move_key_direction(event.key) == "l" else 1)
 
                         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1 and PAUSEWND.is_visible:
                             if (button_name := PAUSEWND.sm_window.scroll_knob(event.pos)):
@@ -1485,7 +1508,7 @@ class Player(Character):
             3: ([["関数をスキップしなければ、その関数に応じた部屋に遷移します!!"]], ["再び計算式キャラクター", "と話せ!!"], (13,6)),
             4: ([["黒色のキャラクターに話しかけると「return」に対応して元の部屋に戻ることができます!!"]], ["黒色のキャラクターに話しかけて", "ワープ前の部屋に戻れ!!"], (13,3)),
             9: ([["ようこそ!C言語ダンジョンの世界へ!!"],["青の帽子のキャラクターがあなたです!!"],["これからチュートリアルを開始します!!"],["まずは右にある宝箱を取ってみましょう!!"]], ["アイテム「test」を取得せよ!!"], (27,27)),
-            11: ([["取得したアイテムは右上のアイテムウィンドウで確認できます!!"], ["次は左上のアイテムを取りに行きましょう!!(矢印キー・矢印ボタンを押し続けるとダッシュになります)"]], ["アイテム「c」を取得せよ!!"], (19,20)),
+            11: ([["取得したアイテムは右上のアイテムウィンドウで確認できます!!"], ["次は左上のアイテムを取りに行きましょう!!(矢印キー・WASDキー・矢印ボタンを押し続けるとダッシュになります)"]], ["アイテム「c」を取得せよ!!"], (19,20)),
             14: ([["アイテムには種類(変数の型)があり、", "アイコンが異なります!!"], ["値が更新されたアイテムにはハイライトが引かれており、", "クリックでその内容を確認できます!!"], ["次はドアを開けて、キャラクターに話しかけてみましょう!!"], ["条件が正しいキャラクターに話しかけるとその先に進めます!!(今回は右のキャラが正しいです!!)"]], ["右のキャラクターに話しかけよ!!"], (26,19)),
             20: ([["次は全身白色のキャラクターに話しかけてみましょう!!"], ["彼らはプログラムの計算式を司っていて、話しかけるとその計算式を実行してくれます!!"]], ["計算式キャラクターに", "話しかけろ!!"], (27,17)),
             24: ([["次はアイテム「finalResult」を取得しましょう!!"], ["どうやら計算式にtestCheckという関数が含まれているそうですね、、、"]], ["アイテム「finalResult」を", "取得せよ!!"], (5,11)),
@@ -1494,8 +1517,8 @@ class Player(Character):
         self.help_dict_en: dict[int, tuple[list[list[str]], list[str], tuple[int, int]]] = {
             3: ([["If you don't skip function, you warp to the room of function !!"]], ["Talk to the white", "character again !!"], (13,6)),
             4: ([["With talking to the black character, as like \"return\", you can go back to the room you came from !!"]], ["Talk to the black character to be back the room you came from !!"], (13,3)),
-            9: ([["Welcome to the C Dungeon Game !!"], ["You are a character with a blue hat !!"], ["Let's begin tutorial !!"],["Move right with the right key onto the treasure box !!", "Then, open the box with \"f\" key for item !!"]], ["Get item \"test\" !!"], (27,27)),
-            11: ([["You got item !!"], ["You can check the item on the right-top window !!"], ["Get item left-top the next !! (keep holding an arrow key or button to dash)"]], ["Get item \"c\" !!"], (19,20)),
+            9: ([["Welcome to the C Dungeon Game !!"], ["You are a character with a blue hat !!"], ["Let's begin tutorial !!"],["Move right with the right key (or d key) onto the treasure box !!", "Then, open the box with \"f\" key for item !!"]], ["Get item \"test\" !!"], (27,27)),
+            11: ([["You got item !!"], ["You can check the item on the right-top window !!"], ["Get item left-top the next !! (keep holding an arrow key, WASD key or arrow button to dash)"]], ["Get item \"c\" !!"], (19,20)),
             14: ([["There are types of items (variables)", "Different icons for different types !!"], ["Highlight is set to the item with new value, and you can check about the value clicking on the highlighted line !!"], ["Next, open the right door, and talk to the character with a correct C condition over the door !!"]], ["Talk to the right character !!"], (26,19)),
             20: ([["Talk to a white character next!!"], ["They are supervisers of C expressions, and do the expressions for you !!"], ["Similar to condition check, you can understand about the expressions on a red string !!"]], ["Talk to the white", "exp character !!"], (27,17)),
             24: ([["Open a treasure box after getting in the right warp zone !!"], ["It looks like the expression contains a function \"testCheck\"..."]], ["Get item \"finalResult\" !!"], (5,11)),
@@ -1504,17 +1527,19 @@ class Player(Character):
         self.help_line_number_aquired: list[int] = []
 
         # 次に動くと思われる進行方向
-        self.directions: tuple[tuple[str, int, int, int, int],...] = (
-            ('d', K_DOWN, DOWN, 0, 1),
-            ('l', K_LEFT, LEFT, -1, 0),
-            ('r', K_RIGHT, RIGHT, 1, 0),
-            ('u', K_UP, UP, 0, -1),
+        self.directions: tuple[tuple[str, int, int, int],...] = (
+            ('d', DOWN, 0, 1),
+            ('l', LEFT, -1, 0),
+            ('r', RIGHT, 1, 0),
+            ('u', UP, 0, -1),
         )
         # 向いている方向の1マス先を取得
         self.facing_directions = DIRECTION_DELTA
 
         # 押し続けている矢印ボタンの名前 (メインループが毎フレーム設定する)
         self.held_move_button: str | None = None
+        # コマンドウィンドウを開いているか (文字を打つ間は WASD キーで動かないように、メインループが毎フレーム設定する)
+        self.is_command_window_open = False
         # 押し続けている移動の向き ('d', 'l', 'r', 'u') と押し始めた時刻
         self.hold_direction: str | None = None
         self.hold_start_ms = 0
@@ -1556,7 +1581,6 @@ class Player(Character):
         else:
             # ここで自動移動の判定
             direction = None
-            pressed_keys = None
 
             # コマンドまたは矢印ボタンによる移動入力
             global cmd
@@ -1571,14 +1595,14 @@ class Player(Character):
             # コマンドまたは矢印ボタンの入力(cmd入力)がなければキー移動だと考える (タッチパネルを選んだときはキーで動かさない)
             if direction is None and INPUT_MODE == "keyboard":
                 # キー入力 (cmd移動/自動移動がない時のみ許す => 同時入力は受け付けない)
-                pressed_keys = pygame.key.get_pressed()
+                direction = held_move_key_direction(not self.is_command_window_open)
 
             self.set_speed(16 if is_dash else 8)
 
             move_direction = None
 
-            for key, keycode, facing, dx, dy in self.directions:
-                if direction == key or (pressed_keys and pressed_keys[keycode]):
+            for key, facing, dx, dy in self.directions:
+                if direction == key:
                     move_direction = (facing, dx, dy)
                     break
 
@@ -1645,8 +1669,7 @@ class Player(Character):
         """
         held_direction = self.held_move_button[0] if self.held_move_button is not None else None
         if held_direction is None and INPUT_MODE == "keyboard":
-            pressed_keys = pygame.key.get_pressed()
-            held_direction = next((key for key, keycode, *_ in self.directions if pressed_keys[keycode]), None)
+            held_direction = held_move_key_direction(not self.is_command_window_open)
 
         now = pygame.time.get_ticks()
         if held_direction != self.hold_direction:
@@ -2959,7 +2982,7 @@ class PauseWindow(Window):
         guide_image_names = [("move", "dash"), ("door", "characheckcondition"), ("expression",), ("item_open", "warp"), (f"command_window_on_{INPUT_MODE}", "stdin"), ("game_quit",), ("status", f"hint_{INPUT_MODE}"), ("click", "scroll"), ("goal",)]
         self.guide_images_list = [tuple(pygame.transform.smoothscale(load_image("data", f"{name}.png"), self.GUIDE_IMAGE_SIZE) for name in names) for names in guide_image_names]
         self.guide_texts_list = [
-            [["矢印ボタンで移動します" if is_touch else "矢印キーで移動します"], ["矢印ボタンを押し続けるとダッシュします" if is_touch else "矢印キーを押し続けるとダッシュします"]],
+            [["矢印ボタンで移動します" if is_touch else "矢印キーかWASDキーで移動します"], ["矢印ボタンを押し続けるとダッシュします" if is_touch else "矢印キーかWASDキーを押し続けるとダッシュします"]],
             [["Forwardボタンは前方へのアクションです" if is_touch else "space/Enterキーは前方へのアクションです", "条件文のキャラに向かうドアを開けます"], ["条件文のキャラに話しかけます", "条件が合致しないとダメージです"]],
             [["次の処理が計算式のとき", "白色のキャラに話しかけて実行します"]],
             [["Footボタンで足元のアクションを行います" if is_touch else "fキーで足元のアクションを行います", "宝箱を開けると変数に応じたアイテム", "を取得できます"], ["ワープゾーンは条件文に対応しています", "合致する条件のワープゾーンに入りましょう"]],
@@ -2973,7 +2996,7 @@ class PauseWindow(Window):
             [["ダンジョンを進んでこの色の", "ゴールキャラを目指しましょう!!"]]
         ]
         self.guide_texts_list_en = [
-            [["move with arrow buttons" if is_touch else "move with arrow keys"], ["keep holding an arrow button to dash" if is_touch else "keep holding an arrow key to dash"]],
+            [["move with arrow buttons" if is_touch else "move with arrow keys or WASD keys"], ["keep holding an arrow button to dash" if is_touch else "keep holding an arrow or WASD key to dash"]],
             [["action to forward with Forward button" if is_touch else "action to forward with space or Enter key", "open a door to a conditional character"], ["talk to conditional characters", "get damaged if the condition is incorrect"]],
             [["if the next is expression,", "talk to a white character"]],
             [["Foot button for action on foot" if is_touch else "f key for action on foot", "open treasure box,", "then get item of variable"], ["warp zones are for conditions", "get into a warp zone with correct condition"]],
@@ -3046,7 +3069,7 @@ class PauseWindow(Window):
         self.button_right.draw(self.surface)
         # キーボード・マウスを選んだときは、ページを切り替えるキーをボタンの下に添える
         if is_keyboard:
-            for button, key_label in ((self.button_left, "(←)"), (self.button_right, "(→)")):
+            for button, key_label in ((self.button_left, "(←/a)"), (self.button_right, "(→/d)")):
                 label_surf, _ = self.font.render(key_label, self.TEXT_COLOR, size=self.GUIDE_PAGE_LABEL_FONT_SIZE)
                 self.surface.blit(label_surf, label_surf.get_rect(midtop=(button.rect.centerx, button.rect.bottom + self.GUIDE_PAGE_LABEL_GAP)))
         # 今のページ番号 / 全ページ数 を、右下 (右のページ切り替えボタンの真下) に表示する
@@ -5154,10 +5177,10 @@ class ControllerGuideWindow(ScrollableWindow):
             if INPUT_MODE == "touch":
                 draw_operation(("", ""), ("選択肢のボタン", "choice button"), ("その選択肢に決定", "decide on it"))
             else:
-                draw_operation(("←/→", "←/→"), ("", ""), ("選択", "select"))
+                draw_operation(("←/→, a/d", "←/→, a/d"), ("", ""), ("選択", "select"))
                 draw_operation(("space", "space"), ("", ""), ("決定", "decide"))
             if PLAYER.sender.programCodeWindow.rollback_index is not None:
-                draw_operation(("↑/↓", "↑/↓"), ("↑/↓ボタン", "↑/↓ button"), ("行を選ぶ", "choose line"))
+                draw_operation(("↑/↓, w/s", "↑/↓, w/s"), ("↑/↓ボタン", "↑/↓ button"), ("行を選ぶ", "choose line"))
         else:
             if INPUT_MODE == "keyboard":
                 self.draw_string(x, y, "cmd+w: quit game" if ISENGLISH else "cmd+w: ゲームを終了する")
@@ -5168,7 +5191,7 @@ class ControllerGuideWindow(ScrollableWindow):
                 draw_operation(("f", "f"), ("Footボタン", "Foot button"), ("足元へのアクション", "action on foot"))
             if PLAYER.is_foward_action_valid:
                 draw_operation(("space", "space"), ("Forwardボタン", "Forward button"), ("前方へのアクション", "action to forward"))
-            draw_operation(("矢印を押し続ける", "hold an arrow"), ("矢印ボタンを押し続ける", "hold an arrow button"), ("ダッシュ", "dash"))
+            draw_operation(("矢印/WASDを長押し", "hold an arrow/WASD"), ("矢印ボタンを押し続ける", "hold an arrow button"), ("ダッシュ", "dash"))
             y += self.font_size + 4
             self.draw_string(x, y, "In Windows" if ISENGLISH else "ウィンドウ内", Color(100, 248, 248, 255))
             y += self.font_size + 4

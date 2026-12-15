@@ -45,9 +45,9 @@ You need guide the character with a blue hat to a character with a black hat and
 
 青帽子のキャラクターを動かして,黒帽子のオレンジ肌のキャラクターに話しかけられたらゴールです.
 
-**Arrow keys** are for move.
+**Arrow keys** or **WASD keys** are for move.
 
-**矢印キー** で移動です.
+**矢印キー** か **WASDキー** で移動です.
 
 **f key** lets you open a treasure box, or get into a well (warp zone).
 
