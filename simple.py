@@ -2907,35 +2907,45 @@ class PauseWindow(Window):
     TO_GAME_FONT_COLOR = (255, 255, 255)
     TO_SSELECT_BG_COLOR = (255, 0, 0)
     TO_SSELECT_FONT_COLOR = (255, 255, 255)
+    # 操作説明の画像の大きさ。画面全体を縮めた画像もあるので大きめにし、1ページに画像を2枚まで縦に並べる
+    GUIDE_IMAGE_SIZE = (240, 192)
+    GUIDE_IMAGE_GAP = 22  # 縦に並べた画像の間隔
+    GUIDE_IMAGE_TO_TEXT_GAP = 20  # 画像の右端から説明文の左端までの間隔
+    GUIDE_PAGE_BUTTON_MARGIN = 60  # ページ切り替えボタンと画面の左右の端との間隔 (画像と重ならないよう外側に寄せる)
 
     def __init__(self, rect):
         Window.__init__(self, rect, 16)
 
         self.button_toGame_rect = pygame.Rect(self.rect.width // 2 - 210, self.rect.height // 3 - 30, 200, 60)
         self.button_toStageSelect_rect = pygame.Rect(self.rect.width // 2 + 10, self.rect.height // 3 - 30, 200, 60)
-        guide_image_names = [("move", "dash"), ("door", "characheckcondition", "expression"), ("item_open", "warp"), ("commandwindow_on",), ("game_quit", "commandwindow_on"), ("status",), ("goal",)]
-        self.guide_images_list = [tuple(pygame.transform.smoothscale(load_image("data", f"{name}.png"), (160, 128)) for name in names) for names in guide_image_names]
+        # ポーズウィンドウはステージの開始時に作られ、ステージ中は INPUT_MODE が変わらないので、ここで操作方法に合う画像と説明文を選ぶ
+        # (タッチパネルではパソコンのキーボードを受け付けないので、キーの代わりに画面上のボタンで説明する。Cmd+W での終了は両方で使える)
+        is_touch = INPUT_MODE == "touch"
+        guide_image_names = [("move", "dash"), ("door", "characheckcondition"), ("expression",), ("item_open", "warp"), (f"command_window_on_{INPUT_MODE}",), ("game_quit", "commandwindow_on"), ("status",), ("goal",)]
+        self.guide_images_list = [tuple(pygame.transform.smoothscale(load_image("data", f"{name}.png"), self.GUIDE_IMAGE_SIZE) for name in names) for names in guide_image_names]
         self.guide_texts_list = [
             [["矢印キー/ボタンで移動します"], ["矢印キー/ボタンを押し続けるとダッシュします"]],
-            [["space/Enterキーは前方へのアクションです", "条件文のキャラに向かうドアを開けます"], ["条件文のキャラに話しかけます", "条件が合致しないとダメージです"], ["次の処理が計算式のとき", "白色のキャラに話しかけて実行します"]],
-            [["fキーで足元のアクションを行います", "宝箱を開けると変数に応じたアイテム", "を取得できます"], ["ワープゾーンは条件文に対応しています", "合致する条件のワープゾーンに入りましょう"]],
-            [["cキーでコマンドウィンドウを開きます", "\"rollback\"と打つと、過去の処理に戻れます"]],
-            [["Cmd+Wキーでゲームを終了します"], ["escapeキーで、開いている", "コマンドウィンドウを閉じます"]],
+            [["Forwardボタンは前方へのアクションです" if is_touch else "space/Enterキーは前方へのアクションです", "条件文のキャラに向かうドアを開けます"], ["条件文のキャラに話しかけます", "条件が合致しないとダメージです"]],
+            [["次の処理が計算式のとき", "白色のキャラに話しかけて実行します"]],
+            [["Footボタンで足元のアクションを行います" if is_touch else "fキーで足元のアクションを行います", "宝箱を開けると変数に応じたアイテム", "を取得できます"], ["ワープゾーンは条件文に対応しています", "合致する条件のワープゾーンに入りましょう"]],
+            [["Commandボタンでコマンドウィンドウを開きます" if is_touch else "cキーでコマンドウィンドウを開きます", "\"rollback\"と打つと、過去の処理に戻れます"]],
+            [["Cmd+Wキーでゲームを終了します"], ["画面キーボードのEscキーで、開いている" if is_touch else "escapeキーで、開いている", "コマンドウィンドウを閉じます"]],
             [["左上にはステータスが表示されています", "HPが0になるとゲームオーバーです"]],
             [["ダンジョンを進んでこの色の", "ゴールキャラを目指しましょう!!"]]
         ]
         self.guide_texts_list_en = [
             [["move with arrow keys or buttons"], ["keep holding an arrow key or button to dash"]],
-            [["action to forward with space or Enter key", "open a door to a conditional character"], ["talk to conditional characters", "get damaged if the condition is incorrect"], ["if the next is expression,", "talk to a white character"]],
-            [["f key for action on foot", "open treasure box,", "then get item of variable"], ["warp zones are for conditions", "get into a warp zone with correct condition"]],
-            [["c key to open the command window", "type \"rollback\", then go back to the past"]],
-            [["quit game with Cmd+W keys"], ["close the command window", "with escape key"]],
-            [["your status in on the left-top window", "game is over as HP reaches 0"]],
+            [["action to forward with Forward button" if is_touch else "action to forward with space or Enter key", "open a door to a conditional character"], ["talk to conditional characters", "get damaged if the condition is incorrect"]],
+            [["if the next is expression,", "talk to a white character"]],
+            [["Foot button for action on foot" if is_touch else "f key for action on foot", "open treasure box,", "then get item of variable"], ["warp zones are for conditions", "get into a warp zone with correct condition"]],
+            [["Command button to open the command window" if is_touch else "c key to open the command window", "type \"rollback\", then go back to the past"]],
+            [["quit game with Cmd+W keys"], ["close the command window", "with Esc key on the screen keyboard" if is_touch else "with escape key"]],
+            [["your status is on the left-top window", "game is over as HP reaches 0"]],
             [["get deeper in a dungeon", "to a Goal character !!"]]
         ]
         self.guide_images_index = 0
-        self.button_right = Button("arrow.png", self.rect.width // 5 * 4, (self.height - BUTTON_WIDTH)//2, 0, "right")
-        self.button_left = Button("arrow.png", self.rect.width // 5, (self.height - BUTTON_WIDTH)//2, 180, "left")
+        self.button_right = Button("arrow.png", self.rect.width - self.GUIDE_PAGE_BUTTON_MARGIN - BUTTON_WIDTH, (self.height - BUTTON_WIDTH)//2, 0, "right")
+        self.button_left = Button("arrow.png", self.GUIDE_PAGE_BUTTON_MARGIN, (self.height - BUTTON_WIDTH)//2, 180, "left")
         self.sm_window = SoundManageWindow(pygame.Rect(self.rect.width * 4/5 - 10, 50, self.rect.width * 1/5, 90))
 
     def draw(self, screen: pygame.Surface):
@@ -2967,8 +2977,8 @@ class PauseWindow(Window):
             self.surface.blit(label_surf, label_surf.get_rect(center=button_rect.center))
 
         y = self.rect.height // 3 + 50
-        image_x = self.rect.width // 2 - 210
-        text_x = self.rect.width // 2 - 30
+        image_x = self.rect.width // 2 - 300
+        text_x = image_x + self.GUIDE_IMAGE_SIZE[0] + self.GUIDE_IMAGE_TO_TEXT_GAP
 
         for i, image in enumerate(self.guide_images_list[self.guide_images_index]):
             self.surface.blit(image, (image_x, y))
@@ -2979,7 +2989,7 @@ class PauseWindow(Window):
                 self.surface.blit(surf, (text_x,text_y))
                 text_y += 20
 
-            y += 150
+            y += self.GUIDE_IMAGE_SIZE[1] + self.GUIDE_IMAGE_GAP
 
         self.button_left.draw(self.surface)
         self.button_right.draw(self.surface)
