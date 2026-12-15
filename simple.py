@@ -2165,13 +2165,23 @@ class Player(Character):
                 message += "\nOpen the blinking treasure box !!" if ISENGLISH else "\n点滅している宝箱を開けましょう!!"
         else:
             message = f"Next is the step of line {hint['line']} !!" if ISENGLISH else f"次は{hint['line']}行目の処理です!!"
+            # 分岐の結果が関数の解析待ちで決まっていないときは、候補が全て点滅しているので、一番近い候補の真偽を示さない
+            if "result" not in hint and hint["type"] in HINT_RESULT_KEYS:
+                message += (
+                    "\nWhich branch is taken is decided after checking the functions in the condition !!"
+                    if ISENGLISH else
+                    "\nどの分岐に進むかは、条件の中の関数を調べると分かります!!"
+                )
+            elif (code_element_window := get_hint_code_element_window(nearest_target, hint["line"])) is not None:
+                message += f"\n\"{code_element_window.get_detail_text()}\"" if ISENGLISH else f"\n「{code_element_window.get_detail_text()}」"
             if isinstance(nearest_target, Character):
                 message += "\nTalk to the blinking character !!" if ISENGLISH else "\n点滅しているキャラクターに話しかけましょう!!"
             elif nearest_target is not None:
                 message += "\nCheck your feet on the blinking place !!" if ISENGLISH else "\n点滅している場所の上で足元を調べましょう!!"
 
         if nearest_target is not None:
-            message += "\fThe arrow on the mini map points to it !!" if ISENGLISH else "\fミニマップの矢印の先にあります!!"
+            # 近いときは矢印がなく輪だけになるので、矢印には触れずに案内する
+            message += "\fThe destination is shown on the mini map !!" if ISENGLISH else "\fミニマップに行き先を表示しました!!"
 
         MSGWND.set(message)
 
@@ -2420,6 +2430,14 @@ class DimWindow:
         """ウィンドウを隠す"""
         self.is_visible = False
 
+
+def get_hint_code_element_window(target: Character | Event | None, line: int) -> CodeElementWindow | None:
+    """ヒントの対象が話しかけたとき(足元を調べたとき)に表示する説明のウィンドウ"""
+    if isinstance(target, CharaExpression):
+        return target.codeElementWindow_dict.get(str(line))
+    if isinstance(target, (CharaCheckCondition, CharaReturn, MoveEvent)):
+        return target.codeElementWindow
+    return None
 
 def var_path_to_expression(var_path: tuple[str, ...]) -> str:
     """変数名と子要素のパス (例: ('p', '*', 'x')) を C の式 (例: (*p).x) に変換する
@@ -3525,6 +3543,8 @@ class CodeElementWindow(Window):
         self.comment_key = (execution_info["type"], execution_info["line"]) if execution_info else None
 
         self.func_groups = comment_window_info["func_groups"]
+        self.detail = comment_window_info["detail"]
+        self.comment_type = execution_info["type"] if execution_info is not None else ""
 
         self.left_arrow, _ = self.font.render("◀", (255, 255, 255, 255))
         self.right_arrow, _ = self.font.render("▶", (255, 255, 255, 255))
@@ -3766,6 +3786,34 @@ class CodeElementWindow(Window):
             sys.exit("one or more hover comments have to be contained")
 
         return hover_comment_list
+
+    def get_detail_text(self) -> str:
+        """説明文の各行のリンク(「条件 ▷」など)の位置に、そのリンクで開く式を入れた文 (ヒントのメッセージに使う)"""
+        # for文の初期化式の説明文は「次が…の初期化処理 (式) なら」と条件の形なので、ヒントでは実行する処理として示す
+        if self.comment_type == "for_initializer":
+            expr = self.hoverComment_list[0][-1]["expr"]
+            line = self.location.line
+            return (
+                f"execute the initializer {expr} of the for statement of line {line}"
+                if ISENGLISH else
+                f"{line}行目のfor文の初期化式 {expr} を実行します"
+            )
+
+        # リンクは説明文の行をまたいで通し番号でhoverComment_listと対応する (マップ生成部で個数を揃えている)
+        link_index = 0
+        rows: list[str] = []
+        for comment_by_line in self.detail:
+            texts: list[str] = []
+            for j, text in enumerate(comment_by_line):
+                texts.append(text)
+                if j < len(comment_by_line) - 1:
+                    texts.append(self.hoverComment_list[link_index][-1]["expr"])
+                    link_index += 1
+            rows.append(" ".join(texts))
+
+        # if文の各行(else ifまでの条件)は全て満たす必要があるので「かつ」でつなぐ
+        separator = (" AND " if ISENGLISH else " かつ ") if self.comment_type == "if" else " "
+        return separator.join(rows)
 
     def draw_string(self, x: int, y: int, string: str, color: pygame.Color, size: int | None = None):
         """文字列出力"""
