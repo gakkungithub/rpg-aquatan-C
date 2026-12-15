@@ -2956,7 +2956,7 @@ class PauseWindow(Window):
         # ポーズウィンドウはステージの開始時に作られ、ステージ中は INPUT_MODE が変わらないので、ここで操作方法に合う画像と説明文を選ぶ
         # (タッチパネルではパソコンのキーボードを受け付けないので、キーの代わりに画面上のボタンで説明する。Cmd+W での終了は両方で使える)
         is_touch = INPUT_MODE == "touch"
-        guide_image_names = [("move", "dash"), ("door", "characheckcondition"), ("expression",), ("item_open", "warp"), (f"command_window_on_{INPUT_MODE}", "stdin"), ("game_quit",), ("status",), (f"hint_{INPUT_MODE}",), ("goal",)]
+        guide_image_names = [("move", "dash"), ("door", "characheckcondition"), ("expression",), ("item_open", "warp"), (f"command_window_on_{INPUT_MODE}", "stdin"), ("game_quit",), ("status", f"hint_{INPUT_MODE}"), ("click", "scroll"), ("goal",)]
         self.guide_images_list = [tuple(pygame.transform.smoothscale(load_image("data", f"{name}.png"), self.GUIDE_IMAGE_SIZE) for name in names) for names in guide_image_names]
         self.guide_texts_list = [
             [["矢印ボタンで移動します" if is_touch else "矢印キーで移動します"], ["矢印ボタンを押し続けるとダッシュします" if is_touch else "矢印キーを押し続けるとダッシュします"]],
@@ -2965,9 +2965,11 @@ class PauseWindow(Window):
             [["Footボタンで足元のアクションを行います" if is_touch else "fキーで足元のアクションを行います", "宝箱を開けると変数に応じたアイテム", "を取得できます"], ["ワープゾーンは条件文に対応しています", "合致する条件のワープゾーンに入りましょう"]],
             [["Commandボタンでコマンドウィンドウを開きます" if is_touch else "cキーでコマンドウィンドウを開きます", "\"rollback\"と打つと、過去の処理に戻れます"], ["プログラムが入力待ちになったら", "\"stdin 3 2\"のように打って値を入力します"]],
             [["Cmd+Wキーでゲームを終了します"]],
-            [["左上にはステータスが表示されています", "HPが0になるとゲームオーバーです"]],
-            [["ステータスのヒントボタンを押すと" if is_touch else "mキーかステータスのヒントボタンを押すと", f"MP{HINT_MP_COST}を消費して、次の行動のヒントが出ます",
+            [["左上にはステータスが表示されています", "HPが0になるとゲームオーバーです"],
+             ["ステータスのヒントボタンを押すと" if is_touch else "mキーかステータスのヒントボタンを押すと", f"MP{HINT_MP_COST}を消費して、次の行動のヒントが出ます",
               "次の行動のキャラや宝箱が点滅し、", "ミニマップの矢印で方向が分かります"]],
+            [["ウィンドウ内のボタンや「▷」は", "タップすると詳しい情報が見られます" if is_touch else "クリックすると詳しい情報が見られます"],
+             ["ウィンドウの中は指でなぞると" if is_touch else "ウィンドウの中はドラッグや", "スクロールできます" if is_touch else "ホイールでスクロールできます"]],
             [["ダンジョンを進んでこの色の", "ゴールキャラを目指しましょう!!"]]
         ]
         self.guide_texts_list_en = [
@@ -2977,9 +2979,11 @@ class PauseWindow(Window):
             [["Foot button for action on foot" if is_touch else "f key for action on foot", "open treasure box,", "then get item of variable"], ["warp zones are for conditions", "get into a warp zone with correct condition"]],
             [["Command button to open the command window" if is_touch else "c key to open the command window", "type \"rollback\", then go back to the past"], ["when the program waits for input,", "type like \"stdin 3 2\" to input values"]],
             [["quit game with Cmd+W keys"]],
-            [["your status is on the left-top window", "game is over as HP reaches 0"]],
-            [["push Hint button in status" if is_touch else "press m key or Hint button in status", f"spend {HINT_MP_COST} MP to get a hint of next action",
+            [["your status is on the left-top window", "game is over as HP reaches 0"],
+             ["push Hint button in status" if is_touch else "press m key or Hint button in status", f"spend {HINT_MP_COST} MP to get a hint of next action",
               "the next character or box blinks,", "the minimap arrow shows its direction"]],
+            [["tap buttons or \"▷\" in windows" if is_touch else "click buttons or \"▷\" in windows", "to see more details"],
+             ["slide a finger" if is_touch else "drag or use the wheel", "to scroll in windows"]],
             [["get deeper in a dungeon", "to a Goal character !!"]]
         ]
         self.guide_images_index = 0
