@@ -1109,6 +1109,17 @@ def load_image(imgdir, file, colorkey=None):
     return image
 
 
+_UI_IMAGE_CACHE: dict[str, pygame.Surface] = {}
+
+
+def load_ui_image(name: str) -> pygame.Surface:
+    """毎フレーム描く UI 画像を、初めて使うときに一度だけ読み込んで使い回す
+    (convert_alpha は画面の設定後でないと呼べないため、モジュールの読み込み時には読まない)"""
+    if name not in _UI_IMAGE_CACHE:
+        _UI_IMAGE_CACHE[name] = pygame.image.load(resource_path(name)).convert_alpha()
+    return _UI_IMAGE_CACHE[name]
+
+
 def split_image(image):
     """128x128のキャラクターイメージを32x32の16枚のイメージに分割
     分割したイメージを格納したリストを返す"""
@@ -1365,6 +1376,8 @@ class Character:
     # キャラクターイメージ（mainで初期化）
     # キャラクター名 -> 分割画像リストの辞書
     images: dict[str, list[pygame.Surface]] = {}
+    DAMAGE_FONT_SIZE = 20
+    damage_font: pygame.freetype.Font | None = None
 
     def __init__(self, name: str, pos: tuple[int, int], direction: Literal[0, 1, 2, 3], movetype: int, message: str):
         self.name = name  # プレイヤー名（ファイル名と同じ）
@@ -1408,9 +1421,13 @@ class Character:
         offset_x, offset_y = offset
         px = self.rect.topleft[0]
         py = self.rect.topleft[1]
-        font = pygame.freetype.Font(resource_path(FONT_DIR + FONT_NAME), 20)
         screen.blit(self.image, (px-offset_x, py-offset_y))
-        screen.blit(font.render(self.damage_label, self.damage_color)[0], (px-offset_x+32, py-offset_y))
+        if not self.damage_label:
+            return
+        # フォントは全キャラで共有する (pygame.freetype の初期化後でないと作れないので、初めて使うときに作る)
+        if Character.damage_font is None:
+            Character.damage_font = pygame.freetype.Font(resource_path(FONT_DIR + FONT_NAME), self.DAMAGE_FONT_SIZE)
+        screen.blit(Character.damage_font.render(self.damage_label, self.damage_color)[0], (px-offset_x+32, py-offset_y))
 
     def set_pos(self, x: int, y: int, direction: Literal[0,1,2,3]):
         """キャラクターの位置と向きをセット"""
@@ -3520,6 +3537,8 @@ class StatusWindow(Window):
         # MPを消費して次に取るべき行動のヒントを得るボタン (ウィンドウ内の座標)
         self.hint_button_font = pygame.freetype.Font(resource_path(FONT_DIR + FONT_NAME), self.HINT_BUTTON_FONT_SIZE)
         self.hint_button_rect = pygame.Rect(self.width - 82, 8, 72, 22)
+        # 言語はステージ中に変わらないので、ラベルは一度だけ描いて使い回す (ボタンの色だけ MP に合わせて毎回変える)
+        self.hint_button_label, _ = self.hint_button_font.render(f"Hint (MP{HINT_MP_COST})" if ISENGLISH else f"ヒント(MP{HINT_MP_COST})", self.WHITE)
 
     def draw_string(self, x: int, y: int, string: str, color: pygame.Color):
         """文字列出力"""
@@ -3548,8 +3567,7 @@ class StatusWindow(Window):
 
         button_color = self.HINT_BUTTON_COLOR if self.player.status["MP"] >= HINT_MP_COST else self.HINT_BUTTON_DISABLED_COLOR
         pygame.draw.rect(self.surface, button_color, self.hint_button_rect, border_radius=4)
-        label_surf, _ = self.hint_button_font.render(f"Hint (MP{HINT_MP_COST})" if ISENGLISH else f"ヒント(MP{HINT_MP_COST})", self.WHITE)
-        self.surface.blit(label_surf, label_surf.get_rect(center=self.hint_button_rect.center))
+        self.surface.blit(self.hint_button_label, self.hint_button_label.get_rect(center=self.hint_button_rect.center))
 
         Window.blit(self, screen)
 
@@ -3559,7 +3577,7 @@ class StatusWindow(Window):
 
 def draw_comment_icon(screen: pygame.Surface, rect: pygame.Rect, offset: tuple[int, int]):
     """次に実行する処理に対応するキャラクターの右上に吹き出しを描画する"""
-    screen.blit(pygame.image.load(resource_path("comment.png")).convert_alpha(), (rect.topright[0] - 14 - offset[0], rect.topright[1] - 22 - offset[1]))
+    screen.blit(load_ui_image("comment.png"), (rect.topright[0] - 14 - offset[0], rect.topright[1] - 22 - offset[1]))
 
 
 class CharaReturn(Character):
@@ -3705,7 +3723,7 @@ class MoveEvent(Event):
             return
         px = self.rect.midtop[0] - 16
         py = self.rect.topright[1] - 28
-        screen.blit(pygame.image.load(resource_path("reaction.png")).convert_alpha(), (px-offset_x, py-offset_y))
+        screen.blit(load_ui_image("reaction.png"), (px-offset_x, py-offset_y))
 
 
 class CodeElementWindow(Window):
@@ -5284,6 +5302,7 @@ class MiniMapWindow(Window, Map):
         self.radius = MIN_MAP_SIZE // (self.tile_num+1)
         self.is_auto_scroll = True
         self.auto_scroll_button_rect = pygame.Rect(self.x + self.rect[2] - 110, self.y + self.rect[3] - 40, 100, 30)
+        self.auto_scroll_label, _ = self.font.render("auto scroll" if ISENGLISH else "自動スクロール", (255, 255, 255))
         self.hide()
 
     def draw(self, screen, map : Map):
@@ -5343,9 +5362,7 @@ class MiniMapWindow(Window, Map):
             return
 
         pygame.draw.rect(screen, (100, 100, 100), self.auto_scroll_button_rect)  # グレーのボタン
-        label_surf, _ = self.font.render("auto scroll" if ISENGLISH else "自動スクロール", (255, 255, 255))
-        label_rect = label_surf.get_rect(center=self.auto_scroll_button_rect.center)
-        screen.blit(label_surf, label_rect)
+        screen.blit(self.auto_scroll_label, self.auto_scroll_label.get_rect(center=self.auto_scroll_button_rect.center))
 
     def tile_center(self, x: int, y: int) -> tuple[int, int]:
         """マップの座標(x, y)のマスの、画面上の中心 (点・矢印の位置に共通して使う)"""
@@ -5446,6 +5463,7 @@ class ProgramCodeWindow(ScrollableWindow):
         self.rollback_index: int | None = None
         # スクロールバーの余白に重ならないよう、表示領域の右下に置く
         self.auto_scroll_button_rect = pygame.Rect(self.view_width - 110, self.view_height - 40, 100, 30)
+        self.auto_scroll_label, _ = self.font.render("auto scroll" if ISENGLISH else "自動スクロール", (255, 255, 255))
 
     def load_code_lines(self):
         """Cファイルからコードを読み込む"""
@@ -5493,9 +5511,7 @@ class ProgramCodeWindow(ScrollableWindow):
 
         if not self.is_auto_scroll:
             pygame.draw.rect(self.surface, (100, 100, 100), self.auto_scroll_button_rect)  # グレーのボタン
-            label_surf, _ = self.font.render("自動スクロール", (255, 255, 255))
-            label_rect = label_surf.get_rect(center=self.auto_scroll_button_rect.center)
-            self.surface.blit(label_surf, label_rect)
+            self.surface.blit(self.auto_scroll_label, self.auto_scroll_label.get_rect(center=self.auto_scroll_button_rect.center))
 
         self.draw_base("CODE" if ISENGLISH else "ソースコード", max_height=self.maxY)
 
