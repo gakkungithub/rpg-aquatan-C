@@ -2922,14 +2922,14 @@ class PauseWindow(Window):
         # ポーズウィンドウはステージの開始時に作られ、ステージ中は INPUT_MODE が変わらないので、ここで操作方法に合う画像と説明文を選ぶ
         # (タッチパネルではパソコンのキーボードを受け付けないので、キーの代わりに画面上のボタンで説明する。Cmd+W での終了は両方で使える)
         is_touch = INPUT_MODE == "touch"
-        guide_image_names = [("move", "dash"), ("door", "characheckcondition"), ("expression",), ("item_open", "warp"), (f"command_window_on_{INPUT_MODE}",), ("game_quit", "commandwindow_on"), ("status",), (f"hint_{INPUT_MODE}",), ("goal",)]
+        guide_image_names = [("move", "dash"), ("door", "characheckcondition"), ("expression",), ("item_open", "warp"), (f"command_window_on_{INPUT_MODE}", "stdin"), ("game_quit", "commandwindow_on"), ("status",), (f"hint_{INPUT_MODE}",), ("goal",)]
         self.guide_images_list = [tuple(pygame.transform.smoothscale(load_image("data", f"{name}.png"), self.GUIDE_IMAGE_SIZE) for name in names) for names in guide_image_names]
         self.guide_texts_list = [
             [["矢印キー/ボタンで移動します"], ["矢印キー/ボタンを押し続けるとダッシュします"]],
             [["Forwardボタンは前方へのアクションです" if is_touch else "space/Enterキーは前方へのアクションです", "条件文のキャラに向かうドアを開けます"], ["条件文のキャラに話しかけます", "条件が合致しないとダメージです"]],
             [["次の処理が計算式のとき", "白色のキャラに話しかけて実行します"]],
             [["Footボタンで足元のアクションを行います" if is_touch else "fキーで足元のアクションを行います", "宝箱を開けると変数に応じたアイテム", "を取得できます"], ["ワープゾーンは条件文に対応しています", "合致する条件のワープゾーンに入りましょう"]],
-            [["Commandボタンでコマンドウィンドウを開きます" if is_touch else "cキーでコマンドウィンドウを開きます", "\"rollback\"と打つと、過去の処理に戻れます"]],
+            [["Commandボタンでコマンドウィンドウを開きます" if is_touch else "cキーでコマンドウィンドウを開きます", "\"rollback\"と打つと、過去の処理に戻れます"], ["プログラムが入力待ちになったら", "\"stdin 3 2\"のように打って値を入力します"]],
             [["Cmd+Wキーでゲームを終了します"], ["画面キーボードのEscキーで、開いている" if is_touch else "escapeキーで、開いている", "コマンドウィンドウを閉じます"]],
             [["左上にはステータスが表示されています", "HPが0になるとゲームオーバーです"]],
             [["ステータスのヒントボタンを押すと" if is_touch else "mキーかステータスのヒントボタンを押すと", f"MP{HINT_MP_COST}を消費して、次の行動のヒントが出ます",
@@ -2941,7 +2941,7 @@ class PauseWindow(Window):
             [["action to forward with Forward button" if is_touch else "action to forward with space or Enter key", "open a door to a conditional character"], ["talk to conditional characters", "get damaged if the condition is incorrect"]],
             [["if the next is expression,", "talk to a white character"]],
             [["Foot button for action on foot" if is_touch else "f key for action on foot", "open treasure box,", "then get item of variable"], ["warp zones are for conditions", "get into a warp zone with correct condition"]],
-            [["Command button to open the command window" if is_touch else "c key to open the command window", "type \"rollback\", then go back to the past"]],
+            [["Command button to open the command window" if is_touch else "c key to open the command window", "type \"rollback\", then go back to the past"], ["when the program waits for input,", "type like \"stdin 3 2\" to input values"]],
             [["quit game with Cmd+W keys"], ["close the command window", "with Esc key on the screen keyboard" if is_touch else "with escape key"]],
             [["your status is on the left-top window", "game is over as HP reaches 0"]],
             [["push Hint button in status" if is_touch else "press m key or Hint button in status", f"spend {HINT_MP_COST} MP to get a hint of next action",
