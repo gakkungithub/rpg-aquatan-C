@@ -2908,8 +2908,9 @@ class PauseWindow(Window):
     TO_SSELECT_BG_COLOR = (255, 0, 0)
     TO_SSELECT_FONT_COLOR = (255, 255, 255)
     # 操作説明の画像の大きさ。画面全体を縮めた画像もあるので大きめにし、1ページに画像を2枚まで縦に並べる
-    GUIDE_IMAGE_SIZE = (240, 192)
-    GUIDE_IMAGE_GAP = 22  # 縦に並べた画像の間隔
+    # 画面 1024×768 で2枚並べたとき、下端が白枠の内側から10px空く大きさ (縦横比 5:4)
+    GUIDE_IMAGE_SIZE = (275, 220)
+    GUIDE_IMAGE_GAP = 8  # 縦に並べた画像の間隔
     GUIDE_IMAGE_TO_TEXT_GAP = 20  # 画像の右端から説明文の左端までの間隔
     GUIDE_PAGE_BUTTON_MARGIN = 60  # ページ切り替えボタンと画面の左右の端との間隔 (画像と重ならないよう外側に寄せる)
 
@@ -2921,7 +2922,7 @@ class PauseWindow(Window):
         # ポーズウィンドウはステージの開始時に作られ、ステージ中は INPUT_MODE が変わらないので、ここで操作方法に合う画像と説明文を選ぶ
         # (タッチパネルではパソコンのキーボードを受け付けないので、キーの代わりに画面上のボタンで説明する。Cmd+W での終了は両方で使える)
         is_touch = INPUT_MODE == "touch"
-        guide_image_names = [("move", "dash"), ("door", "characheckcondition"), ("expression",), ("item_open", "warp"), (f"command_window_on_{INPUT_MODE}",), ("game_quit", "commandwindow_on"), ("status",), ("goal",)]
+        guide_image_names = [("move", "dash"), ("door", "characheckcondition"), ("expression",), ("item_open", "warp"), (f"command_window_on_{INPUT_MODE}",), ("game_quit", "commandwindow_on"), ("status",), (f"hint_{INPUT_MODE}",), ("goal",)]
         self.guide_images_list = [tuple(pygame.transform.smoothscale(load_image("data", f"{name}.png"), self.GUIDE_IMAGE_SIZE) for name in names) for names in guide_image_names]
         self.guide_texts_list = [
             [["矢印キー/ボタンで移動します"], ["矢印キー/ボタンを押し続けるとダッシュします"]],
@@ -2931,6 +2932,8 @@ class PauseWindow(Window):
             [["Commandボタンでコマンドウィンドウを開きます" if is_touch else "cキーでコマンドウィンドウを開きます", "\"rollback\"と打つと、過去の処理に戻れます"]],
             [["Cmd+Wキーでゲームを終了します"], ["画面キーボードのEscキーで、開いている" if is_touch else "escapeキーで、開いている", "コマンドウィンドウを閉じます"]],
             [["左上にはステータスが表示されています", "HPが0になるとゲームオーバーです"]],
+            [["ステータスのヒントボタンを押すと" if is_touch else "mキーかステータスのヒントボタンを押すと", f"MP{HINT_MP_COST}を消費して、次の行動のヒントが出ます",
+              "次の行動のキャラや宝箱が点滅し、", "ミニマップの矢印で方向が分かります"]],
             [["ダンジョンを進んでこの色の", "ゴールキャラを目指しましょう!!"]]
         ]
         self.guide_texts_list_en = [
@@ -2941,11 +2944,16 @@ class PauseWindow(Window):
             [["Command button to open the command window" if is_touch else "c key to open the command window", "type \"rollback\", then go back to the past"]],
             [["quit game with Cmd+W keys"], ["close the command window", "with Esc key on the screen keyboard" if is_touch else "with escape key"]],
             [["your status is on the left-top window", "game is over as HP reaches 0"]],
+            [["push Hint button in status" if is_touch else "press m key or Hint button in status", f"spend {HINT_MP_COST} MP to get a hint of next action",
+              "the next character or box blinks,", "the minimap arrow shows its direction"]],
             [["get deeper in a dungeon", "to a Goal character !!"]]
         ]
         self.guide_images_index = 0
-        self.button_right = Button("arrow.png", self.rect.width - self.GUIDE_PAGE_BUTTON_MARGIN - BUTTON_WIDTH, (self.height - BUTTON_WIDTH)//2, 0, "right")
-        self.button_left = Button("arrow.png", self.GUIDE_PAGE_BUTTON_MARGIN, (self.height - BUTTON_WIDTH)//2, 180, "left")
+        self.guide_top_y = self.rect.height // 3 + 50  # 操作説明の1枚目の画像の上端
+        # ページ切り替えボタンは、2枚並びのページの画像と画像の間の高さに置く
+        page_button_y = self.guide_top_y + self.GUIDE_IMAGE_SIZE[1] + self.GUIDE_IMAGE_GAP // 2 - BUTTON_WIDTH // 2
+        self.button_right = Button("arrow.png", self.rect.width - self.GUIDE_PAGE_BUTTON_MARGIN - BUTTON_WIDTH, page_button_y, 0, "right")
+        self.button_left = Button("arrow.png", self.GUIDE_PAGE_BUTTON_MARGIN, page_button_y, 180, "left")
         self.sm_window = SoundManageWindow(pygame.Rect(self.rect.width * 4/5 - 10, 50, self.rect.width * 1/5, 90))
 
     def draw(self, screen: pygame.Surface):
@@ -2976,8 +2984,8 @@ class PauseWindow(Window):
             self.font.size = self.font_size
             self.surface.blit(label_surf, label_surf.get_rect(center=button_rect.center))
 
-        y = self.rect.height // 3 + 50
-        image_x = self.rect.width // 2 - 300
+        y = self.guide_top_y
+        image_x = self.rect.width // 2 - 330
         text_x = image_x + self.GUIDE_IMAGE_SIZE[0] + self.GUIDE_IMAGE_TO_TEXT_GAP
 
         for i, image in enumerate(self.guide_images_list[self.guide_images_index]):
