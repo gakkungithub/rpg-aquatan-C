@@ -873,7 +873,7 @@ def main():
                             sys.exit()
 
                         # キーボード・マウスを選んだときは、p でゲームに戻り (ポーズを開くキーと同じなので、押し間違えてもゲームに戻るだけ)、
-                        # Q でステージ選択画面に戻る (進み具合を失うので、p とは離れたキーにして押し間違いを防ぐ)
+                        # Q でステージ選択画面に戻る (進み具合を失うので、p とは離れたキーにして押し間違いを防ぐ)。←/→ で操作説明のページを切り替える
                         if event.type == KEYDOWN and INPUT_MODE == "keyboard" and PAUSEWND.is_visible:
                             if event.key == K_p:
                                 SMANAGER.play_se("pause_close")
@@ -882,6 +882,8 @@ def main():
                                 SMANAGER.play_se("pause_close")
                                 PAUSEWND.hide()
                                 PLAYER.game_status = "quitted"
+                            elif event.key in (K_LEFT, K_RIGHT):
+                                PAUSEWND.change_guide_page(-1 if event.key == K_LEFT else 1)
 
                         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1 and PAUSEWND.is_visible:
                             if (button_name := PAUSEWND.sm_window.scroll_knob(event.pos)):
@@ -895,11 +897,9 @@ def main():
                                 PAUSEWND.hide()
                                 PLAYER.game_status = "quitted"
                             elif PAUSEWND.button_left.get_clicked_button_name(event.pos):
-                                PAUSEWND.guide_images_index = (PAUSEWND.guide_images_index - 1) % len(PAUSEWND.guide_images_list)
-                                SMANAGER.play_se("scroll")
+                                PAUSEWND.change_guide_page(-1)
                             elif PAUSEWND.button_right.get_clicked_button_name(event.pos):
-                                PAUSEWND.guide_images_index = (PAUSEWND.guide_images_index + 1) % len(PAUSEWND.guide_images_list)
-                                SMANAGER.play_se("scroll")
+                                PAUSEWND.change_guide_page(1)
                         elif event.type == MOUSEBUTTONUP:
                             PAUSEWND.sm_window.apply_volume(button_name)
                             button_name = None
@@ -2901,7 +2901,7 @@ class MessageWindow(Window):
 
 
 class PauseWindow(Window):
-    """ポーズウィンドウ""" # 操作説明の表示については後々考える
+    """ポーズウィンドウ (ゲーム/ステージ選択画面に戻るボタン、音量の設定、ページを切り替えて見る操作説明)"""
     TEXT_COLOR = (255, 255, 255)
     TO_GAME_BG_COLOR = (0, 0, 255)
     TO_GAME_FONT_COLOR = (255, 255, 255)
@@ -2913,6 +2913,7 @@ class PauseWindow(Window):
     GUIDE_IMAGE_GAP = 8  # 縦に並べた画像の間隔
     GUIDE_IMAGE_TO_TEXT_GAP = 20  # 画像の右端から説明文の左端までの間隔
     GUIDE_PAGE_BUTTON_MARGIN = 60  # ページ切り替えボタンと画面の左右の端との間隔 (画像と重ならないよう外側に寄せる)
+    GUIDE_PAGE_LABEL_GAP = 6  # ページ切り替えボタンの下端から、その下に添えるキー名の上端までの間隔
 
     def __init__(self, rect):
         Window.__init__(self, rect, 16)
@@ -2925,7 +2926,7 @@ class PauseWindow(Window):
         guide_image_names = [("move", "dash"), ("door", "characheckcondition"), ("expression",), ("item_open", "warp"), (f"command_window_on_{INPUT_MODE}", "stdin"), ("game_quit", "commandwindow_on"), ("status",), (f"hint_{INPUT_MODE}",), ("goal",)]
         self.guide_images_list = [tuple(pygame.transform.smoothscale(load_image("data", f"{name}.png"), self.GUIDE_IMAGE_SIZE) for name in names) for names in guide_image_names]
         self.guide_texts_list = [
-            [["矢印キー/ボタンで移動します"], ["矢印キー/ボタンを押し続けるとダッシュします"]],
+            [["矢印ボタンで移動します" if is_touch else "矢印キーで移動します"], ["矢印ボタンを押し続けるとダッシュします" if is_touch else "矢印キーを押し続けるとダッシュします"]],
             [["Forwardボタンは前方へのアクションです" if is_touch else "space/Enterキーは前方へのアクションです", "条件文のキャラに向かうドアを開けます"], ["条件文のキャラに話しかけます", "条件が合致しないとダメージです"]],
             [["次の処理が計算式のとき", "白色のキャラに話しかけて実行します"]],
             [["Footボタンで足元のアクションを行います" if is_touch else "fキーで足元のアクションを行います", "宝箱を開けると変数に応じたアイテム", "を取得できます"], ["ワープゾーンは条件文に対応しています", "合致する条件のワープゾーンに入りましょう"]],
@@ -2937,7 +2938,7 @@ class PauseWindow(Window):
             [["ダンジョンを進んでこの色の", "ゴールキャラを目指しましょう!!"]]
         ]
         self.guide_texts_list_en = [
-            [["move with arrow keys or buttons"], ["keep holding an arrow key or button to dash"]],
+            [["move with arrow buttons" if is_touch else "move with arrow keys"], ["keep holding an arrow button to dash" if is_touch else "keep holding an arrow key to dash"]],
             [["action to forward with Forward button" if is_touch else "action to forward with space or Enter key", "open a door to a conditional character"], ["talk to conditional characters", "get damaged if the condition is incorrect"]],
             [["if the next is expression,", "talk to a white character"]],
             [["Foot button for action on foot" if is_touch else "f key for action on foot", "open treasure box,", "then get item of variable"], ["warp zones are for conditions", "get into a warp zone with correct condition"]],
@@ -2955,6 +2956,11 @@ class PauseWindow(Window):
         self.button_right = Button("arrow.png", self.rect.width - self.GUIDE_PAGE_BUTTON_MARGIN - BUTTON_WIDTH, page_button_y, 0, "right")
         self.button_left = Button("arrow.png", self.GUIDE_PAGE_BUTTON_MARGIN, page_button_y, 180, "left")
         self.sm_window = SoundManageWindow(pygame.Rect(self.rect.width * 4/5 - 10, 50, self.rect.width * 1/5, 90))
+
+    def change_guide_page(self, step: int):
+        """操作説明のページを step だけ進める (最後のページの次は最初のページに戻る)"""
+        self.guide_images_index = (self.guide_images_index + step) % len(self.guide_images_list)
+        SMANAGER.play_se("scroll")
 
     def draw(self, screen: pygame.Surface):
         """ポーズ画面を描画する"""
@@ -3001,6 +3007,14 @@ class PauseWindow(Window):
 
         self.button_left.draw(self.surface)
         self.button_right.draw(self.surface)
+        # キーボード・マウスを選んだときは、ページを切り替えるキーをボタンの下に添える
+        if is_keyboard:
+            for button, key_label in ((self.button_left, "(←)"), (self.button_right, "(→)")):
+                label_surf, _ = self.font.render(key_label, self.TEXT_COLOR)
+                self.surface.blit(label_surf, label_surf.get_rect(midtop=(button.rect.centerx, button.rect.bottom + self.GUIDE_PAGE_LABEL_GAP)))
+        # 今のページ番号 / 全ページ数 を、右下 (右のページ切り替えボタンの真下) に表示する
+        page_surf, _ = self.font.render(f"{self.guide_images_index + 1} / {len(self.guide_images_list)}", self.TEXT_COLOR)
+        self.surface.blit(page_surf, page_surf.get_rect(midbottom=(self.button_right.rect.centerx, self.rect.height - self.EDGE_WIDTH - 10)))
 
         self.sm_window.draw(self.surface)
 
