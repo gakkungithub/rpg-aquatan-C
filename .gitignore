@@ -13,6 +13,9 @@ __pycache__
 .local_env
 # 実行時に書き込まれるファイル
 score.json
+no_mp_clear.json
+achievement.json
+achievement.json.tmp
 foot_print.csv
 build/
 dist/

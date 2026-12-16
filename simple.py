@@ -34,7 +34,11 @@ from rpg_aquatan_utils.types.json_data_type import *
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 # 書き込むデータの場所は app_paths で決める (配布版のアプリでは ~/Library/Application Support/ 以下)
 DATA_DIR = app_paths.DATA_DIR
-SCORE_FILE = app_paths.user_data_path("score.json")
+# ステージごとのクリア記録 (点数とMPを使わずにクリアしたか)
+ACHIEVEMENT_FILE = app_paths.user_data_path("achievement.json")
+# 以前の記録ファイル。achievement.json がまだないときに、記録を引き継ぐためにだけ読む (書き換えも削除もしない)
+LEGACY_SCORE_FILE = app_paths.user_data_path("score.json")
+LEGACY_NO_MP_CLEAR_FILE = app_paths.user_data_path("no_mp_clear.json")
 # 配布版のアプリに同梱する、ビルド時に解析済みのステージ (scripts/prebuild_maps.py が生成する)。
 # ある場合は libclang・graphviz を使う解析を行わず、プレイ時は部屋の配置だけを生成する
 PREBUILT_MAPDATA_DIR = resource_path("prebuilt_mapdata")
@@ -110,6 +114,8 @@ def held_move_key_direction(allow_letter_keys: bool) -> str | None:
 WHEEL_SCROLL_PIXELS = 45
 # 次に取るべき行動のヒントを得るのに消費するMP
 HINT_MP_COST = 1
+# ステージ開始時のMP。MPはヒントにしか使わず巻き戻しでも戻らないので、ゴール時にこの値のままならMPを使わずにクリアしたことになる
+INITIAL_MP = 20
 # ヒントの対象を照合するときに、分岐の結果と比べるExecutionInfoの項目 (ここにない処理は種類と行番だけで照合する)
 HINT_RESULT_KEYS = {"if": "true_condition_index", "while": "condition", "do_while": "condition", "for": "condition", "switch": "true_case_index"}
 
@@ -950,9 +956,7 @@ def main():
                 pygame.display.flip()
 
             if PLAYER.game_status == "goaled" and mapname not in ("tutorial", "tutorial_en"):
-                with open(SCORE_FILE, 'w') as f:
-                    SBWND.scores_dict[mapname] = max(PLAYER.status["HP"] // 20, 1) if PLAYER.status["HP"] > 0 else 0
-                    json.dump(SBWND.scores_dict, f)
+                record_goal(SBWND.achievements, mapname, PLAYER.status["HP"], PLAYER.status["MP"])
         except (DebuggerError, ConnectionError, TimeoutError) as e:
             traceback.print_exc()
             if isinstance(e, ConnectionError):
@@ -1107,6 +1111,59 @@ def load_image(imgdir, file, colorkey=None):
         image = image.convert_alpha()
 
     return image
+
+
+class StageAchievement(TypedDict):
+    score: int  # 最後にクリアしたときの点数 (0〜5)
+    no_mp_clear: bool  # MPを使わずにクリアしたことがあるか (一度 True になったら戻さない)
+
+
+def _read_json(path: str):
+    """JSON を読む。ファイルがなければ None を返す"""
+    try:
+        with open(path, 'r') as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return None
+
+
+def load_achievements() -> dict[str, StageAchievement]:
+    """ステージ名 -> クリア記録 を読む。壊れている場合は ValueError / OSError を送出する"""
+    data = _read_json(ACHIEVEMENT_FILE)
+    if data is not None:
+        if not isinstance(data, dict):
+            raise ValueError(f"{ACHIEVEMENT_FILE}: expected an object, got {type(data).__name__}")
+        for stage, record in data.items():
+            if not (isinstance(record, dict) and isinstance(record.get("score"), int) and isinstance(record.get("no_mp_clear"), bool)):
+                raise ValueError(f"{ACHIEVEMENT_FILE}: invalid record for {stage}: {record!r}")
+        return data
+
+    # achievement.json がまだなければ、以前の score.json と no_mp_clear.json から引き継ぐ (どちらもなければ記録なし)
+    achievements: dict[str, StageAchievement] = {}
+    scores = _read_json(LEGACY_SCORE_FILE) or {}
+    if not isinstance(scores, dict) or not all(isinstance(score, int) for score in scores.values()):
+        raise ValueError(f"{LEGACY_SCORE_FILE}: expected an object of stage names to scores")
+    no_mp_clear_stages = _read_json(LEGACY_NO_MP_CLEAR_FILE) or []
+    if not isinstance(no_mp_clear_stages, list):
+        raise ValueError(f"{LEGACY_NO_MP_CLEAR_FILE}: expected a list of stage names")
+    for stage in set(scores) | set(no_mp_clear_stages):
+        achievements[stage] = StageAchievement(score=scores.get(stage, 0), no_mp_clear=stage in no_mp_clear_stages)
+    return achievements
+
+
+def record_goal(achievements: dict[str, StageAchievement], stage: str, hp: int, mp: int):
+    """ゴールしたステージの記録を更新し、achievement.json に保存する"""
+    record = achievements.get(stage, StageAchievement(score=0, no_mp_clear=False))
+    record["score"] = max(hp // 20, 1) if hp > 0 else 0
+    # 点数と違い、一度取ったバッジは後のプレイの結果で消さない
+    record["no_mp_clear"] = record["no_mp_clear"] or (hp > 0 and mp == INITIAL_MP)
+    achievements[stage] = record
+
+    # 全ステージの記録が1つのファイルにあるので、書き込みの途中で終了しても壊れないよう、一時ファイルに書いてから置き換える
+    tmp_path = ACHIEVEMENT_FILE + ".tmp"
+    with open(tmp_path, 'w') as f:
+        json.dump(achievements, f, ensure_ascii=False, indent=1)
+    os.replace(tmp_path, ACHIEVEMENT_FILE)
 
 
 _UI_IMAGE_CACHE: dict[str, pygame.Surface] = {}
@@ -1473,7 +1530,7 @@ class Player(Character):
         self.damage_motion: list[int] = []
         self.waitingMove = None
         self.move_history: list[PlayerFuncHistory] = []
-        self.status = PlayerStatus(HP = 100, MP = 20, ATK = 10, DEF = 10, AGI = 8)
+        self.status = PlayerStatus(HP = 100, MP = INITIAL_MP, ATK = 10, DEF = 10, AGI = 8)
         self.itembag = ItemBag()
         self.common_itembag = ItemBag()
         self.sender : EventSender = sender
@@ -4625,14 +4682,11 @@ class StageButtonWindow:
         self.stage_window = StageSelectWindow(side_margin, self.header_bottom + self.HEADER_TO_STAGE_WINDOW_GAP, SBW_WIDTH - side_margin * 2)
         self.stage_window.show()
 
-        # score.json は git 管理対象外のため、clone 直後などファイルがない場合は記録なしとして扱う (クリア時に作成される)
+        # achievement.json は git 管理対象外のため、clone 直後などファイルがない場合は記録なしとして扱う (クリア時に作成される)
         try:
-            with open(SCORE_FILE, 'r') as f:
-                self.scores_dict: dict[str, int] = json.load(f)
-        except FileNotFoundError:
-            self.scores_dict = {}
-        except:
-            print("error in reading a score file")
+            self.achievements = load_achievements()
+        except (OSError, ValueError) as e:
+            print(f"error in reading the achievement file: {e}")
             sys.exit(-1)
 
         self.load_sb()
@@ -4653,7 +4707,7 @@ class StageButtonWindow:
     def load_sb(self):
         explanations = self.code_explanations_en if ISENGLISH else self.code_explanations
         self.stage_window.set_buttons([
-            StageButton(code_name, explanations[i], i, self.scores_dict.get(code_name, 0), self.stage_window.button_size)
+            StageButton(code_name, explanations[i], i, self.achievements.get(code_name, StageAchievement(score=0, no_mp_clear=False)), self.stage_window.button_size)
             for i, code_name in enumerate(self.code_names)
         ])
 
@@ -4821,13 +4875,20 @@ class StageButton:
     MEDAL_EDGE_COLOR = (90, 60, 0)  # 水色の背景から印が浮き出るよう、濃い色で縁取る
     MEDAL_RADIUS = 16
     MEDAL_MARGIN = 8  # ボタンの右上の角からの余白
+    # MPを使わずにクリアした印 (左上の青い盾に、「MP」と斜線)。メダルと色だけでなく形でも見分けられるようにする
+    NO_MP_BADGE_COLOR = (74, 144, 217)
+    NO_MP_BADGE_EDGE_COLOR = (12, 42, 80)
+    NO_MP_BADGE_LABEL_COLOR = (255, 255, 255)
+    NO_MP_BADGE_WIDTH = 36
+    NO_MP_BADGE_HEIGHT = 40
+    NO_MP_BADGE_FONT_SIZE = 14
     STAGE_NAME_FONT_SIZE = 24
     EXPLANATION_FONT_SIZE = 15
     SCORE_FONT_SIZE = 18
     STAR_SIZE = 34
     LABEL_SIDE_PADDING = 8  # ラベルとボタンの左右の端の間に最低限空ける幅
 
-    def __init__(self, code_name: str, code_explanation: str, stage_num: int, score: int, size: tuple[int, int]):
+    def __init__(self, code_name: str, code_explanation: str, stage_num: int, achievement: StageAchievement, size: tuple[int, int]):
         # 位置は StageSelectWindow 内のローカル座標で、set_buttons で設定する
         self.rect = pygame.Rect((0, 0), size)
         self.surface = pygame.Surface((self.rect[2], self.rect[3]), pygame.SRCALPHA)
@@ -4836,7 +4897,11 @@ class StageButton:
         self.stage_num = stage_num + 1
         self.font = pygame.freetype.Font(resource_path(FONT_DIR + FONT_NAME), self.STAGE_NAME_FONT_SIZE)
         self.star_image = pygame.transform.smoothscale(pygame.image.load(resource_path("star.png")).convert_alpha(), (self.STAR_SIZE, self.STAR_SIZE))
-        self.score = score
+        self.score = achievement["score"]
+        self.no_mp_clear = achievement["no_mp_clear"]
+        if self.no_mp_clear:
+            self.font.size = self.NO_MP_BADGE_FONT_SIZE
+            self.no_mp_badge_label, _ = self.font.render("MP", self.NO_MP_BADGE_LABEL_COLOR)
 
     def draw(self, surface: pygame.Surface, offset: tuple[int, int] = (0, 0)):
         pygame.draw.rect(self.surface, self.BG_COLOR, self.surface.get_rect(), border_radius=12)
@@ -4856,6 +4921,8 @@ class StageButton:
 
         if self.score == 5:
             self._draw_medal()
+        if self.no_mp_clear:
+            self._draw_no_mp_badge()
 
         surface.blit(self.surface, self.rect.move(offset))
 
@@ -4870,6 +4937,23 @@ class StageButton:
         points = [(center_x + (outer if i % 2 == 0 else inner) * math.sin(math.pi * i / 5),
                    center_y - (outer if i % 2 == 0 else inner) * math.cos(math.pi * i / 5)) for i in range(10)]
         pygame.draw.polygon(self.surface, self.MEDAL_EDGE_COLOR, points)
+
+    def _draw_no_mp_badge(self):
+        """MPを使わずにクリアしたステージのボタンの左上に、「MP」に斜線を引いた盾を描く"""
+        left, top = self.MEDAL_MARGIN, self.MEDAL_MARGIN
+        width, height = self.NO_MP_BADGE_WIDTH, self.NO_MP_BADGE_HEIGHT
+        # 上が平らで下がとがった盾 (丸いメダルと形で区別する)
+        shield = [(left, top), (left + width, top), (left + width, top + height * 0.55),
+                  (left + width / 2, top + height), (left, top + height * 0.55)]
+        pygame.draw.polygon(self.surface, self.NO_MP_BADGE_COLOR, shield)
+        pygame.draw.polygon(self.surface, self.NO_MP_BADGE_EDGE_COLOR, shield, 2)
+
+        # 左上から右下への斜線。小さい文字は斜線が重なると読めないので、斜線を先に描いて文字を上に重ねる
+        center = (left + width // 2, top + height * 2 // 5)
+        offset = width * 0.3
+        pygame.draw.line(self.surface, self.NO_MP_BADGE_EDGE_COLOR,
+                         (center[0] - offset, center[1] - offset), (center[0] + offset, center[1] + offset), 3)
+        self.surface.blit(self.no_mp_badge_label, self.no_mp_badge_label.get_rect(center=center))
 
     def _render_fitting(self, text: str, font_size: int, color) -> pygame.Surface:
         """ボタン幅に収まらない場合 (ステージ番号が2桁、説明が長いなど) は、収まるまでフォントを小さくして描画する"""

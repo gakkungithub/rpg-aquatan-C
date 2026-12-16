@@ -53,7 +53,7 @@ APP_VERSION=0.1.0 ./scripts/build_app.sh
 
 アプリの動作は開発時と次の点が異なります (`app_paths.py`、`simple.py` を参照)。
 
-- 書き込むデータ (`mapdata/`、`score.json`、`foot_print.csv`、デバッグ対象の作業フォルダ `work/`) は `~/Library/Application Support/CProgrammingDungeon/` に置く
+- 書き込むデータ (`mapdata/`、`achievement.json`、`foot_print.csv`、デバッグ対象の作業フォルダ `work/`) は `~/Library/Application Support/CProgrammingDungeon/` に置く
 - C の解析はビルド時に済ませ、プレイ時は解析結果から部屋の配置 (`BitMapGenerator`) だけをゲームのプロセス内で生成する。遊ぶたびに異なるマップになり、カラーユニバーサルデザインもこの段階で反映する
 - 開発時だけ生成するもの: フローチャートの画像 `fc_<stage>.png`、マップの画像 `bm_<stage>.png` (確認用)。アプリは `<stage>.dot` と解析結果を同梱するが、これらの画像は作らない
 - LLDB サーバは Apple の LLDB で動かす。Xcode Command Line Tools がない場合はステージ選択画面に導入方法を表示する

@@ -19,7 +19,7 @@
 - 実行時に呼び出される外部ツール: `clang-format`、`gcc`、`dot`(graphviz)。
 - Python の依存パッケージは `requirements.txt` で固定している。import 時の `import_lib.ensure_package(...)` による自動インストールも残っている。
 - 配布版の macOS アプリは `scripts/build_app.sh` で作る (`scripts/prebuild_maps.py` で C の解析だけを事前に行い、`packaging/CProgrammingDungeon.spec` で PyInstaller を実行)。詳細は INSTALL.md。
-- ファイルの場所は `app_paths.py` で決める。素材は `resource_path()`(アプリでは展開先)、書き込むデータ(`DATA_DIR` = `mapdata/`、`score.json`、`foot_print.csv`、デバッグ対象の作業フォルダ `DEBUGGEE_WORK_DIR`)は開発時はリポジトリ直下と `debugger-C/`、アプリでは `~/Library/Application Support/CProgrammingDungeon/`。起動フォルダからの相対パスでファイルを読み書きしないこと。サーバとマップ生成部はマップデータの場所を環境変数 `RPG_DATA_DIR` で受け取る。
+- ファイルの場所は `app_paths.py` で決める。素材は `resource_path()`(アプリでは展開先)、書き込むデータ(`DATA_DIR` = `mapdata/`、`achievement.json`、`foot_print.csv`、デバッグ対象の作業フォルダ `DEBUGGEE_WORK_DIR`)は開発時はリポジトリ直下と `debugger-C/`、アプリでは `~/Library/Application Support/CProgrammingDungeon/`。起動フォルダからの相対パスでファイルを読み書きしないこと。サーバとマップ生成部はマップデータの場所を環境変数 `RPG_DATA_DIR` で受け取る。
 - `resource_path("prebuilt_mapdata")` があるとき(アプリ)は、同梱の解析結果(`<stage>.dot`、`<stage>_parsed.pickle`)をコピーし、部屋の配置だけをゲームのプロセス内で生成する(`prepare_prebuilt_mapdata` → `generate_map_layout`。アプリの `sys.executable` はアプリ本体なので c-flowchart.py を別プロセスで動かせない)。マップ生成部の `sys.exit` は `MapPreparationError` に変換してステージ選択画面に表示する。アプリでは確認用画像 `fc_*.png` / `bm_*.png` を作らない。
 - マップ生成部は scipy を使わない(畳み込みと膨張処理は `generate_bit_map.py` の numpy 実装)。matplotlib は開発時の `bm_*.png` の出力にだけ使い、必要になったときに import する。
 - テストスイートと lint 設定は存在しない。
@@ -66,4 +66,4 @@ cd mapdata_generator && ../.venv/bin/python c-flowchart.py -p 04_conditional_bra
 
 - `mapdata_for_distribute/` がステージの管理対象のソース(ステージごとに `<stage>.c` を含むディレクトリ)。`mapdata/` は作業用コピーで gitignore 対象のため、ステージの C ソースの変更は `mapdata_for_distribute/` に対して行う必要がある。
 - 元のあくあたんエンジン由来の Raspberry Pi(フレームバッファ)対応・マップエディタ・シェルスクリプトは削除済み。`INSTALL.md` は現在の macOS 向けセットアップ手順。
-- `score.json`(ステージクリア記録)と `foot_print.csv` は実行時に書き込まれる。
+- `achievement.json`(ステージクリア記録)と `foot_print.csv` は実行時に書き込まれる。`achievement.json` はステージ名ごとの `StageAchievement`(`score`: 最後にクリアしたときの点数で上書きする、`no_mp_clear`: MP を使わずにクリアしたか。一度 true になったら戻さない)で、ゴール後に `record_goal` が一時ファイルに書いてから置き換える。`achievement.json` がないときは、以前の `score.json`(点数)と `no_mp_clear.json`(MP を使わずにクリアしたステージ名の一覧)から引き継ぐ(`load_achievements`。古いファイルは書き換えも削除もしない)。ステージ選択画面のボタンには、満点なら右上に金色のメダル、`no_mp_clear` なら左上に「MP」に斜線を引いた青い盾を描く(`StageButton`)。MP はヒントにしか使わず巻き戻しでも戻らないので、ゴール時に `INITIAL_MP` のままなら MP を使わずにクリアしたとみなす。

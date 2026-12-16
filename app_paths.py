@@ -13,7 +13,7 @@ IS_FROZEN = bool(getattr(sys, "frozen", False))
 # 素材 (画像・フォント・音・事前生成マップ・サーバのソース)
 RESOURCE_DIR = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
 
-# 書き込むデータ (mapdata・score.json・foot_print.csv)
+# 書き込むデータ (mapdata・achievement.json・foot_print.csv)
 USER_DATA_DIR = (os.path.join(os.path.expanduser("~/Library/Application Support"), APP_NAME)
                  if IS_FROZEN else RESOURCE_DIR)
 
