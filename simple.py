@@ -30,6 +30,7 @@ from pygame.locals import *
 from rpg_aquatan_utils.types.expr_descriptions import *
 from rpg_aquatan_utils.types.execution_info import *
 from rpg_aquatan_utils.types.json_data_type import *
+from rpg_aquatan_utils.types.level_settings import LEVEL_SETTINGS, MAX_LEVEL, MIN_LEVEL, LevelSettings
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 # 書き込むデータの場所は app_paths で決める (配布版のアプリでは ~/Library/Application Support/ 以下)
@@ -84,6 +85,17 @@ mouse_down = False
 # 操作方法 ("keyboard": キーボード・マウス、"touch": タッチ)。ステージ選択画面で選び、ステージ中は変えられない
 # タッチを選ぶと画面上の矢印ボタンなどを表示し、キーボード・マウスを選ぶと表示しない (どちらでもキーとクリックは受け付ける)
 INPUT_MODE = "keyboard"
+# 遊んでいるステージのレベル (ステージ選択画面で選んだレベル。チュートリアルは常に MIN_LEVEL)
+GAME_LEVEL = MIN_LEVEL
+
+
+def level_settings() -> LevelSettings:
+    return LEVEL_SETTINGS[GAME_LEVEL]
+
+
+def hp_warning_threshold() -> int:
+    """HPの警告を出し始めるHP (このHP以下で警告する)"""
+    return max(level_settings()["initial_hp"] * HP_WARNING_PERCENT // 100, DAMAGE_AMOUNT)
 
 LONGPRESS_EVENT = pygame.USEREVENT + 1
 # 矢印キー・WASDキーまたは矢印ボタンをこの時間(ミリ秒)押し続けるとダッシュになる
@@ -114,8 +126,12 @@ def held_move_key_direction(allow_letter_keys: bool) -> str | None:
 WHEEL_SCROLL_PIXELS = 45
 # 次に取るべき行動のヒントを得るのに消費するMP
 HINT_MP_COST = 1
-# ステージ開始時のMP。MPはヒントにしか使わず巻き戻しでも戻らないので、ゴール時にこの値のままならMPを使わずにクリアしたことになる
-INITIAL_MP = 20
+# HPの警告 (警告音と画面の赤み) を出し始める、初期HPに対する割合 (%)。ただし、ミス1回で0になるHPでは必ず出す
+HP_WARNING_PERCENT = 30
+# 1回のミスで減るHP
+DAMAGE_AMOUNT = 10
+# 関数をスキップせずに自力で最後まで進めて抜けたとき、ループの1回分を自力で進め終えたときに回復するHP (初期HPを超えては回復しない)
+MANUAL_CLEAR_HEAL_AMOUNT = 10
 # ヒントの対象を照合するときに、分岐の結果と比べるExecutionInfoの項目 (ここにない処理は種類と行番だけで照合する)
 HINT_RESULT_KEYS = {"if": "true_condition_index", "while": "condition", "do_while": "condition", "for": "condition", "switch": "true_case_index"}
 
@@ -267,7 +283,7 @@ def wheel_scroll_amount(event: pygame.event.Event) -> tuple[int, int]:
 
 def main():
     """Main"""
-    global MSGWND, PLAYER, DIMWND, STATUSWND, ITEMWND, ISENGLISH, SMANAGER, cmd, INPUT_MODE
+    global MSGWND, PLAYER, DIMWND, STATUSWND, ITEMWND, ISENGLISH, SMANAGER, cmd, INPUT_MODE, GAME_LEVEL
     global SCR_RECT, SCR_WIDTH, SCR_HEIGHT, MIN_MAP_SIZE, TXTBOX_HEIGHT
 
     app_paths.ensure_user_dirs()
@@ -278,10 +294,11 @@ def main():
     # ゲーム終了後にステージ選択画面へ戻っても、選択中の言語と色覚サポートの設定を維持する
     ISENGLISH = False
     color_support = False
+    game_level = MIN_LEVEL  # ステージ選択画面で選んだレベル
     while True:
         screen = pygame.display.set_mode((SBW_WIDTH, SBW_HEIGHT), DOUBLEBUF | HWSURFACE)
 
-        SBWND = StageButtonWindow(error_message_list, color_support)
+        SBWND = StageButtonWindow(error_message_list, color_support, game_level)
         SBWND.show()
         SBWND.draw(screen)
         pygame.display.update()
@@ -292,6 +309,8 @@ def main():
         sbw_scroll_mouse_pos = None
         mouse_down = False
         scroll_start = False
+        # レベル選択のキャラを動かすため、入力がなくても毎フレーム描き直す
+        stage_select_clock = pygame.time.Clock()
 
         try:
             SMANAGER.play_bgm("stage_button_window", 0.7)
@@ -310,8 +329,6 @@ def main():
                     # エラーダイアログ表示中はダイアログのみ操作可能にし、ステージ選択の入力は受け付けない
                     if SBWND.error_dialog.is_visible:
                         SBWND.error_dialog.handle_event(event)
-                        SBWND.draw(screen)
-                        pygame.display.update()
                         continue
 
                     # 操作方法の選択 (k: キーボード・マウス、t: タッチ)
@@ -320,6 +337,14 @@ def main():
                         if new_input_mode != INPUT_MODE:
                             SMANAGER.play_se("button_io")
                             INPUT_MODE = new_input_mode
+
+                    # レベルの選択 (←/→ キーと a/d キー。Cmd などを押している間は受け付けない)
+                    if (event.type == KEYDOWN and SBWND.is_visible and not (event.mod & (KMOD_META | KMOD_CTRL | KMOD_ALT))
+                            and (level_key_direction := move_key_direction(event.key)) in ("l", "r")):
+                        if SBWND.level_window.change_level(-1 if level_key_direction == "l" else 1):
+                            SMANAGER.play_se("button_io")
+                            game_level = SBWND.level_window.level
+                            SBWND.load_sb()
 
                     # region mouse click event
                     if event.type == pygame.MOUSEBUTTONDOWN:
@@ -338,6 +363,12 @@ def main():
                                 if SBWND.is_clicked(event.pos) == button_name and button_name != f"{INPUT_MODE} mode":
                                     SMANAGER.play_se("button_io")
                                     INPUT_MODE = "keyboard" if button_name == "keyboard mode" else "touch"
+                            elif button_name in ("level left", "level right"):
+                                if (SBWND.is_clicked(event.pos) == button_name
+                                        and SBWND.level_window.change_level(-1 if button_name == "level left" else 1)):
+                                    SMANAGER.play_se("button_io")
+                                    game_level = SBWND.level_window.level
+                                    SBWND.load_sb()
                             elif button_name == "switch_language":
                                 if SBWND.is_clicked(event.pos) == "switch_language":
                                     ISENGLISH = not ISENGLISH
@@ -376,11 +407,15 @@ def main():
                             SBWND.stage_window.scroll(event.pos[0] - sbw_scroll_mouse_pos[0])
                             sbw_scroll_mouse_pos = event.pos
 
-                    SBWND.draw(screen)
-                    pygame.display.update()
+                SBWND.level_window.update()
+                SBWND.draw(screen)
+                pygame.display.update()
+                stage_select_clock.tick(MAX_FRAME_PER_SEC)
         except Exception:
             continue
         # endregion
+
+        GAME_LEVEL = MIN_LEVEL if stage_name in ("tutorial", "tutorial_en") else game_level
 
         # デバッグシステムを動かせるかを先に確かめる (Command Line Tools がないと gcc がインストールを促すダイアログを出すため)
         try:
@@ -437,6 +472,7 @@ def main():
         c_backdoor_code = [lldb_python, resource_path("debugger-C/c-backdoor.py"), "--name", programpath]
         if ISENGLISH:
             c_backdoor_code.append("--english")
+        c_backdoor_code.extend(["--level", str(GAME_LEVEL)])
         server_env = os.environ.copy()
         if lldb_pythonpath:
             server_env["LLDB_PYTHONPATH"] = lldb_pythonpath
@@ -548,6 +584,7 @@ def main():
             clock = pygame.time.Clock()
             PLAYER.fp.write("start," + mapname + "," + str(PLAYER.x)+", " + str(PLAYER.y) + "\n")
             PLAYER.fp.write(f"input_mode,{INPUT_MODE}\n")
+            PLAYER.fp.write(f"level,{GAME_LEVEL}\n")
 
             programCodeWindow_scroll_mouse_pos = None
             itemWindow_scroll_mouse_pos = None
@@ -623,6 +660,10 @@ def main():
                 # 押し続けている矢印ボタンを伝え、長押しでダッシュになるようにする
                 PLAYER.held_move_button = button_name if button_name in ("down", "left", "right", "up") else None
                 PLAYER.is_command_window_open = CMNDWND.is_visible
+
+                # メッセージを出さない処理 (breakのワープなど) で受け取ったボーナスのメッセージは、ここで出す
+                if MSGWND.bonus_messages and not MSGWND.is_visible:
+                    MSGWND.set("")
 
                 # メッセージウィンドウ表示中は更新を中止
                 if not MSGWND.is_visible:
@@ -956,7 +997,7 @@ def main():
                 pygame.display.flip()
 
             if PLAYER.game_status == "goaled" and mapname not in ("tutorial", "tutorial_en"):
-                record_goal(SBWND.achievements, mapname, PLAYER.status["HP"], PLAYER.status["MP"])
+                record_goal(SBWND.achievements, mapname, GAME_LEVEL, PLAYER.status["HP"], PLAYER.status["MP"])
         except (DebuggerError, ConnectionError, TimeoutError) as e:
             traceback.print_exc()
             if isinstance(e, ConnectionError):
@@ -1118,6 +1159,10 @@ class StageAchievement(TypedDict):
     no_mp_clear: bool  # MPを使わずにクリアしたことがあるか (一度 True になったら戻さない)
 
 
+# ステージ名 -> レベル -> クリア記録 (achievement.json ではレベルは文字列のキーになる)
+Achievements = dict[str, dict[int, StageAchievement]]
+
+
 def _read_json(path: str):
     """JSON を読む。ファイルがなければ None を返す"""
     try:
@@ -1127,19 +1172,33 @@ def _read_json(path: str):
         return None
 
 
-def load_achievements() -> dict[str, StageAchievement]:
-    """ステージ名 -> クリア記録 を読む。壊れている場合は ValueError / OSError を送出する"""
+def _is_stage_achievement(record) -> bool:
+    return isinstance(record, dict) and isinstance(record.get("score"), int) and isinstance(record.get("no_mp_clear"), bool)
+
+
+def load_achievements() -> Achievements:
+    """ステージ名 -> レベル -> クリア記録 を読む。壊れている場合は ValueError / OSError を送出する"""
     data = _read_json(ACHIEVEMENT_FILE)
     if data is not None:
         if not isinstance(data, dict):
             raise ValueError(f"{ACHIEVEMENT_FILE}: expected an object, got {type(data).__name__}")
-        for stage, record in data.items():
-            if not (isinstance(record, dict) and isinstance(record.get("score"), int) and isinstance(record.get("no_mp_clear"), bool)):
-                raise ValueError(f"{ACHIEVEMENT_FILE}: invalid record for {stage}: {record!r}")
-        return data
+        achievements: Achievements = {}
+        for stage, records in data.items():
+            # レベルを導入する前の形式 (ステージ名 -> クリア記録) は、レベル1の記録として読む
+            if _is_stage_achievement(records):
+                achievements[stage] = {MIN_LEVEL: records}
+                continue
+            if not isinstance(records, dict):
+                raise ValueError(f"{ACHIEVEMENT_FILE}: invalid records for {stage}: {records!r}")
+            achievements[stage] = {}
+            for level, record in records.items():
+                if not (level.isdigit() and _is_stage_achievement(record)):
+                    raise ValueError(f"{ACHIEVEMENT_FILE}: invalid record for {stage} (level {level}): {record!r}")
+                achievements[stage][int(level)] = record
+        return achievements
 
-    # achievement.json がまだなければ、以前の score.json と no_mp_clear.json から引き継ぐ (どちらもなければ記録なし)
-    achievements: dict[str, StageAchievement] = {}
+    # achievement.json がまだなければ、以前の score.json と no_mp_clear.json からレベル1の記録として引き継ぐ (どちらもなければ記録なし)
+    achievements = {}
     scores = _read_json(LEGACY_SCORE_FILE) or {}
     if not isinstance(scores, dict) or not all(isinstance(score, int) for score in scores.values()):
         raise ValueError(f"{LEGACY_SCORE_FILE}: expected an object of stage names to scores")
@@ -1147,17 +1206,25 @@ def load_achievements() -> dict[str, StageAchievement]:
     if not isinstance(no_mp_clear_stages, list):
         raise ValueError(f"{LEGACY_NO_MP_CLEAR_FILE}: expected a list of stage names")
     for stage in set(scores) | set(no_mp_clear_stages):
-        achievements[stage] = StageAchievement(score=scores.get(stage, 0), no_mp_clear=stage in no_mp_clear_stages)
+        achievements[stage] = {MIN_LEVEL: StageAchievement(score=scores.get(stage, 0), no_mp_clear=stage in no_mp_clear_stages)}
     return achievements
 
 
-def record_goal(achievements: dict[str, StageAchievement], stage: str, hp: int, mp: int):
-    """ゴールしたステージの記録を更新し、achievement.json に保存する"""
-    record = achievements.get(stage, StageAchievement(score=0, no_mp_clear=False))
-    record["score"] = max(hp // 20, 1) if hp > 0 else 0
-    # 点数と違い、一度取ったバッジは後のプレイの結果で消さない
-    record["no_mp_clear"] = record["no_mp_clear"] or (hp > 0 and mp == INITIAL_MP)
-    achievements[stage] = record
+def get_achievement(achievements: Achievements, stage: str, level: int) -> StageAchievement:
+    return achievements.get(stage, {}).get(level, StageAchievement(score=0, no_mp_clear=False))
+
+
+def record_goal(achievements: Achievements, stage: str, level: int, hp: int, mp: int):
+    """ゴールしたステージのそのレベルの記録を更新し、achievement.json に保存する"""
+    settings = LEVEL_SETTINGS[level]
+    record = get_achievement(achievements, stage, level)
+    # 初期HPがレベルで異なるので、初期HPに対する残りHPの割合で点数を決める
+    record["score"] = max(hp * 5 // settings["initial_hp"], 1) if hp > 0 else 0
+    # 点数と違い、一度取ったバッジは後のプレイの結果で消さない。
+    # MPはヒントにしか使わず巻き戻しでも戻らないので、ゴール時に初期値のままならMPを使わずにクリアしたことになる
+    # (初期MPが0のレベルはヒントを使えないので、バッジの対象にしない)
+    record["no_mp_clear"] = record["no_mp_clear"] or (hp > 0 and settings["initial_mp"] > 0 and mp == settings["initial_mp"])
+    achievements.setdefault(stage, {})[level] = record
 
     # 全ステージの記録が1つのファイルにあるので、書き込みの途中で終了しても壊れないよう、一時ファイルに書いてから置き換える
     tmp_path = ACHIEVEMENT_FILE + ".tmp"
@@ -1276,8 +1343,9 @@ class Map:
         if len(PLAYER.codeElementWindow_list):
             PLAYER.codeElementWindow_list[PLAYER.codeElementWindow_index].draw(screen)
 
-        if PLAYER.status["HP"] <= 30:
-            self.red_overlay.fill((255, 0, 0, 110 - PLAYER.status["HP"] * 3))
+        if PLAYER.status["HP"] <= (threshold := hp_warning_threshold()):
+            # 警告を出し始めるHPで薄く、0に近づくほど濃くする
+            self.red_overlay.fill((255, 0, 0, 110 - max(PLAYER.status["HP"], 0) * 90 // threshold))
             screen.blit(self.red_overlay, (0, 0))
 
     def is_movable(self, x: int, y: int):
@@ -1530,7 +1598,7 @@ class Player(Character):
         self.damage_motion: list[int] = []
         self.waitingMove = None
         self.move_history: list[PlayerFuncHistory] = []
-        self.status = PlayerStatus(HP = 100, MP = INITIAL_MP, ATK = 10, DEF = 10, AGI = 8)
+        self.status = PlayerStatus(HP = level_settings()["initial_hp"], MP = level_settings()["initial_mp"], ATK = 10, DEF = 10, AGI = 8)
         self.itembag = ItemBag()
         self.common_itembag = ItemBag()
         self.sender : EventSender = sender
@@ -1559,6 +1627,8 @@ class Player(Character):
         self.address_to_size = {}
         self.func: str | None = None
         self.helps_aquired: list[tuple[int, int]] = []
+        # 自力で進めたボーナスを受け取った関数・ループ (同じ関数・ループでは1回のステージに1度だけ。巻き戻しでも戻さない)
+        self.manual_clear_bonus_keys: set[tuple[str, str, int]] = set()
         self.is_foot_action_valid: bool = False
         self.is_foward_action_valid: bool = False
         self.log_lists: list[list[str]] = []
@@ -1942,7 +2012,8 @@ class Player(Character):
                     変数の値が更新されたかどうかのクイズを設定する。選択は共通して「はい」、「いいえ」のみなので、これだけ渡しておく。
                     その上で、クイズを出す変数をMSGWNDに登録しておく。
                     '''
-                    MSGWND.var_quiz_list = random.sample(var_quiz_list, math.ceil(len(var_quiz_list)/2))
+                    quiz_count = min(len(var_quiz_list), math.ceil(len(var_quiz_list)/2) + level_settings()["extra_var_quiz_count"])
+                    MSGWND.var_quiz_list = random.sample(var_quiz_list, quiz_count)
                     MSGWND.set("Variable QUIZ!!" if ISENGLISH else "変数クイズ !!", (["Yes", "No"] if ISENGLISH else ["はい", "いいえ"], 'var_quiz'))
                 else:
                     # とりあえずprintfであるかどうかに関わらず同じメッセージを入れる
@@ -2327,15 +2398,50 @@ class Player(Character):
 
         self.log_lists.insert(0, next_log_list)
 
-    def damage(self, amount: int = 10):
+    def apply_manual_clear_bonuses(self, manual_clears: list[ManualClearInfo]):
+        """自力で最後まで進めて抜けた関数と、自力で1回分を進め終えたループのボーナスとしてHPを回復し、メッセージを出す"""
+        for manual_clear in manual_clears:
+            # 関数は再帰でも1度だけにするため、行は見ない
+            key = (manual_clear["kind"], manual_clear["func"], manual_clear["line"] if manual_clear["kind"] == "loop" else 0)
+            if key in self.manual_clear_bonus_keys:
+                continue
+            self.manual_clear_bonus_keys.add(key)
+
+            if manual_clear["kind"] == "function":
+                cleared = (f"You got out of function \"{manual_clear['func']}\" by yourself !!" if ISENGLISH
+                           else f"関数 {manual_clear['func']} を自力で抜け出しました!!")
+            else:
+                loop_type = manual_clear["loop_type"].replace("_", "-")
+                cleared = (f"You went through one iteration of the {loop_type} loop of line {manual_clear['line']} by yourself !!" if ISENGLISH
+                           else f"{manual_clear['line']}行目の{loop_type}文の1回分を自力で進めました!!")
+
+            # HPが満タンで回復しなかったときは、メッセージを出さない (ログには残す)
+            if (healed := self.heal(MANUAL_CLEAR_HEAL_AMOUNT)) > 0:
+                bonus = f"Bonus: HP +{healed} !!" if ISENGLISH else f"ボーナスでHPが{healed}回復しました!!"
+                MSGWND.bonus_messages.append(f"{cleared}\n{bonus}")
+            self.add_log(f"{cleared} (HP +{healed})")
+            self.fp.write(f"manual_clear, {manual_clear['kind']}, {manual_clear['func']}, {manual_clear['line']}, {healed}\n")
+
+    def heal(self, amount: int) -> int:
+        """HPを初期HPまでの範囲で回復し、回復した量を返す"""
+        previous_hp = self.status["HP"]
+        if previous_hp <= 0:
+            return 0
+        self.status["HP"] = min(previous_hp + amount, level_settings()["initial_hp"])
+        if previous_hp <= hp_warning_threshold() < self.status["HP"]:
+            SMANAGER.stop_se("hp_warning")
+        return self.status["HP"] - previous_hp
+
+    def damage(self, amount: int = DAMAGE_AMOUNT):
         SMANAGER.play_se("incorrect_action")
+        previous_hp = self.status["HP"]
         self.status["HP"] -= amount
         self.damage_label = f"-{amount}"
         self.damage_motion = [2,2,2,-2,-2,-2,0]
-        if self.status["HP"] == 30:
-            SMANAGER.play_se_loop("hp_warning")
-        elif self.status["HP"] == 0:
+        if self.status["HP"] <= 0:
             SMANAGER.stop_se("hp_warning")
+        elif self.status["HP"] <= hp_warning_threshold() < previous_hp:
+            SMANAGER.play_se_loop("hp_warning")
 
 
 class Window:
@@ -2638,6 +2744,8 @@ class MessageWindow(Window):
         self.file_message = ""
         self.memory_message = ""
         self.str_messages: list[str] = []
+        # 自力で関数・ループを抜けたボーナスと、ワープ装置が直ったことのメッセージ (処理のメッセージの後に出す)
+        self.bonus_messages: list[str] = []
 
         self.var_quiz_list: list[tuple[tuple[str, ...], bool]] = []
         self.var_quiz_answer = True
@@ -2645,7 +2753,7 @@ class MessageWindow(Window):
     def set(self, base_message: str, choice_message_info: tuple[list[str],str] | None = None):
         """メッセージをセットしてウィンドウを画面に表示する"""
         message_list: list[str] = []
-        if base_message or len(self.new_std_messages) or len(self.str_messages) or len(self.file_message) or len(self.memory_message):
+        if base_message or len(self.new_std_messages) or len(self.str_messages) or len(self.file_message) or len(self.memory_message) or len(self.bonus_messages):
             SMANAGER.play_se("message_window")
             if len(self.new_std_messages):
                 message_list.append("\n".join(["Output:" if ISENGLISH else "コンソール出力:", *self.new_std_messages]))
@@ -2653,6 +2761,10 @@ class MessageWindow(Window):
             if len(self.str_messages):
                 message_list.append("\n".join(self.str_messages))
                 self.str_messages = []
+            # 選択肢のある質問 (スキップするかなど) では、ボーナスのメッセージを質問より前に出す
+            if len(self.bonus_messages) and choice_message_info is not None:
+                message_list.extend(self.bonus_messages)
+                self.bonus_messages = []
             if len(base_message):
                 message_list.append(base_message)
             if len(self.file_message):
@@ -2661,6 +2773,9 @@ class MessageWindow(Window):
             if len(self.memory_message):
                 message_list.append(self.memory_message)
                 self.memory_message = ""
+            if len(self.bonus_messages):
+                message_list.extend(self.bonus_messages)
+                self.bonus_messages = []
 
         if choice_message_info is not None:
             # 選択肢を選ぶコメントウィンドウが表示されている時は要素ウィンドウを表示させない (画面全体がごちゃごちゃするのを防ぐため)
@@ -2824,6 +2939,18 @@ class MessageWindow(Window):
             return
 
         self.pending_skip_type = None
+
+        # ループを飛ばすのが止まった (スキップの失敗、または「スキップしない」でランダムな繰り返しまで飛んだ)。
+        # 次の繰り返しを条件の確認からプレイヤーに進めさせる
+        if skip_result.get("loop_skip_stopped"):
+            self.move_player_to_loop_condition(skip_result["line"], fieldmap)
+            stop_kind = "loop_jumped" if skip_result.get("loop_jumped") else "loop_skip_stopped"
+            PLAYER.fp.write(f"{stop_kind}, {fieldmap.name},{PLAYER.x}, {PLAYER.y}\n")
+            self.set(skip_result["message"])
+            PLAYER.remove_all_itemvalue_comment()
+            PLAYER.update_item_values(skip_result["items"])
+            return
+
         if is_resumed:
             DIMWND.show(200, "skip")
 
@@ -2884,40 +3011,67 @@ class MessageWindow(Window):
         PLAYER.update_item_values(skip_result["items"])
         PLAYER.append_analyzed_func_state(skip_result["return_value"])
 
+    def move_player_to_loop_condition(self, line: int, fieldmap: Map):
+        """ループのスキップが止まったときに、プレイヤーが次の繰り返しの条件 (真) を確認できる位置にいるようにする
+
+        条件がキャラ (while・for) ならプレイヤーはスキップを選んだときのままその前にいる。
+        do-whileの条件 (真) は床のイベントで、踏むとループの先頭へワープ済みなので、そのイベントの隣に移す
+        """
+        if any(isinstance(chara, CharaCheckCondition) and chara.execution_info["line"] == line and chara.execution_info.get("condition") is True
+               for chara in fieldmap.charas):
+            return
+        for event in fieldmap.events:
+            if not (isinstance(event, MoveEvent) and (execution_info := event.execution_info)
+                    and execution_info["line"] == line and execution_info.get("condition") is True):
+                continue
+            for dx, dy in DIRECTION_DELTA.values():
+                x, y = event.x + dx, event.y + dy
+                if fieldmap.is_movable(x, y) and fieldmap.get_event(x, y) is None:
+                    fieldmap.warp_player(fieldmap.name, x, y)
+                    return
+        print(f"no position to check the condition of the loop of line {line} is found")
+
+    def warp_into_checking_function(self, fieldmap: Map, message: str | None = None):
+        """スキップしない関数 (確認中の関数) の処理へ遷移する
+
+        message: 遷移の後に、サーバからの遷移のメッセージの代わりに出すメッセージ (スキップを拒否されたとき)
+        """
+        if len(PLAYER.checking_func) == 0:
+            sys.exit("checking func info is not found")
+        self.sender.send_event(Game2DebuggerEvent(skip = False, func_warp = PLAYER.checking_func[-1][1]))
+        skip_result = self.sender.receive_json()
+        next_func = skip_result["next_func"]
+        PLAYER.add_log(f"Moved to function \"{next_func["name"]}\"" if ISENGLISH else f"関数 「{next_func["name"]}」 に遷移")
+        PLAYER.add_local_item_layer(items_from(next_func["items"]))
+        self.set(skip_result['message'] if message is None else message)
+        # 今は一つのファイルだけに対応しているので、マップ名は現在のマップと同じ
+        PLAYER.move_history.append(PlayerFuncHistory(mapname = fieldmap.name, x = PLAYER.x, y = PLAYER.y, line = skip_result["from_line"], func = PLAYER.func))
+        PLAYER.func = next_func["name"]
+        DIMWND.show(200, 'warp')
+        fieldmap.warp_player(fieldmap.name, next_func["x"], next_func["y"])
+        PLAYER.fp.write(f"jump, {fieldmap.name},{PLAYER.x}, {PLAYER.y}\n")
+
     def next(self, fieldmap: Map):
         # メッセージを先に進める。ただし、選択メッセージの場合、全てのメッセージが表示されるまで次には行けないようにする (暴発阻止のため)
         if self.choice_messages and self.hide_flag:
             if self.choice_type == "loop_skip":
-                if self.choice_messages[self.selecting_choice_index] in ("はい", "Yes"):
-                    DIMWND.show(200, "skip")
-                    self.sender.send_event(Game2DebuggerEvent(skip = True))
-                    self.handle_skip_result("loop_skip", self.sender.receive_json(), fieldmap)
-                else:
-                    self.sender.send_event(Game2DebuggerEvent(skip = False))
-                    skip_result = self.sender.receive_json()
-                    if isinstance(chara := fieldmap.get_chara(*PLAYER.facing_pos()), CharaCheckCondition):
-                        PLAYER.ccchara = chara.set_checked()
-                    self.set(skip_result['message'])
+                # 「スキップしない」でも、ワープ装置の暴走でランダムな繰り返しまで飛ぶので、スキップと同じ形の応答を受け取る
+                DIMWND.show(200, "skip")
+                self.sender.send_event(Game2DebuggerEvent(skip = self.choice_messages[self.selecting_choice_index] in ("はい", "Yes")))
+                self.handle_skip_result("loop_skip", self.sender.receive_json(), fieldmap)
             elif self.choice_type == "func_skip":
                 if self.choice_messages[self.selecting_choice_index] in ("はい", "Yes"):
                     self.sender.send_event(Game2DebuggerEvent(skip = True))
-                    DIMWND.show(200, "skip")
-                    self.handle_skip_result("func_skip", self.sender.receive_json(), fieldmap)
-                else:
-                    if len(PLAYER.checking_func) == 0:
-                        sys.exit("checking func info is not found")
-                    self.sender.send_event(Game2DebuggerEvent(skip = False, func_warp = PLAYER.checking_func[-1][1]))
                     skip_result = self.sender.receive_json()
-                    next_func = skip_result["next_func"]
-                    PLAYER.add_log(f"Moved to function \"{next_func["name"]}\"" if ISENGLISH else f"関数 「{next_func["name"]}」 に遷移")
-                    PLAYER.add_local_item_layer(items_from(next_func["items"]))
-                    self.set(skip_result['message'])
-                    # 今は一つのファイルだけに対応しているので、マップ名は現在のマップと同じ
-                    PLAYER.move_history.append(PlayerFuncHistory(mapname = fieldmap.name, x = PLAYER.x, y = PLAYER.y, line = skip_result["from_line"], func = PLAYER.func))
-                    PLAYER.func = next_func["name"]
-                    DIMWND.show(200, 'warp')
-                    fieldmap.warp_player(fieldmap.name, next_func["x"], next_func["y"])
-                    PLAYER.fp.write(f"jump, {fieldmap.name},{PLAYER.x}, {PLAYER.y}\n")
+                    if skip_result.get("func_skip_refused"):
+                        # レベルによりスキップを拒否された (ワープ装置が壊れた) ので、すぐに関数へ遷移し、遷移の後に拒否のメッセージを出す
+                        PLAYER.fp.write(f"func_skip_refused, {fieldmap.name},{PLAYER.x}, {PLAYER.y}\n")
+                        self.warp_into_checking_function(fieldmap, skip_result["message"])
+                    else:
+                        DIMWND.show(200, "skip")
+                        self.handle_skip_result("func_skip", skip_result, fieldmap)
+                else:
+                    self.warp_into_checking_function(fieldmap)
             elif self.choice_type == 'var_quiz':
                 # 選んだ答えがクイズの答え(値が変わったか)と一致すれば正解、そうでなければダメージを与える
                 if self.choice_messages[self.selecting_choice_index] in ("はい", "Yes"):
@@ -3603,7 +3757,7 @@ class StatusWindow(Window):
         self.surface.blit(surf, (x, y+(self.font_size+2)-rect[3]))
 
     def draw_status(self,x,y,label):
-        color = self.RED if label == "HP" and self.player.status["HP"] <= 30 else self.WHITE
+        color = self.RED if label == "HP" and self.player.status["HP"] <= hp_warning_threshold() else self.WHITE
         self.draw_string(x, y, label, color)
         self.draw_string(x+40, y, f"{self.player.status[label]:>5}", color)
 
@@ -4652,8 +4806,9 @@ class StageButtonWindow:
     # 選択中の操作方法のボタンは明るく、選択していない方は暗く表示する
     INPUT_MODE_SELECTED_COLORS = ((255, 255, 255), (0, 0, 0))  # (背景色, 文字色)
     INPUT_MODE_UNSELECTED_COLORS = ((60, 60, 60), (150, 150, 150))
+    LEVEL_WINDOW_GAP = 5  # レベル選択ウィンドウと、上の音量調整ウィンドウ・下のステージウィンドウとの間隔
 
-    def __init__(self, error_message_list: list[str], color_support: bool):
+    def __init__(self, error_message_list: list[str], color_support: bool, level: int):
         self.font = pygame.freetype.Font(resource_path(FONT_DIR + FONT_NAME), self.FONT_SIZE)
 
         self.rect = pygame.Rect(0, 0, SBW_WIDTH , SBW_HEIGHT)
@@ -4681,6 +4836,12 @@ class StageButtonWindow:
         side_margin = SBW_WIDTH - (self.sm_window.x + self.sm_window.width)
         self.stage_window = StageSelectWindow(side_margin, self.header_bottom + self.HEADER_TO_STAGE_WINDOW_GAP, SBW_WIDTH - side_margin * 2)
         self.stage_window.show()
+        # レベル選択は音量調整ウィンドウの下、見出しの右の空きに置く (見出しとステージウィンドウの位置は変えない)
+        level_window_top = self.sm_window.y + self.sm_window.height + self.LEVEL_WINDOW_GAP
+        self.level_window = LevelSelectWindow(
+            pygame.Rect(self.sm_window.x, level_window_top, self.sm_window.width,
+                        self.stage_window.y - self.LEVEL_WINDOW_GAP - level_window_top),
+            level)
 
         # achievement.json は git 管理対象外のため、clone 直後などファイルがない場合は記録なしとして扱う (クリア時に作成される)
         try:
@@ -4707,7 +4868,7 @@ class StageButtonWindow:
     def load_sb(self):
         explanations = self.code_explanations_en if ISENGLISH else self.code_explanations
         self.stage_window.set_buttons([
-            StageButton(code_name, explanations[i], i, self.achievements.get(code_name, StageAchievement(score=0, no_mp_clear=False)), self.stage_window.button_size)
+            StageButton(code_name, explanations[i], i, get_achievement(self.achievements, code_name, self.level_window.level), self.stage_window.button_size)
             for i, code_name in enumerate(self.code_names)
         ])
 
@@ -4760,6 +4921,7 @@ class StageButtonWindow:
         self.mini_button_font.size = self.MINI_BUTTON_FONT_SIZE
 
         self.sm_window.draw(screen)
+        self.level_window.draw(screen)
 
         # エラーダイアログは最前面に描画する
         self.error_dialog.draw(screen)
@@ -4802,8 +4964,117 @@ class StageButtonWindow:
         for input_mode, rect in self.input_mode_button_rects.items():
             if rect.collidepoint(pos):
                 return f"{input_mode} mode"
+        if (level_button_name := self.level_window.clicked_button_name(pos)) is not None:
+            return level_button_name
 
         return self.sm_window.scroll_knob(pos)
+
+
+class LevelSelectWindow(Window):
+    """ゲームのレベルを選ぶウィンドウ
+
+    レベルの範囲は level_settings の MIN_LEVEL 〜 MAX_LEVEL。直線の下にレベルの数値を等間隔に並べ、選択中のレベルの上にキャラを立たせる。
+    左右の矢印でレベルを変えると、キャラがゲーム内と同じアニメーションで次のレベルの上まで歩く。
+    """
+    DRAW_BORDER = False
+    CHARA_NAME = "15070"
+    LEVEL_SPACING = 32  # 隣り合うレベルの間隔 (キャラの移動速度で割り切れる値にする)
+    ARROW_SIZE = 20
+    ARROW_TO_LINE_GAP = 6
+    CHARA_TOP = 2
+    LINE_WIDTH = 2
+    LINE_TO_NUMBER_GAP = 4
+    NUMBER_FONT_SIZE = 14
+    LINE_COLOR = Color(255, 255, 255, 255)
+    NUMBER_COLOR = Color(255, 255, 255, 255)
+    SELECTED_NUMBER_COLOR = Color(255, 255, 0, 255)
+    DISABLED_ARROW_ALPHA = 80  # これ以上進めない向きの矢印は薄く描く
+    speed = Character.speed
+    animcycle = Character.animcycle
+
+    def __init__(self, rect: pygame.Rect, level: int):
+        Window.__init__(self, rect, self.NUMBER_FONT_SIZE)
+        self.level = min(max(level, MIN_LEVEL), MAX_LEVEL)
+        # ステージ選択画面ではまだ load_charachips() が呼ばれていないので、このキャラの画像だけを読み込む
+        self.images = split_image(load_image("charachip", f"{self.CHARA_NAME}.png", TRANS_COLOR))
+
+        level_count = MAX_LEVEL - MIN_LEVEL + 1
+        line_length = self.LEVEL_SPACING * level_count
+        self.line_left = (self.width - line_length) // 2
+        self.line_right = self.line_left + line_length
+        self.line_y = self.CHARA_TOP + GS + self.LINE_WIDTH
+        self.number_top = self.line_y + self.LINE_WIDTH + self.LINE_TO_NUMBER_GAP
+
+        arrow_top = self.y + self.line_y - self.ARROW_SIZE // 2
+        self.arrow_buttons = {
+            "left": Button("arrow.png", self.x + self.line_left - self.ARROW_TO_LINE_GAP - self.ARROW_SIZE, arrow_top, 180, "level left", self.ARROW_SIZE),
+            "right": Button("arrow.png", self.x + self.line_right + self.ARROW_TO_LINE_GAP, arrow_top, 0, "level right", self.ARROW_SIZE),
+        }
+        self.disabled_arrow_images = {}
+        for direction, button in self.arrow_buttons.items():
+            image = button.button_image.copy()
+            image.fill((255, 255, 255, self.DISABLED_ARROW_ALPHA), special_flags=BLEND_RGBA_MULT)
+            self.disabled_arrow_images[direction] = image
+
+        self.direction: Literal[0, 1, 2, 3] = DOWN
+        self.frame = 0
+        self.chara_x = self._chara_x_of(self.level)
+        self.image = self.images[0]
+        self.is_visible = True
+
+    def _number_center_x(self, level: int) -> int:
+        return self.line_left + self.LEVEL_SPACING * (level - MIN_LEVEL) + self.LEVEL_SPACING // 2
+
+    def _chara_x_of(self, level: int) -> int:
+        return self._number_center_x(level) - GS // 2
+
+    @property
+    def is_moving(self) -> bool:
+        return self.chara_x != self._chara_x_of(self.level)
+
+    def change_level(self, step: Literal[-1, 1]) -> bool:
+        """レベルを1つ変えてキャラを歩かせ、変えられたかを返す (歩いている間と端では変えない)"""
+        new_level = self.level + step
+        if self.is_moving or not MIN_LEVEL <= new_level <= MAX_LEVEL:
+            return False
+        self.level = new_level
+        self.direction = RIGHT if step > 0 else LEFT
+        return True
+
+    def update(self):
+        """キャラを目標の位置へ近づけ、ゲーム内の Character.update と同じ規則で絵を切り替える"""
+        target_x = self._chara_x_of(self.level)
+        if self.chara_x < target_x:
+            self.chara_x = min(self.chara_x + self.speed, target_x)
+        elif self.chara_x > target_x:
+            self.chara_x = max(self.chara_x - self.speed, target_x)
+        self.frame += 1
+        self.image = self.images[self.direction * 4 + (self.frame // self.animcycle % 4)]
+
+    def draw(self, screen: pygame.Surface):
+        if not self.is_visible:
+            return
+
+        Window.draw(self)
+        self.surface.blit(self.image, (self.chara_x, self.CHARA_TOP))
+        pygame.draw.line(self.surface, self.LINE_COLOR, (self.line_left, self.line_y), (self.line_right, self.line_y), self.LINE_WIDTH)
+        for level in range(MIN_LEVEL, MAX_LEVEL + 1):
+            color = self.SELECTED_NUMBER_COLOR if level == self.level else self.NUMBER_COLOR
+            number_surf, _ = self.font.render(str(level), color)
+            self.surface.blit(number_surf, number_surf.get_rect(centerx=self._number_center_x(level), top=self.number_top))
+        Window.blit(self, screen)
+
+        for direction, button in self.arrow_buttons.items():
+            can_move = self.level > MIN_LEVEL if direction == "left" else self.level < MAX_LEVEL
+            if can_move:
+                button.draw(screen)
+            else:
+                screen.blit(self.disabled_arrow_images[direction], button.rect)
+
+    def clicked_button_name(self, pos: tuple[int, int]) -> str | None:
+        if not self.is_visible:
+            return None
+        return next((name for button in self.arrow_buttons.values() if (name := button.get_clicked_button_name(pos))), None)
 
 
 class StageSelectWindow(ScrollableWindow):
@@ -5739,10 +6010,15 @@ class EventSender:
                     )
 
                     # スキップ中の状態には巻き戻せないようにする
-                    if "loop_skip" in msg or "func_skip_index" in msg or msg["status"] == "stdin_request":
+                    if "loop_skip" in msg or "func_skip_index" in msg or "func_skip_refused" in msg or msg["status"] == "stdin_request":
                         self.programCodeWindow.history_index_not_allowed_chosen_list.append(len(self.programCodeWindow.history))
 
                     PLAYER.toggle_analyzed_comments(False, msg.get("analyzed_comments"))
+
+                    if (manual_clears := msg.get("manual_clears")):
+                        PLAYER.apply_manual_clear_bonuses(manual_clears)
+                    if msg.get("warp_device_fixed"):
+                        MSGWND.bonus_messages.append("The warp device is fixed !!" if ISENGLISH else "ワープ装置が直りました!!")
 
                 if "line" in msg:
                     self.programCodeWindow.update_code_line(msg["line"])

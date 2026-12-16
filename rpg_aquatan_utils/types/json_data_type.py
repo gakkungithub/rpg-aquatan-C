@@ -137,7 +137,17 @@ class Debugger2GameEvent(TypedDict):
     item: NotRequired[DeclaredVariableInfo]
     func: NotRequired[str]
     func_skip_index: NotRequired[int]
+    # レベルにより関数のスキップを拒否したことを示す (ゲームはすぐにskip=Falseとfunc_warpを送って関数へ遷移し、遷移の後にmessageを出す)
+    func_skip_refused: NotRequired[Literal[True]]
     loop_skip: NotRequired[Literal[True]]
+    # ループを飛ばすのを止めたことを示す (次の繰り返しの1回分をプレイヤーが条件の確認から進める)
+    loop_skip_stopped: NotRequired[Literal[True]]
+    # loop_skip_stoppedのうち、「スキップしない」を選んでランダムな繰り返しまで飛ばしたもの (ほかはレベルによるスキップの失敗)
+    loop_jumped: NotRequired[Literal[True]]
+    # この応答の処理で、自力で最後まで進めて抜けた関数と、自力で1回分を進め終えたループ (ゲームはHPを回復するボーナスを与える)
+    manual_clears: NotRequired[list[ManualClearInfo]]
+    # この応答の処理で、ワープ装置が壊れた場所 (拒否された関数、失敗したループの1回分) を全て自力で抜けた (直ったことを伝える)
+    warp_device_fixed: NotRequired[Literal[True]]
     break_line_after_loop_skip: NotRequired[int]
     return_line_after_loop_skip: NotRequired[int]
     skipped_function_list: NotRequired[list[list[str]] | None]
@@ -154,6 +164,12 @@ class Debugger2GameEvent(TypedDict):
     removed: list[VariableDeclarationInfo]
     analyzed_comments: AnalyzedComments | None
     hint: NotRequired[NextActionHint]
+
+class ManualClearInfo(TypedDict):
+    kind: Literal["function", "loop"]
+    func: str  # 関数名 (ループならループのある関数)
+    line: int  # ループの先頭の行 (関数では0)
+    loop_type: str  # ループの種類 (while / do_while / for。関数では空)
 
 class DeclaredVariableInfo(TypedDict):
     name: str

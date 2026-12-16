@@ -23,6 +23,7 @@ sys.path.append(os.path.dirname(os.path.dirname(__file__)))
 from rpg_aquatan_utils.types.expr_descriptions import *
 from rpg_aquatan_utils.types.execution_info import *
 from rpg_aquatan_utils.types.json_data_type import *
+from rpg_aquatan_utils.types.level_settings import LEVEL_SETTINGS, MAX_LEVEL, MIN_LEVEL, loop_jump_stop_rate, loop_skip_stop_rate, skip_stop_rate
 from rpg_aquatan_utils.types.map_data_generator import ErrorMsgExit, format_error_msg, set_error_msg_language
 
 # break pointを打ってスキップすることも考えられる
@@ -38,6 +39,14 @@ class LoopLineInfo(TypedDict):
     type: Literal["while", "do_while", "for"]
     top_edge: int
     bottom_edge: int
+    func: str
+    iteration: int  # 今が何回目の繰り返しか (条件が真になるたびに数える)
+    skip_stop_count: int  # このループ文の実行で、レベルによりスキップを止めた(失敗させた)回数
+    # スキップが止まった後の、プレイヤーが自力で進める1回分の状態
+    # "": なし、"waiting_check": 止まった直後で、プレイヤーが条件を確認するのを待っている、"iterating": 1回分を進めている
+    manual_phase: Literal["", "waiting_check", "iterating"]
+    # 進めている1回分が、スキップの失敗 (ワープ装置が壊れた) によるものか
+    is_warp_broken_here: bool
 
 # region LLDBのラッパーメソッド
 # region 計算式の文字列から値を取得するメソッド
@@ -3155,6 +3164,9 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
     class DebugManager():
         def __init__(self):
+            self.level_settings = LEVEL_SETTINGS[args.level]
+            # 巻き戻しでは記録した操作を最初から実行し直すので、レベルによる乱数は毎回同じ種から作り直し、同じ箇所で同じ結果にする
+            self.level_random_seed = random.randrange(2 ** 32)
             self.reset_state()
             self.vars_tracker = VarsTracker()
             self.rollback_index: int | None = None
@@ -3190,6 +3202,23 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             self.expr_status_handler_dict_by_frame: list[dict[int, DynamicNonVarStatusHandler]] = [{}]
             self.exprs_by_line: dict[str, NonVarComment] = {}
             self.switch_expr_status_handler: SwitchStatusHandler | None = None
+            self.level_random = random.Random(self.level_random_seed)
+            self.func_skip_refusal_count = 0
+            # ループのスキップを止める乱数は、関数のスキップの拒否とは別に作る
+            self.loop_random = random.Random(self.level_random_seed + 1)
+            # ワープ装置が壊れた (スキップに失敗した) 場所のうち、プレイヤーがまだ自力で抜けていないものの数。
+            # 0に戻ったら (最後の場所を抜けたら) 直ったことを伝える
+            self.warp_broken_region_count = 0
+            # スキップを拒否されて、プレイヤーが自力で進めている関数の呼び出しのコメントハンドラ (戻ったら壊れた場所を抜けたことにする)
+            self.warp_broken_func_handlers: list[DynamicCommentHandler] = []
+            # このステージで一度でもワープ装置が壊れたか (「また壊れて」と伝えるため)
+            self.has_warp_device_broken = False
+            # 次の応答で、ワープ装置が直ったことを伝えるか
+            self.is_warp_device_fixed_to_send = False
+            # 次の応答で伝える、自力で最後まで進めて抜けた関数・ループ
+            self.manual_clears: list[ManualClearInfo] = []
+            # ゲーム開始から実行した行数 (スキップ中に実行した行も含む)
+            self.executed_line_count = 0
 
         def set_process_and_thread(self, process: lldb.SBProcess, thread: lldb.SBThread) -> None:
             self.process = process
@@ -3346,6 +3375,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 return
 
             if (next_state := self.get_next_state()):
+                self.executed_line_count += 1
                 self.line_number = self.next_line_number
                 self.func_name = self.func_crnt_name
                 self.frame_num = self.next_frame_num
@@ -3839,6 +3869,13 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
                 if check_result == "correct":
                     if (dynamic_comment_handler := self.dynamic_comment_handler_being_checked[-1] if len(self.dynamic_comment_handler_being_checked) else None) is not None:
+                        # スキップせずに遷移した関数 (スキップを拒否された関数を含む) を、自力で最後まで進めて呼び出し元へ戻る
+                        self.manual_clears.append(ManualClearInfo(kind = "function", func = self.func_name, line = 0, loop_type = ""))
+                        for i in range(len(self.warp_broken_func_handlers) - 1, -1, -1):
+                            if self.warp_broken_func_handlers[i] is dynamic_comment_handler:
+                                del self.warp_broken_func_handlers[i]
+                                self.leave_warp_broken_region()
+                                break
                         # 呼び出し元では呼び出し行を完遂させるので、その行番を送る (void関数の呼び出し文は次の行に戻るため、次の行番ではいけない)
                         send_event["line"] = self.call_line_being_checked[-1]
                         send_event["return_value"] = current_expr_status_handler.result
@@ -3966,6 +4003,54 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
             send_event["removed"] = [VariableDeclarationInfo(name = name, line = line) for name, line in declared_var_keys]
 
+        def should_refuse_func_skip(self, func_name: str) -> bool:
+            """プレイヤーが選んだ関数のスキップを、レベルに応じた確率で拒否するか決める"""
+            if self.func_skip_refusal_count >= self.level_settings["func_skip_refusal_max"]:
+                return False
+            # 関数の処理の行数として、次の行が決まっている行 (実行される行) の数を使う
+            func_lines = len(self.line_data[func_name]["next_lines"]) if func_name in self.line_data else 0
+            rate = skip_stop_rate(self.level_settings["func_skip_refusal_rate"], func_lines, self.func_skip_refusal_count, self.executed_line_count)
+            return self.level_random.random() < rate
+
+        def refuse_func_skip(self, func_name: str) -> Game2DebuggerEvent:
+            """関数のスキップを拒否したことを伝え、関数へ遷移するためのメッセージ (skip=False と func_warp) を受け取って返す"""
+            self.func_skip_refusal_count += 1
+            # ゲームはこの応答を受け取るとすぐに関数へ遷移し、遷移の後にこのメッセージを出す
+            if self.warp_broken_region_count > 0:
+                head = (
+                    f"The warp device was not fixed yet, and you were warped into function \"{func_name}\"..."
+                    if self.is_english else
+                    f"ワープ装置はまだ直っていなかったので、関数 {func_name} に遷移してしまいました..."
+                )
+            elif self.has_warp_device_broken:
+                head = (
+                    f"The warp device broke down again, and you were warped into function \"{func_name}\" !!"
+                    if self.is_english else
+                    f"ワープ装置がまた壊れて、関数 {func_name} に遷移してしまいました!!"
+                )
+            else:
+                head = (
+                    f"The warp device broke down, and you were warped into function \"{func_name}\" !!"
+                    if self.is_english else
+                    f"ワープ装置が壊れて、関数 {func_name} に遷移してしまいました!!"
+                )
+            tail = (
+                f"It seems to take a while to fix it, so escape from function \"{func_name}\" by yourself !!"
+                if self.is_english else
+                f"直るまで時間がかかりそうなので、自力で関数 {func_name} を脱出しましょう!!"
+            )
+            message = f"{head}\f{tail}"
+            self.enter_warp_broken_region()
+            self.event_sender(Debugger2GameEvent(message = message, status = "ok", func_skip_refused = True))
+
+            # 関数へ遷移するまではヒントを出さない
+            self.hint_provider = None
+            if (event := self.event_receiver()) is None:
+                sys.exit("no message is received after refusing a function skip")
+            if event.get("skip") is not False or "func_warp" not in event:
+                sys.exit("a message to move to the function has to be sent after refusing a function skip")
+            return event
+
         def analyze_next_function(self, expression_info_being_analyzed: DynamicNonVarStatusHandler | DynamicVarInfo):
             if isinstance(expression_info_being_analyzed, DynamicNonVarStatusHandler):
                 skipped_function_list = expression_info_being_analyzed.get_skipped_functions()
@@ -4011,6 +4096,11 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 if (is_skip := event.get("skip")) is None:
                     sys.exit("\"skip\" attribute is not found in a sent message")
 
+                is_skip_refused = is_skip and self.should_refuse_func_skip(self.func_crnt_name)
+                if is_skip_refused:
+                    event = self.refuse_func_skip(self.func_crnt_name)
+                    is_skip = False
+
                 if is_skip:
                     back_line_number = self.line_number
                     back_frame_num = self.frame_num
@@ -4051,11 +4141,10 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                         self.is_skipping = was_skipping
 
                     current_comment_handler.set_function_comment(return_value)
+                    skip_completed_message = "function skip is completed" if self.is_english else "スキップが完了しました"
                     self.event_sender(
                         Debugger2GameEvent(
-                            message = self.prepend_std_function_notifications(
-                                "function skip is completed" if self.is_english else "スキップが完了しました"
-                            ),
+                            message = self.prepend_std_function_notifications(skip_completed_message),
                             status = "ok",
                             items = self.vars_tracker.get_value(),
                             func = self.func_crnt_name,
@@ -4086,8 +4175,10 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
                         items.append(ArgumentItemInfo(name = name, line = line, declared_value = variableValue_w_comment))
 
+                    # ゲームは関数へ遷移した後にこのメッセージを出すので、過去形にする
+                    warp_message = f"Moved to function \"{self.func_crnt_name}\"" if self.is_english else f"関数 {self.func_crnt_name} に遷移しました"
                     send_event = Debugger2GameEvent(
-                        message = f"skip is canceled. move to function {self.func_crnt_name}" if self.is_english else f"スキップをキャンセルしました。関数 {self.func_crnt_name} に遷移します",
+                        message = warp_message,
                         status = "ok",
                         func = self.func_name,
                         from_line = self.line_number,
@@ -4099,6 +4190,8 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                     self.event_sender(send_event)
 
                     self.dynamic_comment_handler_being_checked.append(current_comment_handler)
+                    if is_skip_refused:
+                        self.warp_broken_func_handlers.append(current_comment_handler)
                     back_line_number = self.line_number
                     back_frame_num = self.frame_num
                     self.call_line_being_checked.append(back_line_number)
@@ -4305,6 +4398,9 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 # ゲーム側で行番は取得済みなのでget_lineフラグはFalseにする
                 get_line = False
                 self.rollback_index = None
+                # 実行し直した処理で抜けた関数・ループのボーナスと、ワープ装置が直ったことは、ゲームが既に受け取っている
+                self.manual_clears = []
+                self.is_warp_device_fixed_to_send = False
 
             # 正しいアクションを実行した時のみ送信するメッセージに情報を追加していく
             # stdin_requestでは、scanf直前のprintfなどの出力をプレイヤーが確認できるように標準出力なども送る
@@ -4320,6 +4416,13 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
                 send_event["str"] = self.str_info_to_send
                 self.str_info_to_send = []
+
+                if self.manual_clears:
+                    send_event["manual_clears"] = self.manual_clears
+                    self.manual_clears = []
+                if self.is_warp_device_fixed_to_send:
+                    send_event["warp_device_fixed"] = True
+                    self.is_warp_device_fixed_to_send = False
 
                 if get_line and "line" not in send_event:
                     if len(self.skipped_var_declaration_lines):
@@ -4354,12 +4457,19 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 return
 
             if type in ("while", "for"):
-                crnt_line_loop_dict[line] = LoopLineInfo(type = type, top_edge = line, bottom_edge = opposite_edge)
+                crnt_line_loop_dict[line] = LoopLineInfo(
+                    type = type, top_edge = line, bottom_edge = opposite_edge, func = self.func_crnt_name,
+                    iteration = 0, skip_stop_count = 0, manual_phase = "", is_warp_broken_here = False
+                )
             else:
                 top_edge = min(line, opposite_edge)
                 bottom_edge = max(line, opposite_edge)
 
-                crnt_line_loop_dict[bottom_edge] = LoopLineInfo(type = type, top_edge = top_edge, bottom_edge = bottom_edge)
+                # do-whileは条件を確認する前に1回目の繰り返しを進める
+                crnt_line_loop_dict[bottom_edge] = LoopLineInfo(
+                    type = type, top_edge = top_edge, bottom_edge = bottom_edge, func = self.func_crnt_name,
+                    iteration = 1, skip_stop_count = 0, manual_phase = "", is_warp_broken_here = False
+                )
 
         def remove_line_loop(self, line: int):
             if self.exprs_by_line.get(str(line), {}).get("type") == "switch":
@@ -4371,10 +4481,29 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             if line not in self.line_loop_dict_by_frame[self.frame_num - 2]:
                 sys.exit(f"line loop info of line {line} is not found in frame layer no.{self.frame_num-2}")
 
-            return self.line_loop_dict_by_frame[self.frame_num - 2].pop(line)
+            loop_line_info = self.line_loop_dict_by_frame[self.frame_num - 2].pop(line)
+            # 自力で進めていた1回分の途中で、条件が偽・breakでループを抜けた
+            self.complete_manual_iteration(loop_line_info)
+            return loop_line_info
+
+        def complete_manual_iteration(self, loop_line_info: LoopLineInfo):
+            """自力で進めていた1回分を終えた (条件の行に戻った、またはループを抜けた) ことを、次の応答でボーナスとして伝える"""
+            if loop_line_info["manual_phase"] != "iterating":
+                return
+            loop_line_info["manual_phase"] = ""
+            if loop_line_info["is_warp_broken_here"]:
+                loop_line_info["is_warp_broken_here"] = False
+                self.leave_warp_broken_region()
+            self.manual_clears.append(
+                ManualClearInfo(kind = "loop", func = loop_line_info["func"], line = loop_line_info["top_edge"], loop_type = loop_line_info["type"])
+            )
 
         def remove_line_loop_of_frame_by_return(self):
             # ループ情報はループ文を含む関数のフレームまでしか作られないので、ループ文のない関数から呼ばれた関数では存在しないこともある
+            # 自力で進めていた1回分の途中でreturnしても、その1回分を終えたことにする
+            for line_loop_dict in self.line_loop_dict_by_frame[self.frame_num-2:]:
+                for loop_line_info in line_loop_dict.values():
+                    self.complete_manual_iteration(loop_line_info)
             del self.line_loop_dict_by_frame[self.frame_num-2:]
 
         # region スキップ範囲にscanfがあるかの判定 (スキップ前にプレイヤーへ入力が必要なことを予告するため)
@@ -4424,24 +4553,97 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             )
         # endregion
 
+        def get_warp_broken_message(self, failure: str, instruction: str) -> str:
+            """ループのスキップに失敗した (ワープ装置が壊れた) ことを伝えるメッセージ。壊れたままか、前にも壊れたことがあるかで変える"""
+            if self.warp_broken_region_count > 0:
+                head = "The warp device was not fixed yet..." if self.is_english else "ワープ装置はまだ直っていませんでした..."
+            elif self.has_warp_device_broken:
+                head = "The warp device broke down again !!" if self.is_english else "ワープ装置がまた壊れてしまいました!!"
+            else:
+                head = f"The warp device broke down, and {failure} !!" if self.is_english else f"ワープ装置が壊れて、{failure}!!"
+            tail = f"It seems to take a while to fix it, so {instruction} !!" if self.is_english else f"直るまで時間がかかりそうなので、{instruction}!!"
+            return f"{head}\f{tail}"
+
+        def enter_warp_broken_region(self):
+            self.warp_broken_region_count += 1
+            self.has_warp_device_broken = True
+
+        def leave_warp_broken_region(self):
+            """ワープ装置が壊れた場所 (拒否された関数、失敗したループの1回分) をプレイヤーが自力で抜けた"""
+            self.warp_broken_region_count -= 1
+            if self.warp_broken_region_count == 0:
+                self.is_warp_device_fixed_to_send = True
+
+        def is_waiting_for_true_loop_condition(self, loop_status_handler: DynamicNonVarStatusHandler) -> bool:
+            """ループの条件の行で、条件が真と分かっていて、その確認(プレイヤーの条件の確認に当たる処理)の前か"""
+            if isinstance(loop_status_handler, (WhileStatusHandler, DoWhileStatusHandler)):
+                return loop_status_handler.result is True
+            if isinstance(loop_status_handler, ForStatusHandler):
+                # for文では更新式を済ませた後に条件式を確認するので、更新式が残っている間は対象にしない
+                return (
+                    loop_status_handler.initializer is None
+                    and not loop_status_handler.is_waiting_for_var_acquisition()
+                    and (loop_status_handler.change is None or loop_status_handler.change["dynamic_expr"] is None)
+                    and loop_status_handler.condition["result"] is True
+                    and not loop_status_handler.condition["is_check_completed"]
+                )
+            return False
+
+        def should_stop_loop_skip(self, loop_status_handler: DynamicNonVarStatusHandler, loop_line_info: LoopLineInfo, skipped_iterations: int, is_jump: bool) -> bool:
+            """ループを飛ばしている間、条件の行に戻ってきた(次の繰り返しが始まる)ときに、飛ばすのを止めるか決める
+
+            is_jump: 「スキップしない」を選んで、ワープ装置の暴走でランダムな繰り返しまで飛ばしている
+            """
+            if is_jump:
+                return self.loop_random.random() < loop_jump_stop_rate(skipped_iterations)
+            if loop_line_info["skip_stop_count"] >= self.level_settings["loop_skip_stop_max"]:
+                return False
+
+            # ループの処理の行数として、ループの範囲で次の行が決まっている行 (実行される行) の数を使う
+            next_lines = self.line_data[self.func_name]["next_lines"] if self.func_name in self.line_data else {}
+            body_lines = sum(1 for line in next_lines if loop_line_info["top_edge"] <= int(line) <= loop_line_info["bottom_edge"])
+            rate = loop_skip_stop_rate(self.level_settings["loop_skip_stop_rate"], body_lines, loop_line_info["skip_stop_count"], skipped_iterations)
+            return self.loop_random.random() < rate
+
         def check_loop_statement_skip(self, send_event: Debugger2GameEvent, current_expr_status_handler: DynamicNonVarStatusHandler):
             if (loop_line_info := self.line_loop_dict_by_frame[self.frame_num-2].get(current_expr_status_handler.line)
                 if len(self.line_loop_dict_by_frame) > self.frame_num - 2 else None) is None:
                 sys.exit(f"loop line info is not found in line of {current_expr_status_handler.line}")
 
-            send_event["message"] = (
+            line_number_to_back = current_expr_status_handler.line
+            back_frame_num = self.frame_num
+
+            if loop_line_info["manual_phase"] == "waiting_check":
+                # スキップが止まった後にプレイヤーが条件を確認した。この1回分はスキップを尋ねずにプレイヤーが進める
+                loop_line_info["manual_phase"] = "iterating"
+                send_event = Debugger2GameEvent(
+                    message = "Go through this iteration by yourself !!" if self.is_english else "このループの1回分を自力で進めましょう!!",
+                    status = "ok",
+                    vars_w_value_changed = self.get_vars_w_value_changed(list(self.vars_tracker.vars_changed.keys())),
+                    vars_w_value_unchanged = self.get_vars_w_value_unchanged(),
+                    # ほかの処理の確認の応答と同じく、スキップされる関数を伝える
+                    skipped_function_list = current_expr_status_handler.get_skipped_functions()
+                )
+                self.set_next_line(send_event, (self.line_number, int(True)))
+                self.event_sender(send_event)
+                return False
+
+            # 自力で進めた1回分を終えて、条件の行に戻ってきた
+            self.complete_manual_iteration(loop_line_info)
+            loop_line_info["iteration"] += 1
+
+            question = (
                 f"Will you skip {loop_line_info['type']} loop of line {loop_line_info['top_edge']} to {loop_line_info['bottom_edge']} ?"
                 if self.is_english else
                 f"{loop_line_info['top_edge']}から{loop_line_info['bottom_edge']}行の{loop_line_info['type']}文の処理をスキップしますか?"
             )
             if self.has_stdin_in_lines(self.func_name, range(loop_line_info["top_edge"], loop_line_info["bottom_edge"] + 1), set()):
-                send_event["message"] = f"{self.get_stdin_notice_before_skip()}\f{send_event['message']}"
-            send_event["skipped_function_list"] = current_expr_status_handler.get_skipped_functions()
+                question = f"{self.get_stdin_notice_before_skip()}\f{question}"
+            send_event["message"] = question
             send_event["loop_skip"] = True
+            send_event["skipped_function_list"] = current_expr_status_handler.get_skipped_functions()
 
             self.event_sender(send_event)
-
-            line_number_to_back = current_expr_status_handler.line
 
             # スキップするかの選択中はヒントを出さない
             self.hint_provider = None
@@ -4450,81 +4652,118 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
             if (is_skip := event.get("skip")) is None:
                 sys.exit("\"skip\" attribute is not found in a sent message")
+            # 「スキップしない」を選んでも、ワープ装置の暴走で、ランダムな繰り返しまで飛ばしてから自力で進めさせる
+            is_jump = not is_skip
 
-            if is_skip:
-                send_event = Debugger2GameEvent(message = "loop skip is completed" if self.is_english else "スキップが完了しました", status = "ok")
+            is_stopped = False
+            # このスキップで飛ばした繰り返しの回数
+            skipped_iterations = 0
+            # 条件の行への1回の到達につき、止めるかを1度だけ決める (for文などは同じ行で複数回処理されるため)
+            is_stop_decided = False
 
-                was_skipping = self.is_skipping
-                self.is_skipping = True
-                try:
-                    while True:
-                        self.step_conditionally()
+            send_event = Debugger2GameEvent(message = "loop skip is completed" if self.is_english else "スキップが完了しました", status = "ok")
 
-                        # ループ本体の行の処理ハンドラは、関数スキップと同様に完了したら破棄して次の繰り返しで作り直す
-                        # (残したままだと前回の解析結果が再利用され、scanfなどの標準ライブラリ関数が解析されずに実行されてしまう)
-                        if (
-                            (line_expr_status_handler := self.get_expr_status_handler(False)) is not None
-                            and line_expr_status_handler is not current_expr_status_handler
-                        ):
-                            if (line_result := line_expr_status_handler.check_expr_automatically()) == "end":
-                                if isinstance(line_expr_status_handler, (WhileStatusHandler, DoWhileStatusHandler, ForStatusHandler)):
-                                    self.remove_line_loop(line_expr_status_handler.line)
-                                self.pop_expr_status_handler(False)
-                            elif line_result == "next_function":
-                                line_comment_w_index = line_expr_status_handler.get_next_function()
-                                line_comment_w_index[0].set_function_comment(self.analyze_next_function_in_skip())
+            was_skipping = self.is_skipping
+            self.is_skipping = True
+            try:
+                while True:
+                    self.step_conditionally()
 
-                        if self.line_data.get(self.func_name, None) and self.line_number in self.line_data[self.func_name]["lines"]:
-                            if (result := current_expr_status_handler.check_expr_automatically()) == "end":
-                                if isinstance(current_expr_status_handler, ControlFlowStatusHandler) and current_expr_status_handler.type == "break":
-                                    # マップにて、該当するbreakのワープゾーンまで遷移させるために、current_expr_status_handler.lineをsend_eventに登録する
-                                    send_event["break_line_after_loop_skip"] = current_expr_status_handler.line
-                                    send_event["line"] = current_expr_status_handler.line
+                    if self.line_number != line_number_to_back or self.frame_num != back_frame_num:
+                        is_stop_decided = False
+                    elif not is_stop_decided and self.is_waiting_for_true_loop_condition(current_expr_status_handler):
+                        is_stop_decided = True
+                        loop_line_info["iteration"] += 1
+                        skipped_iterations += 1
+                        if self.should_stop_loop_skip(current_expr_status_handler, loop_line_info, skipped_iterations, is_jump):
+                            is_stopped = True
+                            break
+
+                    # ループ本体の行の処理ハンドラは、関数スキップと同様に完了したら破棄して次の繰り返しで作り直す
+                    # (残したままだと前回の解析結果が再利用され、scanfなどの標準ライブラリ関数が解析されずに実行されてしまう)
+                    if (
+                        (line_expr_status_handler := self.get_expr_status_handler(False)) is not None
+                        and line_expr_status_handler is not current_expr_status_handler
+                    ):
+                        if (line_result := line_expr_status_handler.check_expr_automatically()) == "end":
+                            if isinstance(line_expr_status_handler, (WhileStatusHandler, DoWhileStatusHandler, ForStatusHandler)):
+                                self.remove_line_loop(line_expr_status_handler.line)
+                            self.pop_expr_status_handler(False)
+                        elif line_result == "next_function":
+                            line_comment_w_index = line_expr_status_handler.get_next_function()
+                            line_comment_w_index[0].set_function_comment(self.analyze_next_function_in_skip())
+
+                    if self.line_data.get(self.func_name, None) and self.line_number in self.line_data[self.func_name]["lines"]:
+                        if (result := current_expr_status_handler.check_expr_automatically()) == "end":
+                            if isinstance(current_expr_status_handler, ControlFlowStatusHandler) and current_expr_status_handler.type == "break":
+                                # マップにて、該当するbreakのワープゾーンまで遷移させるために、current_expr_status_handler.lineをsend_eventに登録する
+                                send_event["break_line_after_loop_skip"] = current_expr_status_handler.line
+                                send_event["line"] = current_expr_status_handler.line
+                                break
+                            elif isinstance(current_expr_status_handler, (WhileStatusHandler, DoWhileStatusHandler, ForStatusHandler)):
+                                # スキップ開始行に戻っているならスキップは終了目前であるため、スキップ終了の手続きを開始する
+                                if current_expr_status_handler.line == line_number_to_back:
+                                    send_event["line"] = line_number_to_back
                                     break
-                                elif isinstance(current_expr_status_handler, (WhileStatusHandler, DoWhileStatusHandler, ForStatusHandler)):
-                                    # スキップ開始行に戻っているならスキップは終了目前であるため、スキップ終了の手続きを開始する
-                                    if current_expr_status_handler.line == line_number_to_back:
-                                        send_event["line"] = line_number_to_back
-                                        break
-                                elif isinstance(current_expr_status_handler, ReturnStatusHandler):
-                                    # マップにて、該当するreturnのキャラまで遷移させるために、current_expr_status_handler.lineをsend_eventに登録する
-                                    send_event["return_line_after_loop_skip"] = current_expr_status_handler.line
-                                    send_event["line"] = current_expr_status_handler.line
-                                    break
+                            elif isinstance(current_expr_status_handler, ReturnStatusHandler):
+                                # マップにて、該当するreturnのキャラまで遷移させるために、current_expr_status_handler.lineをsend_eventに登録する
+                                send_event["return_line_after_loop_skip"] = current_expr_status_handler.line
+                                send_event["line"] = current_expr_status_handler.line
+                                break
 
-                                self.pop_expr_status_handler(False)
-                            elif result == "next_function":
-                                current_comment_w_index = current_expr_status_handler.get_next_function()
-                                current_comment_w_index[0].set_function_comment(self.analyze_next_function_in_skip())
-                finally:
-                    self.is_skipping = was_skipping
+                            self.pop_expr_status_handler(False)
+                        elif result == "next_function":
+                            current_comment_w_index = current_expr_status_handler.get_next_function()
+                            current_comment_w_index[0].set_function_comment(self.analyze_next_function_in_skip())
+            finally:
+                self.is_skipping = was_skipping
 
-                send_event["message"] = self.prepend_std_function_notifications(send_event["message"])
-                send_event["items"] = self.vars_tracker.get_value()
-
-                # for文の条件が偽になって抜けた場合、初期化式で宣言した変数はスコープ外になっていて追跡できないので、最後の更新式の値を送る
-                if isinstance(current_expr_status_handler, ForStatusHandler):
-                    send_event["items"].extend(
-                        VariableInfo(name = name, line = line, variable_value = VariableValue(value = value, children = {}))
-                        for name, line, value, _ in self.get_out_of_scope_for_var_change_results(current_expr_status_handler)
+            if is_stopped:
+                # 次の繰り返しの条件の確認から、その1回分をプレイヤーに進めさせる (プレイヤーは条件のキャラの前にいる)
+                loop_line_info["manual_phase"] = "waiting_check"
+                stopped_event = Debugger2GameEvent(
+                    message = "", status = "ok", loop_skip_stopped = True, items = self.vars_tracker.get_value(), line = line_number_to_back
+                )
+                if is_jump:
+                    stopped_event["loop_jumped"] = True
+                    stopped_message = (
+                        f"Whoa! The warp device went haywire, and you were warped to iteration {loop_line_info['iteration']} of the loop !!\fGo on by yourself from here !!"
+                        if self.is_english else
+                        f"なんと! ワープ装置が暴走して、{loop_line_info['iteration']}回目のループに飛びました!!\fここから自力で進めましょう!!"
                     )
-
-                self.event_sender(send_event, get_line = False)
-
+                else:
+                    loop_line_info["skip_stop_count"] += 1
+                    stopped_message = self.get_warp_broken_message(
+                        "the loop skip stopped halfway" if self.is_english else "ループのスキップが途中で止まってしまいました",
+                        "go through this loop by yourself" if self.is_english else "このループを自力で進めましょう"
+                    )
+                    self.enter_warp_broken_region()
+                    loop_line_info["is_warp_broken_here"] = True
+                stopped_event["message"] = self.prepend_std_function_notifications(stopped_message)
+                self.event_sender(stopped_event, get_line = False)
                 return True
-            else:
-                send_event = Debugger2GameEvent(
-                    message = "skip is canceled" if self.is_english else "スキップをキャンセルしました。",
-                    status = "ok",
-                    vars_w_value_changed = self.get_vars_w_value_changed(list(self.vars_tracker.vars_changed.keys())),
-                    vars_w_value_unchanged = self.get_vars_w_value_unchanged()
+
+            if is_jump:
+                # 止める繰り返しに着く前に、ループが終わった (条件が偽、break、return)
+                send_event["message"] = (
+                    "Whoa! The warp device went haywire, and you got out of the loop !!"
+                    if self.is_english else
+                    "なんと! ワープ装置が暴走して、ループを脱出してしまいました!!"
                 )
 
-                self.set_next_line(send_event, (self.line_number, int(True)))
+            send_event["message"] = self.prepend_std_function_notifications(send_event["message"])
+            send_event["items"] = self.vars_tracker.get_value()
 
-                self.event_sender(send_event)
+            # for文の条件が偽になって抜けた場合、初期化式で宣言した変数はスコープ外になっていて追跡できないので、最後の更新式の値を送る
+            if isinstance(current_expr_status_handler, ForStatusHandler):
+                send_event["items"].extend(
+                    VariableInfo(name = name, line = line, variable_value = VariableValue(value = value, children = {}))
+                    for name, line, value, _ in self.get_out_of_scope_for_var_change_results(current_expr_status_handler)
+                )
 
-                return False
+            self.event_sender(send_event, get_line = False)
+
+            return True
 
         def get_expr_status_handler(self, is_next: bool):
             frame_num = self.next_frame_num if is_next else self.frame_num
@@ -4699,6 +4938,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 parser = argparse.ArgumentParser(description='for the c-backdoor')
 parser.add_argument('--name', type=str, required=True, help='string')
 parser.add_argument('--english', action='store_true', help='Enable english mode')
+parser.add_argument('--level', type=int, default=MIN_LEVEL, choices=range(MIN_LEVEL, MAX_LEVEL + 1), help='game level')
 args = parser.parse_args()
 # endregion
 
