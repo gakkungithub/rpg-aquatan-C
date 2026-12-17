@@ -297,6 +297,9 @@ def main():
     game_level = MIN_LEVEL  # ステージ選択画面で選んだレベル
     while True:
         screen = pygame.display.set_mode((SBW_WIDTH, SBW_HEIGHT), DOUBLEBUF | HWSURFACE)
+        # 文字の入力はキーの番号から作り (CommandWindow.read_input)、SDL の文字入力 (TEXTINPUT) を使わない。
+        # 有効のままだと macOS の入力メソッドとつながり、処理で止まっている間に連絡に失敗したログ (IMKCFRunLoopWakeUpReliable) が出るので止める
+        pygame.key.stop_text_input()
 
         SBWND = StageButtonWindow(error_message_list, color_support, game_level)
         SBWND.show()
@@ -342,7 +345,7 @@ def main():
                     if (event.type == KEYDOWN and SBWND.is_visible and not (event.mod & (KMOD_META | KMOD_CTRL | KMOD_ALT))
                             and (level_key_direction := move_key_direction(event.key)) in ("l", "r")):
                         if SBWND.level_window.change_level(-1 if level_key_direction == "l" else 1):
-                            SMANAGER.play_se("button_io")
+                            SMANAGER.play_se("level_down" if level_key_direction == "l" else "level_up")
                             game_level = SBWND.level_window.level
                             SBWND.load_sb()
 
@@ -366,11 +369,12 @@ def main():
                             elif button_name in ("level left", "level right"):
                                 if (SBWND.is_clicked(event.pos) == button_name
                                         and SBWND.level_window.change_level(-1 if button_name == "level left" else 1)):
-                                    SMANAGER.play_se("button_io")
+                                    SMANAGER.play_se("level_down" if button_name == "level left" else "level_up")
                                     game_level = SBWND.level_window.level
                                     SBWND.load_sb()
                             elif button_name == "switch_language":
                                 if SBWND.is_clicked(event.pos) == "switch_language":
+                                    SMANAGER.play_se("button_io")
                                     ISENGLISH = not ISENGLISH
                                     SBWND.load_sb()
                             elif button_name == "tutorial":
@@ -506,6 +510,7 @@ def main():
             MCODE_RECT = pygame.Rect(SCR_WIDTH - RIGHT_WND_WIDTH - 10, SCR_HEIGHT - MIN_CODE_SIZE_Y - 10, RIGHT_WND_WIDTH, MIN_CODE_SIZE_Y)
 
             screen = pygame.display.set_mode(SCR_RECT.size, DOUBLEBUF | HWSURFACE)
+            pygame.key.stop_text_input()  # ウィンドウを作り直したときも止める (理由はステージ選択画面と同じ)
 
             PAUSEWND = PauseWindow(SCR_RECT)
             # コマンド入力ウィンドウ
@@ -2543,7 +2548,8 @@ class Player(Character):
             # 近いときは矢印がなく輪だけになるので、矢印には触れずに案内する
             message += "\fThe destination is shown on the mini map !!" if ISENGLISH else "\fミニマップに行き先を表示しました!!"
 
-        MSGWND.set(message)
+        # ヒントのメッセージは、ウィンドウを開く音の代わりにヒントの音を鳴らす
+        MSGWND.set(message, se = "hint")
 
     def nearest_hint_target(self) -> Character | Event | None:
         """ヒントの対象のうち、プレイヤーに最も近いもの (分岐の結果が未確定のときは対象が複数ある)"""
@@ -2930,11 +2936,11 @@ class MessageWindow(Window):
         self.var_quiz_list: list[tuple[tuple[str, ...], bool]] = []
         self.var_quiz_answer = True
 
-    def set(self, base_message: str, choice_message_info: tuple[list[str],str] | None = None):
-        """メッセージをセットしてウィンドウを画面に表示する"""
+    def set(self, base_message: str, choice_message_info: tuple[list[str],str] | None = None, se: str = "message_window"):
+        """メッセージをセットしてウィンドウを画面に表示する (se はウィンドウを開くときの効果音)"""
         message_list: list[str] = []
         if base_message or len(self.new_std_messages) or len(self.str_messages) or len(self.file_message) or len(self.memory_message) or len(self.bonus_messages):
-            SMANAGER.play_se("message_window")
+            SMANAGER.play_se(se)
             if len(self.new_std_messages):
                 message_list.append("\n".join(["Output:" if ISENGLISH else "コンソール出力:", *self.new_std_messages]))
                 self.new_std_messages = []
@@ -6318,7 +6324,7 @@ class SoundManager:
 
     def load_initial(self):
         for name in ("button_io", "scroll", "stage_entry", "pause_open", "pause_close", "game_over", "walk", "grass_walk", "sand_walk", "iron_walk", "steel_walk", "goal", "warp", "skip", "rollback",
-            "message_window", "select_menu_cursor", "treasure_open", "door_open", "door_close", "command_open", "command_close", "rollback_cursor", "incorrect_action", "hp_warning", "decoy", "quiz_correct",):
+            "message_window", "select_menu_cursor", "treasure_open", "door_open", "door_close", "command_open", "command_close", "rollback_cursor", "incorrect_action", "hp_warning", "decoy", "quiz_correct", "level_up", "level_down", "hint",):
             self.load(name)
 
     def load(self, name: str):
