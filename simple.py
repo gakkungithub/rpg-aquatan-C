@@ -679,6 +679,7 @@ def main():
                 elif PLAYER.damage_motion:
                     PLAYER.update(fieldmap)
 
+                PLAYER.update_hp_effect()
                 MSGWND.update()
                 if (PLAYER.x, PLAYER.y) != last_player_tile:
                     last_player_tile = (PLAYER.x, PLAYER.y)
@@ -1295,6 +1296,8 @@ class Map:
         self.helps: dict[tuple[int, int], str] = {}
         self.floor: int = 0
         self.red_overlay = pygame.Surface((SCR_WIDTH, SCR_HEIGHT), pygame.SRCALPHA)
+        # ダメージ・回復で一瞬差し込む色
+        self.hp_flash_overlay = pygame.Surface((SCR_WIDTH, SCR_HEIGHT), pygame.SRCALPHA)
         # おとりの宝箱 (ステージの開始時に一度だけ決める。マップに置くのは、今の行で宣言する部屋のものだけ。update_decoys)
         self.decoy_data: list[DecoyTreasureData] | None = None
         # 前のフレームの画面の位置 (おとりを置くときに、ワープや巻き戻しで画面が切り替わったかを見るため)
@@ -1371,6 +1374,12 @@ class Map:
             # 警告を出し始めるHPで薄く、0に近づくほど濃くする
             self.red_overlay.fill((255, 0, 0, 110 - max(PLAYER.status["HP"], 0) * 90 // threshold))
             screen.blit(self.red_overlay, (0, 0))
+
+        if PLAYER.hp_effect_frames > 0:
+            # 透けるように薄い色を差し込み、演出の終わりに向けてさらに薄くする
+            alpha = Player.HP_FLASH_MAX_ALPHA * PLAYER.hp_effect_frames // Player.HP_EFFECT_FRAMES
+            self.hp_flash_overlay.fill((*PLAYER.hp_flash_color, alpha))
+            screen.blit(self.hp_flash_overlay, (0, 0))
 
     def is_movable(self, x: int, y: int):
         """(x,y)は移動可能か？"""
@@ -1679,7 +1688,7 @@ class Character:
         self.direction: Literal[0,1,2,3] = direction  # 向き
         self.movetype = movetype  # 移動タイプ
         self.message = message  # メッセージ
-        self.damage_label = ""  # ダメージラベル
+        self.damage_label = ""  # ダメージ・回復のラベル
         self.damage_color = (255, 0, 0, 255)
 
     def pos(self):
@@ -1756,11 +1765,20 @@ class MovingCharaCheckCondition(TypedDict):
 class Player(Character):
     """プレイヤークラス"""
     FONT_SIZE = 12
+    # ダメージ・回復のラベルと、画面に差し込む色を出すフレーム数
+    HP_EFFECT_FRAMES = 7
+    HP_FLASH_MAX_ALPHA = 128
+    DAMAGE_LABEL_COLOR = (255, 0, 0, 255)
+    HEAL_LABEL_COLOR = (0, 255, 0, 255)
+    DAMAGE_FLASH_COLOR = (255, 120, 120)
+    HEAL_FLASH_COLOR = (120, 255, 120)
 
     def __init__(self, name: str, pos: tuple[int, int], direction: int, sender: EventSender):
         Character.__init__(self, name, pos, direction, False, None)
         self.font = pygame.freetype.Font(resource_path(FONT_DIR + FONT_NAME), self.FONT_SIZE)
         self.damage_motion: list[int] = []
+        self.hp_effect_frames = 0
+        self.hp_flash_color = self.DAMAGE_FLASH_COLOR
         self.waitingMove = None
         self.move_history: list[PlayerFuncHistory] = []
         self.status = PlayerStatus(HP = level_settings()["initial_hp"], MP = level_settings()["initial_mp"], ATK = 10, DEF = 10, AGI = 8)
@@ -1876,8 +1894,6 @@ class Player(Character):
 
                 SMANAGER.play_se({43: "grass_walk", 31: "sand_walk", 402: "iron_walk", 390: "steel_walk"}.get(mymap.map[self.y][self.x], "walk"))
         elif self.damage_motion:
-            if self.damage_motion[0] == 0:
-                self.damage_label = ""
             self.rect.move_ip(self.damage_motion.pop(0), 0)
         elif self.waitingMove is not None:
             dest_map = self.waitingMove.dest_map
@@ -2601,7 +2617,7 @@ class Player(Character):
             # HPが満タンで回復しなかったときは、メッセージを出さない (ログには残す)
             if (healed := self.heal(MANUAL_CLEAR_HEAL_AMOUNT)) > 0:
                 bonus = f"Bonus: HP +{healed} !!" if ISENGLISH else f"ボーナスでHPが{healed}回復しました!!"
-                MSGWND.bonus_messages.append((f"{cleared}\n{bonus}", "heal"))
+                MSGWND.bonus_messages.append((f"{cleared}\n{bonus}", "heal", healed))
             self.add_log(f"{cleared} (HP +{healed})")
             self.fp.write(f"manual_clear, {manual_clear['kind']}, {manual_clear['func']}, {manual_clear['line']}, {healed}\n")
 
@@ -2621,12 +2637,30 @@ class Player(Character):
             SMANAGER.play_se(se)
         previous_hp = self.status["HP"]
         self.status["HP"] -= amount
-        self.damage_label = f"-{amount}"
+        self.start_hp_effect(f"-{amount}", self.DAMAGE_LABEL_COLOR, self.DAMAGE_FLASH_COLOR)
         self.damage_motion = [2,2,2,-2,-2,-2,0]
         if self.status["HP"] <= 0:
             SMANAGER.stop_se("hp_warning")
         elif self.status["HP"] <= hp_warning_threshold() < previous_hp:
             SMANAGER.play_se_loop("hp_warning")
+
+    def show_heal_effect(self, amount: int):
+        """回復のラベルと薄い緑を出す (キャラは揺らさない)"""
+        self.start_hp_effect(f"+{amount}", self.HEAL_LABEL_COLOR, self.HEAL_FLASH_COLOR)
+
+    def start_hp_effect(self, label: str, label_color: tuple[int, int, int, int], flash_color: tuple[int, int, int]):
+        self.damage_label = label
+        self.damage_color = label_color
+        self.hp_flash_color = flash_color
+        self.hp_effect_frames = self.HP_EFFECT_FRAMES
+
+    def update_hp_effect(self):
+        """ダメージ・回復の演出を1フレーム進める (メッセージ表示中も進めるため、update とは別に毎フレーム呼ぶ)"""
+        if self.hp_effect_frames <= 0:
+            return
+        self.hp_effect_frames -= 1
+        if self.hp_effect_frames == 0:
+            self.damage_label = ""
 
 
 class Window:
@@ -2929,10 +2963,13 @@ class MessageWindow(Window):
         self.file_message = ""
         self.memory_message = ""
         self.str_messages: list[str] = []
-        # 自力で関数・ループを抜けたボーナスと、ワープ装置が直ったことのメッセージと、そのページを出すときの効果音 (処理のメッセージの後に出す)
-        self.bonus_messages: list[tuple[str, str]] = []
+        # 自力で関数・ループを抜けたボーナスと、ワープ装置が直ったことのメッセージと、そのページを出すときの効果音と回復したHP (回復しないものは0)
+        # (処理のメッセージの後に出す)
+        self.bonus_messages: list[tuple[str, str, int]] = []
         # ページの番号 → そのページを出すときの効果音 (ないページは message_window)
         self.page_se: dict[int, str] = {}
+        # ページの番号 → そのページを出すときに回復の演出で示すHP (回復の音・メッセージと演出を合わせるため)
+        self.page_heal: dict[int, int] = {}
 
         self.var_quiz_list: list[tuple[tuple[str, ...], bool]] = []
         self.var_quiz_answer = True
@@ -2946,6 +2983,7 @@ class MessageWindow(Window):
         message_list: list[str] = []
         # message_list の要素の番号 → その要素の最初のページで鳴らす効果音
         item_se: dict[int, str] = {}
+        item_heal: dict[int, int] = {}
         if base_message or len(self.new_std_messages) or len(self.str_messages) or len(self.file_message) or len(self.memory_message) or len(self.bonus_messages):
             if len(self.new_std_messages):
                 message_list.append("\n".join(["Output:" if ISENGLISH else "コンソール出力:", *self.new_std_messages]))
@@ -2955,8 +2993,10 @@ class MessageWindow(Window):
                 self.str_messages = []
             # 選択肢のある質問 (スキップするかなど) では、ボーナスのメッセージを質問より前に出す
             if len(self.bonus_messages) and choice_message_info is not None:
-                for bonus_message, bonus_se in self.bonus_messages:
+                for bonus_message, bonus_se, bonus_heal in self.bonus_messages:
                     item_se[len(message_list)] = bonus_se
+                    if bonus_heal > 0:
+                        item_heal[len(message_list)] = bonus_heal
                     message_list.append(bonus_message)
                 self.bonus_messages = []
             if len(base_message):
@@ -2969,8 +3009,10 @@ class MessageWindow(Window):
                 message_list.append(self.memory_message)
                 self.memory_message = ""
             if len(self.bonus_messages):
-                for bonus_message, bonus_se in self.bonus_messages:
+                for bonus_message, bonus_se, bonus_heal in self.bonus_messages:
                     item_se[len(message_list)] = bonus_se
+                    if bonus_heal > 0:
+                        item_heal[len(message_list)] = bonus_heal
                     message_list.append(bonus_message)
                 self.bonus_messages = []
 
@@ -2995,6 +3037,7 @@ class MessageWindow(Window):
         # メッセージをセット (各要素の最初のページの番号を求め、そのページの効果音を決める)
         p = 0
         self.page_se = {}
+        self.page_heal = {}
         message_chars: list[tuple[str, int | None]] = []
         for index, item in enumerate(message_list):
             if index > 0:
@@ -3003,6 +3046,8 @@ class MessageWindow(Window):
         for ch, item_index in message_chars:
             if item_index is not None and item_index in item_se:
                 self.page_se.setdefault(p // self.max_chars_per_page, item_se[item_index])
+            if item_index is not None and item_index in item_heal:
+                self.page_heal.setdefault(p // self.max_chars_per_page, item_heal[item_index])
             if ch == "\n":  # \nは改行文字
                 self.text += "\n"
                 self.text += "　" * (self.max_chars_per_line - (p+1) % self.max_chars_per_line)
@@ -3015,8 +3060,14 @@ class MessageWindow(Window):
                 self.text += ch
                 p += 1
 
-        SMANAGER.play_se(self.page_se.get(0, "message_window"))
+        self.start_page_effects(0)
         self.show()
+
+    def start_page_effects(self, page: int):
+        """ページを出すときの効果音を鳴らし、回復のページなら回復の演出を出す"""
+        SMANAGER.play_se(self.page_se.get(page, "message_window"))
+        if (healed := self.page_heal.get(page, 0)) > 0:
+            PLAYER.show_heal_effect(healed)
 
     def update(self):
         """メッセージウィンドウを更新する
@@ -3370,7 +3421,7 @@ class MessageWindow(Window):
             self.hide()
         # ▼が表示されてれば次のページへ
         if self.next_flag:
-            SMANAGER.play_se(self.page_se.get(self.cur_page + 1, "message_window"))
+            self.start_page_effects(self.cur_page + 1)
             self.cur_page += 1
             self.cur_pos = 0
             self.next_flag = False
@@ -6287,7 +6338,7 @@ class EventSender:
                     if (manual_clears := msg.get("manual_clears")):
                         PLAYER.apply_manual_clear_bonuses(manual_clears)
                     if msg.get("warp_device_fixed"):
-                        MSGWND.bonus_messages.append(("The warp device is fixed !!" if ISENGLISH else "ワープ装置が直りました!!", "message_window"))
+                        MSGWND.bonus_messages.append(("The warp device is fixed !!" if ISENGLISH else "ワープ装置が直りました!!", "message_window", 0))
 
                 if "line" in msg:
                     self.programCodeWindow.update_code_line(msg["line"])
