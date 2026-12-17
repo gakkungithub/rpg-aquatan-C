@@ -128,6 +128,8 @@ WHEEL_SCROLL_PIXELS = 45
 HINT_MP_COST = 1
 # HPの警告 (警告音と画面の赤み) を出し始める、初期HPに対する割合 (%)。ただし、ミス1回で0になるHPでは必ず出す
 HP_WARNING_PERCENT = 30
+# コマンドの候補の隠しコマンド (そのレベルで満点とMPを使わないクリアを達成したステージでだけ使える)
+SECRET_COMMAND = "aaqqututna"
 # 1回のミスで減るHP
 DAMAGE_AMOUNT = 10
 # 関数をスキップせずに自力で最後まで進めて抜けたとき、ループの1回分を自力で進め終えたときに回復するHP (初期HPを超えては回復しない)
@@ -568,8 +570,13 @@ def main():
             MMAPWND = MiniMapWindow(MMAP_RECT, mapname)
             MMAPWND.show()
 
+            # コマンドの候補ウィンドウ。メッセージウィンドウと同じ場所 (左端と下端をそろえる) に出し、選んだ後のメッセージが同じ場所に続くようにする
+            stage_achievement = get_achievement(SBWND.achievements, mapname, GAME_LEVEL)
+            is_secret_command_unlocked = stage_achievement["score"] == 5 and stage_achievement["no_mp_clear"]
+            CMDSELWND = CommandSelectWindow(MSGWND.x, MSGWND.y + MSGWND.height, is_secret_command_unlocked)
+
             # 操作説明ウィンドウ
-            CTRLGWND = ControllerGuideWindow(pygame.Rect(10, 120, SCR_WIDTH // 5 - 10, 150), MMAPWND, CMNDWND)
+            CTRLGWND = ControllerGuideWindow(pygame.Rect(10, 120, SCR_WIDTH // 5 - 10, 150), MMAPWND, CMNDWND, CMDSELWND)
             CTRLGWND.show()
 
             # 今までのアクションのログウィンドウ
@@ -596,6 +603,60 @@ def main():
             logWindow_scroll_mouse_pos = None
             codeElementWindow_scroll_mouse_pos = None
             pointerWindow_scroll_mouse_pos = None
+
+            def run_command(command: str, parameter: str):
+                """コマンドを実行する (候補ウィンドウで選んだもの、またはコマンドウィンドウに打ったもの)"""
+                if command == "rollback":
+                    # 中断中のスキップの途中の状態はゲーム側の履歴と対応しないので、入力を済ませてスキップを完了させる
+                    if MSGWND.pending_skip_type is not None:
+                        MSGWND.set("Input values for scanf by stdin command before rollback !!" if ISENGLISH else "巻き戻しの前に、stdinコマンドで\nscanfへの値を入力してください!!")
+                    elif len(PCODEWND.history) > 1:
+                        sender.send_event(Game2DebuggerEvent(rollback_request = True))
+                        sender.receive_json()
+                    else:
+                        MSGWND.set(*(("Would you go back to rightly after the dungeon began ?", (['Yes', 'No'], 'rollback_to_init')) if ISENGLISH else
+                                     ("ゲーム開始時点に戻りますか?", (['はい', 'いいえ'], 'rollback_to_init'))))
+                # 同じマップ内の任意の座標にワープする (デバッグ用。候補ウィンドウには出さず、コマンドウィンドウもstdinの入力にしか使わないので止めている)
+                # elif command == "goto":
+                #     dest_x, dest_y = parameter.split(",", 1)
+                #     DIMWND.show(200, 'warp')
+                #     fieldmap.warp_player(mapname, int(dest_x), int(dest_y))
+                #     PLAYER.fp.write(f"goto, {mapname},{PLAYER.x}, {PLAYER.y}\n")
+                elif command == "stdin":
+                    try:
+                        sender.send_event(Game2DebuggerEvent(stdin = f"{parameter}\n"))
+                        stdin_result = sender.receive_json()
+                        if MSGWND.pending_skip_type is not None:
+                            # スキップ中のscanfへの入力なら、応答はスキップの完了か次の入力要求になる
+                            MSGWND.handle_skip_result(MSGWND.pending_skip_type, stdin_result, fieldmap, is_resumed = True)
+                        else:
+                            if stdin_result["status"] == "ok":
+                                # 今回更新した変数以外の計算コメントは全て消去する
+                                PLAYER.remove_all_itemvalue_comment()
+                                PLAYER.update_item_values(stdin_result["items"])
+
+                            MSGWND.set(stdin_result['message'])
+                    except (IndexError, ValueError):
+                        MSGWND.set("ERROR...")
+                elif command == SECRET_COMMAND and is_secret_command_unlocked:
+                    MSGWND.set("Make aquatan\nGrate Again!!!")
+                else:
+                    MSGWND.set("Undefined command")
+
+            def decide_command_candidate(index: int):
+                """候補ウィンドウの候補に決める。stdinは値を打つコマンドウィンドウを開き、ほかはすぐに実行する"""
+                command = CMDSELWND.decide(index)
+                if command == "stdin":
+                    CMNDWND.show(("stdin", "stdin"))
+                elif command == "close":
+                    SMANAGER.play_se("command_close")
+                else:
+                    run_command(command, "")
+
+            def open_command_candidates():
+                # 移動の途中で開くとマスの間で止まってしまうので、マスに収まっているときだけ開く
+                if not MSGWND.is_visible and not CMNDWND.is_visible and not PLAYER.moving:
+                    CMDSELWND.show()
 
             def close_item_popups():
                 """ファイルの表示とポインタの一覧を閉じる (開いた後にプレイヤーが動く・足元や前方を調べるときに呼ぶ)"""
@@ -670,8 +731,8 @@ def main():
                 if MSGWND.bonus_messages and not MSGWND.is_visible:
                     MSGWND.set("")
 
-                # メッセージウィンドウ表示中は更新を中止
-                if not MSGWND.is_visible:
+                # メッセージウィンドウと候補ウィンドウの表示中は更新を中止 (候補を選ぶ矢印キーで動かないようにする)
+                if not MSGWND.is_visible and not CMDSELWND.is_visible:
                     fieldmap.update()
                     # チュートリアルステージではhelp用のメッセージがあり、それを表示させる
                     if fieldmap.name in ("tutorial", "tutorial_en") and PLAYER.sender.programCodeWindow.linenum not in PLAYER.help_line_number_aquired:
@@ -709,6 +770,7 @@ def main():
 
                 if not MSGWND.is_visible:
                     CMNDWND.draw(screen)
+                    CMDSELWND.draw(screen)
                 if is_osk_active:
                     OSKWND.draw(screen)
 
@@ -729,78 +791,28 @@ def main():
                             if (result := CMNDWND.read_input(screen, event)) is None:
                                 continue
 
-                            parts = result.split(' ', 1)
-                            cmd = parts[0]
-                            parameter = parts[1] if len(parts) > 1 else ''
+                            command, _, parameter = result.partition(' ')
+                            if command != "":
+                                run_command(command, parameter)
+                            continue
 
-                            if cmd == "":
-                                continue
-                            elif cmd == "rollback":
-                                # 中断中のスキップの途中の状態はゲーム側の履歴と対応しないので、入力を済ませてスキップを完了させる
-                                if MSGWND.pending_skip_type is not None:
-                                    MSGWND.set("Input values for scanf by stdin command before rollback !!" if ISENGLISH else "巻き戻しの前に、stdinコマンドで\nscanfへの値を入力してください!!")
-                                elif len(PCODEWND.history) > 1:
-                                    sender.send_event(Game2DebuggerEvent(rollback_request = True))
-                                    sender.receive_json()
-                                else:
-                                    MSGWND.set(*(("Would you go back to rightly after the dungeon began ?", (['Yes', 'No'], 'rollback_to_init')) if ISENGLISH else
-                                                 ("ゲーム開始時点に戻りますか?", (['はい', 'いいえ'], 'rollback_to_init'))))
-                            elif cmd == "break":
-                                try:
-                                    move = PLAYER.move_history.pop()
-                                    DIMWND.show(200, 'warp')
-                                    fieldmap.warp_player(move['mapname'], move['x'], move['y'])
-                                except IndexError:
-                                    MSGWND.set("No history.")
-                                PLAYER.fp.write(f"break, {mapname},{PLAYER.x}, {PLAYER.y}\n")
-                            elif cmd == "restart":
-                                # ゲームを最初から始める
-                                DIMWND.show(200, 'warp')
-                                fieldmap.warp_player(str(config.get("game", "map")), int(config.get("game", "player_x")), int(config.get("game", "player_y")))
-                                PLAYER.fp.write(f"restart, {mapname},{PLAYER.x}, {PLAYER.y}\n")
-                            elif cmd == "echo":
-                                MSGWND.set(parameter)
-                            elif cmd == "goto":
-                                # 同じマップ内の任意の座標にワープする
-                                dest_x, dest_y = parameter.split(",", 1)
-                                DIMWND.show(200, 'warp')
-                                fieldmap.warp_player(mapname, int(dest_x), int(dest_y))
-                                PLAYER.fp.write(f"goto, {mapname},{PLAYER.x}, {PLAYER.y}\n")
-                            elif cmd == "stdin":
-                                try:
-                                    sender.send_event(Game2DebuggerEvent(stdin = f"{parameter}\n"))
-                                    stdin_result = sender.receive_json()
-                                    if MSGWND.pending_skip_type is not None:
-                                        # スキップ中のscanfへの入力なら、応答はスキップの完了か次の入力要求になる
-                                        MSGWND.handle_skip_result(MSGWND.pending_skip_type, stdin_result, fieldmap, is_resumed = True)
-                                    else:
-                                        if stdin_result["status"] == "ok":
-                                            # 今回更新した変数以外の計算コメントは全て消去する
-                                            PLAYER.remove_all_itemvalue_comment()
-                                            PLAYER.update_item_values(stdin_result["items"])
-
-                                        MSGWND.set(stdin_result['message'])
-                                except (IndexError, ValueError):
-                                    MSGWND.set("ERROR...")
-                            elif cmd == "jump":
-                                # 関数の入り口へのワープ (未実装)
-                                MSGWND.set("not valid yet...")
-                            elif cmd == "aquatan":
-                                MSGWND.set("Make aquatan\nGrate Again!!!")
-                            elif cmd in ("down", "left", "right", "up"):
-                                if parameter != "":
-                                    cmd = "\0"
-                                continue
-                            else:
-                                MSGWND.set("Undefined command")
-                                cmd = "\0"
+                        # 候補ウィンドウの表示中は、キーを候補の選択だけに使う
+                        if CMDSELWND.is_visible and not MSGWND.is_visible:
+                            if event.key == K_w and (event.mod & KMOD_META):
+                                quit_game(server, mapname)
+                            elif move_key_direction(event.key) in ("u", "d"):
+                                CMDSELWND.change_selection(-1 if move_key_direction(event.key) == "u" else 1)
+                            elif event.key in (K_SPACE, K_RETURN, K_z):
+                                decide_command_candidate(CMDSELWND.selecting_index)
+                            elif event.key in (K_ESCAPE, K_c):
+                                CMDSELWND.hide()
                             continue
 
                         # Command + W の同時押し検知 (Mac: KMOD_META、Windows/Linuxなら KMOD_CTRL)
                         if event.key == K_w and (event.mod & KMOD_META):
                             quit_game(server, mapname)
-                        elif event.key == K_c and not MSGWND.is_visible:
-                            CMNDWND.show()
+                        elif event.key == K_c:
+                            open_command_candidates()
                         elif event.key == K_p:
                             SMANAGER.play_se("pause_open")
                             PAUSEWND.show()
@@ -832,6 +844,7 @@ def main():
                         if is_osk_active and OSKWND.press(event.pos):
                             continue
                         MSGWND.pressed_choice_index = MSGWND.choice_index_at(event.pos)
+                        CMDSELWND.pressed_index = CMDSELWND.item_at(event.pos) if not MSGWND.is_visible else None
                         mouse_down = True
                         start_timer()
                         if PCODEWND.is_visible:
@@ -853,6 +866,10 @@ def main():
                             codeElementWindow_scroll_mouse_pos = event.pos
                         if (cmd := BTNWND.is_clicked(pygame.mouse.get_pos())) is not None:
                             if CMNDWND.is_visible and cmd not in ("left", "right", "up", "down"):
+                                button_name = None
+                                cmd = None
+                            # 候補ウィンドウの表示中は、Commandボタン (閉じる) 以外のボタンを使わない
+                            if CMDSELWND.is_visible and cmd != "command":
                                 button_name = None
                                 cmd = None
                             if cmd not in ("action", "foot"):
@@ -881,6 +898,11 @@ def main():
                             MSGWND.next(fieldmap)
                         MSGWND.pressed_choice_index = None
 
+                        # 押したときと同じ候補の上で離したら、その候補に決める
+                        if CMDSELWND.pressed_index is not None and CMDSELWND.pressed_index == CMDSELWND.item_at(event.pos) and not MSGWND.is_visible:
+                            decide_command_candidate(CMDSELWND.pressed_index)
+                        CMDSELWND.pressed_index = None
+
                         if STATUSWND.is_hint_button_clicked(event.pos):
                             PLAYER.request_hint()
 
@@ -889,7 +911,10 @@ def main():
                                 SMANAGER.play_se("pause_open")
                                 PAUSEWND.show()
                             elif cmd == "command":
-                                CMNDWND.show()
+                                if CMDSELWND.is_visible:
+                                    CMDSELWND.hide()
+                                else:
+                                    open_command_candidates()
 
                         programCodeWindow_scroll_mouse_pos = None
                         itemWindow_scroll_mouse_pos = None
@@ -1243,8 +1268,8 @@ def record_goal(achievements: Achievements, stage: str, level: int, hp: int, mp:
     record["score"] = max(hp * 5 // settings["initial_hp"], 1) if hp > 0 else 0
     # 点数と違い、一度取ったバッジは後のプレイの結果で消さない。
     # MPはヒントにしか使わず巻き戻しでも戻らないので、ゴール時に初期値のままならMPを使わずにクリアしたことになる
-    # (初期MPが0のレベルはヒントを使えないので、バッジの対象にしない)
-    record["no_mp_clear"] = record["no_mp_clear"] or (hp > 0 and settings["initial_mp"] > 0 and mp == settings["initial_mp"])
+    # (初期MPが0のレベルも、MPを使わずにクリアしたことに変わりはないので対象にする)
+    record["no_mp_clear"] = record["no_mp_clear"] or (hp > 0 and mp == settings["initial_mp"])
     achievements.setdefault(stage, {})[level] = record
 
     # 全ステージの記録が1つのファイルにあるので、書き込みの途中で終了しても壊れないよう、一時ファイルに書いてから置き換える
@@ -3476,7 +3501,7 @@ class PauseWindow(Window):
             [["Forwardボタンは前方へのアクションです" if is_touch else "space/Enterキーは前方へのアクションです", "条件文のキャラに向かうドアを開けます"], ["条件文のキャラに話しかけます", "条件が合致しないとダメージです"]],
             [["次の処理が計算式のとき", "白色のキャラに話しかけて実行します"]],
             [["Footボタンで足元のアクションを行います" if is_touch else "fキーで足元のアクションを行います", "宝箱を開けると変数に応じたアイテム", "を取得できます"], ["ワープゾーンは条件文に対応しています", "合致する条件のワープゾーンに入りましょう"]],
-            [["Commandボタンでコマンドウィンドウを開きます" if is_touch else "cキーでコマンドウィンドウを開きます", "\"rollback\"と打つと、過去の処理に戻れます"], ["プログラムが入力待ちになったら", "\"stdin 3 2\"のように打って値を入力します"]],
+            [["Commandボタンでコマンドの候補を出します" if is_touch else "cキーでコマンドの候補を出します", "rollbackを選ぶと、過去の処理に戻れます"], ["プログラムが入力待ちになったら", "stdinを選び、\"3 2\"のように値を入力します"]],
             [["Cmd+Wキーでゲームを終了します"]],
             [["左上にはステータスが表示されています", "HPが0になるとゲームオーバーです"],
              ["ステータスのヒントボタンを押すと" if is_touch else "mキーかステータスのヒントボタンを押すと", f"MP{HINT_MP_COST}を消費して、次の行動のヒントが出ます",
@@ -3490,7 +3515,7 @@ class PauseWindow(Window):
             [["action to forward with Forward button" if is_touch else "action to forward with space or Enter key", "open a door to a conditional character"], ["talk to conditional characters", "get damaged if the condition is incorrect"]],
             [["if the next is expression,", "talk to a white character"]],
             [["Foot button for action on foot" if is_touch else "f key for action on foot", "open treasure box,", "then get item of variable"], ["warp zones are for conditions", "get into a warp zone with correct condition"]],
-            [["Command button to open the command window" if is_touch else "c key to open the command window", "type \"rollback\", then go back to the past"], ["when the program waits for input,", "type like \"stdin 3 2\" to input values"]],
+            [["Command button to show the commands" if is_touch else "c key to show the commands", "choose rollback to go back to the past"], ["when the program waits for input,", "choose stdin, then type like \"3 2\""]],
             [["quit game with Cmd+W keys"]],
             [["your status is on the left-top window", "game is over as HP reaches 0"],
              ["push Hint button in status" if is_touch else "press m key or Hint button in status", f"spend {HINT_MP_COST} MP to get a hint of next action",
@@ -5717,6 +5742,95 @@ class CommandWindow(Window):
         screen.blit(text_surface, [label_width+5, SCR_HEIGHT-TXTBOX_HEIGHT+text_surface.get_height()//2])
 
 
+class CommandSelectWindow(Window):
+    """Commandボタン (cキー) で開く、コマンドの候補ウィンドウ
+
+    キーボード・マウスでは ↑/↓ (w/s) で選んで space/Enter で決めるか、候補をクリックする。
+    タッチパネルでは、ハイライトのない候補のボタンを押して決める。どちらも「閉じる」の候補で閉じられる (選択中の印のない候補がキーで決まらないよう、メッセージの選択肢と同じ形にする)
+    """
+    WHITE = pygame.Color(255, 255, 255, 255)
+    TITLE_COLOR = pygame.Color(100, 248, 248, 255)
+    HIGHLIGHT_COLOR = MessageWindow.HIGHLIGHT_COLOR
+    BUTTON_COLOR = MessageWindow.CHOICE_BUTTON_COLOR
+    BUTTON_PRESSED_COLOR = MessageWindow.CHOICE_BUTTON_PRESSED_COLOR
+    FONT_SIZE = 18
+    WIDTH = 300
+    PADDING = 12
+    TITLE_TO_ITEMS_GAP = 10
+    ITEM_HEIGHT = 34
+    ITEM_GAP = 6
+    # (コマンド名, 日本語の表示, 英語の表示)
+    COMMANDS = [
+        ("rollback", "rollback: 過去に戻る", "rollback: back to the past"),
+        ("stdin", "stdin: scanfに入力", "stdin: input to scanf"),
+        # 隠しコマンドのおまけ (コナミコマンドのオマージュ)。そのレベルで満点とMPを使わないクリアを達成したステージでだけ出す
+        (SECRET_COMMAND, f"{SECRET_COMMAND}: ???", f"{SECRET_COMMAND}: ???"),
+        # キーボード・マウスでもマウスだけで閉じられるよう、どちらの操作方法でも出す
+        ("close", "閉じる", "close"),
+    ]
+
+    def __init__(self, left: int, bottom: int, is_secret_command_unlocked: bool):
+        self.items = [item for item in self.COMMANDS if item[0] != SECRET_COMMAND or is_secret_command_unlocked]
+        height = self.PADDING * 2 + self.FONT_SIZE + self.TITLE_TO_ITEMS_GAP + len(self.items) * self.ITEM_HEIGHT + (len(self.items) - 1) * self.ITEM_GAP
+        Window.__init__(self, pygame.Rect(left, bottom - height, self.WIDTH, height), self.FONT_SIZE)
+        self.selecting_index = 0
+        # クリックし始めた候補 (同じ候補の上で離したときに決める)
+        self.pressed_index: int | None = None
+
+    def item_rect(self, index: int) -> pygame.Rect:
+        """候補の範囲 (ウィンドウ内の座標)"""
+        top = self.PADDING + self.FONT_SIZE + self.TITLE_TO_ITEMS_GAP + index * (self.ITEM_HEIGHT + self.ITEM_GAP)
+        return pygame.Rect(self.PADDING, top, self.width - self.PADDING * 2, self.ITEM_HEIGHT)
+
+    def item_at(self, pos: tuple[int, int]) -> int | None:
+        """画面上の座標 pos にある候補の番号 (表示していない、または候補の上でなければ None)"""
+        if not self.is_visible:
+            return None
+        return next((i for i in range(len(self.items)) if self.item_rect(i).move(self.x, self.y).collidepoint(pos)), None)
+
+    def change_selection(self, dir: int):
+        self.selecting_index = (self.selecting_index + dir) % len(self.items)
+        SMANAGER.play_se("select_menu_cursor")
+
+    def decide(self, index: int) -> str:
+        """候補に決めてウィンドウを閉じ、そのコマンド名を返す (閉じる音は、決めた後の処理の音と重なるので鳴らさない)"""
+        super().hide()
+        self.pressed_index = None
+        return self.items[index][0]
+
+    def show(self):
+        self.selecting_index = 0
+        self.pressed_index = None
+        SMANAGER.play_se("command_open")
+        super().show()
+
+    def hide(self):
+        self.pressed_index = None
+        SMANAGER.play_se("command_close")
+        super().hide()
+
+    def draw(self, screen: pygame.Surface):
+        if not self.is_visible:
+            return
+
+        Window.draw(self)
+        title_surf, _ = self.font.render("Commands" if ISENGLISH else "コマンドを選ぶ", self.TITLE_COLOR)
+        self.surface.blit(title_surf, (self.PADDING, self.PADDING))
+
+        for i, item in enumerate(self.items):
+            rect = self.item_rect(i)
+            if INPUT_MODE == "touch":
+                is_pressed = i == self.pressed_index and rect.move(self.x, self.y).collidepoint(pygame.mouse.get_pos())
+                pygame.draw.rect(self.surface, self.BUTTON_PRESSED_COLOR if is_pressed else self.BUTTON_COLOR, rect, border_radius=6)
+                pygame.draw.rect(self.surface, self.WHITE, rect, 2, border_radius=6)
+            elif i == self.selecting_index:
+                pygame.draw.rect(self.surface, self.HIGHLIGHT_COLOR, rect)
+            text_surf, text_rect = self.font.render(item[2] if ISENGLISH else item[1], self.WHITE)
+            self.surface.blit(text_surf, (rect.x + 10, rect.y + (rect.height - text_rect.height) // 2))
+
+        Window.blit(self, screen)
+
+
 class OnScreenKeyboard:
     """タッチパネル用の画面上のキーボード (コマンドウィンドウへの入力用)
 
@@ -5820,11 +5934,12 @@ class OnScreenKeyboard:
 class ControllerGuideWindow(ScrollableWindow):
     SCROLL_X = False
 
-    def __init__(self, rect: pygame.Rect, mmapwnd: MiniMapWindow, cmndwnd: CommandWindow):
+    def __init__(self, rect: pygame.Rect, mmapwnd: MiniMapWindow, cmndwnd: CommandWindow, cmdselwnd: CommandSelectWindow):
         ScrollableWindow.__init__(self, rect, 12)
 
         self.mmapwnd = mmapwnd
         self.cmndwnd = cmndwnd
+        self.cmdselwnd = cmdselwnd
 
     def draw(self, screen: pygame.Surface, is_choice_messages: bool):
         if not self.is_visible:
@@ -5860,12 +5975,20 @@ class ControllerGuideWindow(ScrollableWindow):
                 draw_operation(("", ""), ("Escキー", "Esc key"), ("コマンドウィンドウを閉じる", "close the Command Window"))
                 draw_operation(("", ""), ("Enterキー", "Enter key"), ("コマンドを実行", "execute command"))
             y += self.font_size + 4
-            self.draw_string(x, y, "Available commands:" if ISENGLISH else "入力できるコマンド:", Color(255, 0, 0, 255))
+            self.draw_string(x, y, "type values for scanf" if ISENGLISH else "scanfへの値を打つ", Color(255, 0, 0, 255))
             y += self.font_size + 4
-            self.draw_string(x, y, "rollback: back to past" if ISENGLISH else "rollback: 過去に戻る")
+            self.draw_string(x, y, "split with spaces like \"3 2\"" if ISENGLISH else "\"3 2\" のように空白で区切る")
             y += self.font_size + 4
-            self.draw_string(x, y, "stdin A B: input to scanf" if ISENGLISH else "stdin A B: scanfに入力")
+        elif self.cmdselwnd.is_visible:
+            self.draw_string(x, y, "Commands" if ISENGLISH else "コマンドの候補", Color(100, 248, 248, 255))
             y += self.font_size + 4
+            if INPUT_MODE == "touch":
+                draw_operation(("", ""), ("候補のボタン", "command button"), ("そのコマンドに決定", "decide on it"))
+                draw_operation(("", ""), ("閉じるボタン", "close button"), ("候補を閉じる", "close the commands"))
+            else:
+                draw_operation(("↑/↓, w/s", "↑/↓, w/s"), ("", ""), ("選択", "select"))
+                draw_operation(("space", "space"), ("", ""), ("決定", "decide"))
+                draw_operation(("escape/c", "escape/c"), ("", ""), ("閉じる", "close"))
         elif is_choice_messages:
             if INPUT_MODE == "touch":
                 draw_operation(("", ""), ("選択肢のボタン", "choice button"), ("その選択肢に決定", "decide on it"))
@@ -5898,7 +6021,7 @@ class ControllerGuideWindow(ScrollableWindow):
             y += (self.font_size + 4) * 2
             self.draw_string(x, y, "Command Window" if ISENGLISH else "コマンドウィンドウ", Color(100, 248, 248, 255))
             y += self.font_size + 4
-            draw_operation(("c", "c"), ("Commandボタン", "Command button"), ("コマンドウィンドウを開く", "open the command window"))
+            draw_operation(("c", "c"), ("Commandボタン", "Command button"), ("コマンドの候補を出す", "show the commands"))
 
         self.draw_base("INSTRUCTION" if ISENGLISH else "操作")
         ScrollableWindow.blit(self, screen)
