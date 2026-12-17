@@ -12,6 +12,7 @@ class LevelSettings(TypedDict):
     func_skip_refusal_max: int  # 1回のステージで関数のスキップを拒否する回数の上限
     loop_skip_stop_rate: float  # ループのスキップ中、繰り返しの始まりごとにスキップを止める(失敗させる)確率の初期値 (0なら止めない)
     loop_skip_stop_max: int  # ループ文の1回の実行で、スキップを止める回数の上限 (止めた1回分はプレイヤーが進める)
+    decoy_treasure_rate: float  # 変数宣言の部屋 (本物の宝箱がある部屋) のうち、おとりの宝箱を1つ置く部屋の割合
 
 
 MIN_LEVEL = 1
@@ -19,11 +20,11 @@ MAX_LEVEL = 3
 
 LEVEL_SETTINGS: dict[int, LevelSettings] = {
     1: LevelSettings(initial_hp=100, initial_mp=20, extra_var_quiz_count=0, func_skip_refusal_rate=0.0, func_skip_refusal_max=0,
-                     loop_skip_stop_rate=0.0, loop_skip_stop_max=0),
+                     loop_skip_stop_rate=0.0, loop_skip_stop_max=0, decoy_treasure_rate=0.0),
     2: LevelSettings(initial_hp=50, initial_mp=7, extra_var_quiz_count=0, func_skip_refusal_rate=0.5, func_skip_refusal_max=3,
-                     loop_skip_stop_rate=0.3, loop_skip_stop_max=1),
+                     loop_skip_stop_rate=0.3, loop_skip_stop_max=1, decoy_treasure_rate=0.25),
     3: LevelSettings(initial_hp=30, initial_mp=0, extra_var_quiz_count=1, func_skip_refusal_rate=0.7, func_skip_refusal_max=5,
-                     loop_skip_stop_rate=0.4, loop_skip_stop_max=2),
+                     loop_skip_stop_rate=0.4, loop_skip_stop_max=2, decoy_treasure_rate=0.5),
 }
 
 # スキップを止める(拒否する)確率の計算に使う値。確率は、止める処理の行数・今までに止めた回数・ゲーム開始から実行した行数が

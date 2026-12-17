@@ -652,6 +652,7 @@ def main():
                 if len(PLAYER.sender.removed_items):
                     fieldmap.restore_treasures(PLAYER.sender.removed_items)
                     PLAYER.sender.removed_items = []
+                fieldmap.update_decoys(PLAYER.sender.programCodeWindow.linenum, pygame.Rect(calc_offset(PLAYER), SCR_RECT.size))
 
                 # タッチを選んでいてコマンドウィンドウを開いている間は、画面キーボードを出し、重なる矢印ボタンなどは隠す
                 is_osk_active = INPUT_MODE == "touch" and CMNDWND.is_visible and not MSGWND.is_visible
@@ -1154,6 +1155,21 @@ def load_image(imgdir, file, colorkey=None):
     return image
 
 
+class DecoyTreasureData(TypedDict):
+    """おとりの宝箱 (ステージの開始時にゲームが置く)"""
+    name: str  # 宝箱に付ける、その部屋では宣言されないほかの変数の名前
+    line: int  # 置いた部屋 (変数宣言の部屋) の宣言の行番 (宣言が複数行にわたるときは最初の行)
+    end: int  # 宣言の最後の行
+    shown_from: int  # この行から end までの間、マップに置いてよい (同じ関数の1つ前の宣言の部屋の行。なければ line)
+    is_placed: bool  # マップに置いたか (マップを読み込み直したとき、画面の中でも置き直すため)
+    has_entered_range: bool  # 今の行が、置いてよい期間に入ったことがあるか
+    is_finished: bool  # 置いてよい期間が終わったか (終わったら、ループで同じ行に戻っても置かない)
+    func: str
+    x: int
+    y: int
+    is_opened: bool
+
+
 class StageAchievement(TypedDict):
     score: int  # 最後にクリアしたときの点数 (0〜5)
     no_mp_clear: bool  # MPを使わずにクリアしたことがあるか (一度 True になったら戻さない)
@@ -1275,6 +1291,10 @@ class Map:
         self.helps: dict[tuple[int, int], str] = {}
         self.floor: int = 0
         self.red_overlay = pygame.Surface((SCR_WIDTH, SCR_HEIGHT), pygame.SRCALPHA)
+        # おとりの宝箱 (ステージの開始時に一度だけ決める。マップに置くのは、今の行で宣言する部屋のものだけ。update_decoys)
+        self.decoy_data: list[DecoyTreasureData] | None = None
+        # 前のフレームの画面の位置 (おとりを置くときに、ワープや巻き戻しで画面が切り替わったかを見るため)
+        self.last_decoy_view_rect: pygame.Rect | None = None
 
         self.load_map_data(name)
 
@@ -1418,6 +1438,25 @@ class Map:
     def remove_event(self, event: Event):
         """eventを削除する"""
         self.events.remove(event)
+        if isinstance(event, Treasure):
+            self.layout_treasure_labels()
+
+    def layout_treasure_labels(self):
+        """宝箱の名前の表示が、ほかの名前の表示や宝箱と重ならない位置を決める (宝箱が増減したときに呼ぶ)
+
+        宝箱は動かないので、毎フレームではなく宝箱が増減したときだけ決める。
+        上の宝箱から順に、通常の位置 (宝箱の上)、宝箱の下、さらに上… の候補のうち、重ならない最初の位置にする
+        """
+        treasures = sorted((event for event in self.events if isinstance(event, Treasure)), key = lambda t: (t.y, t.x))
+        placed_labels: list[pygame.Rect] = []
+        for treasure in treasures:
+            other_images = [other.rect for other in treasures if other is not treasure]
+            candidates = treasure.get_label_candidates()
+            treasure.label_rect = next(
+                (rect for rect in candidates if rect.collidelist(placed_labels) == -1 and rect.collidelist(other_images) == -1),
+                candidates[0]
+            )
+            placed_labels.append(treasure.label_rect)
 
     def restore_treasures(self, removed_items: list[tuple[str, int]]):
         """スコープから外れて取り除かれたアイテムの宝箱を再び置く (入れ子のfor文の初期化式の変数など、再び宣言される変数を取得できるようにする)"""
@@ -1429,6 +1468,7 @@ class Map:
             if any(isinstance(event, Treasure) and (event.name, event.start) == (data["name"], data["start"]) for event in self.events):
                 continue
             self.events.append(Treasure((int(data["x"]), int(data["y"])), data["name"], data["start"], data["end"], data["func"], data["func_groups"], self.name.lower()))
+        self.layout_treasure_labels()
 
     def load_map_data(self, name: str):
         """json形式のマップ・イベントを読み込む"""
@@ -1483,6 +1523,127 @@ class Map:
                 self.events.append(SmallDoor(pos, data["door_name"], data["dir"]))
             elif data["type"] == "MOVE":  # マップ間移動イベント
                 self.events.append(MoveEvent(pos, int(data["mapchip"]), data["dest_map"], (int(data["dest_x"]), int(data["dest_y"])), data["execution_info"], data["func"], data["detail"], mapname))
+
+        if self.decoy_data is None:
+            self.decoy_data = self.create_decoy_data()
+        self.layout_treasure_labels()
+
+    def update_decoys(self, current_line: int | None, view_rect: pygame.Rect):
+        """今の行で宣言する部屋 (と1つ前の宣言の部屋) のおとりの宝箱だけをマップに置く (メインループで毎フレーム呼ぶ)
+
+        全てのおとりを置くと、次に取る変数と同じ名前の宝箱が、本物とほかの部屋のおとりの2つ以上あるように見えてしまうため。
+        後から現れる宝箱はおとりだと分かってしまうので、置くのは画面 (view_rect。マップ上の座標) の外にあるときか、
+        ワープや巻き戻しで画面が切り替わったとき (前のフレームから2マスより大きく動いた。歩きやダッシュでは1フレームに1マスも動かない) だけにする。
+        外すのはその部屋の宣言が終わった後なので、すぐに外す。
+        一度期間が終わったおとりは置き直さない (ミニマップの点が後から現れると、おとりだと分かってしまうため。get_minimap_decoy_positions)
+        """
+        last = self.last_decoy_view_rect
+        is_view_switched = last is None or abs(view_rect.x - last.x) > GS * 2 or abs(view_rect.y - last.y) > GS * 2
+        self.last_decoy_view_rect = view_rect.copy()
+        for decoy in self.decoy_data or []:
+            is_in_range = not decoy["is_opened"] and not decoy["is_finished"] and current_line is not None and decoy["shown_from"] <= current_line <= decoy["end"]
+            if is_in_range:
+                decoy["has_entered_range"] = True
+            elif decoy["has_entered_range"]:
+                decoy["is_finished"] = True
+            # 名前の表示は宝箱の上下に数段ずれることがあるので、その分も画面にかかるかを見る
+            decoy_area = pygame.Rect(decoy["x"] * GS, decoy["y"] * GS, GS, GS).union(Treasure.get_default_label_rect(decoy["x"], decoy["y"], decoy["name"])).inflate(GS * 2, GS * 6)
+            # 一度置いたおとりは、関数の部屋へのワープなどでマップを読み込み直しても、画面の中で置き直す
+            decoy["is_placed"] = is_in_range and (decoy["is_placed"] or is_view_switched or not view_rect.colliderect(decoy_area))
+            is_shown = decoy["is_placed"]
+            event = self.get_event(decoy["x"], decoy["y"])
+            if is_shown and not isinstance(event, DecoyTreasure):
+                self.events.append(DecoyTreasure((decoy["x"], decoy["y"]), decoy["name"], decoy["line"], decoy["func"], self.name.lower()))
+                self.layout_treasure_labels()
+            elif not is_shown and isinstance(event, DecoyTreasure):
+                self.remove_event(event)
+
+    def get_minimap_decoy_positions(self) -> list[tuple[int, int]]:
+        """ミニマップに点を描く、まだマップに置いていないおとりの宝箱の位置
+
+        ミニマップは画面より広く映すので、置いたときに点が現れるとおとりだと分かってしまう。
+        そのため、開けていない、期間が終わっていないおとりは、ステージの開始時から点を描いておく
+        """
+        return [(decoy["x"], decoy["y"]) for decoy in self.decoy_data or []
+                if not decoy["is_opened"] and not decoy["is_finished"] and not decoy["is_placed"]]
+
+    def create_decoy_data(self) -> list[DecoyTreasureData]:
+        """レベルに応じて、変数宣言の部屋 (本物の宝箱がある部屋) の一部に、ほかの変数の名前を付けたおとりの宝箱を1つずつ置く"""
+        rooms: dict[tuple[str, int, int], list[TreasureData]] = {}
+        for data in self.treasure_data:
+            rooms.setdefault((data["func"], data["start"], data["end"]), []).append(data)
+        if (decoy_room_num := int(len(rooms) * level_settings()["decoy_treasure_rate"] + 0.5)) == 0:
+            return []
+
+        decoy_data: list[DecoyTreasureData] = []
+        used_positions: set[tuple[int, int]] = set()
+        for (func, line, end), room_treasures in random.sample(list(rooms.items()), len(rooms)):
+            if len(decoy_data) >= decoy_room_num:
+                break
+            # 現れる瞬間を見られないよう、1つ前の宣言の部屋の行から置いてよいことにする (置くのは画面の外にあるときだけ。update_decoys)
+            previous_room = max((key for key in rooms if key[0] == func and key[1] < line), key = lambda key: key[1], default = None)
+            shown_from = previous_room[1] if previous_room is not None else line
+            # 同じ関数のほかの行で宣言される変数の名前を優先し、なければほかの関数・グローバル変数の名前を使う。
+            # 置いてよい間に次に取る変数 (この部屋と1つ前の部屋の変数) と同じ名前にならないよう、それらの名前は使わない
+            room_names = {data["name"] for data in room_treasures} | {data["name"] for data in rooms.get(previous_room, [])}
+            same_func_names = sorted({data["name"] for data in self.treasure_data if data["func"] == func} - room_names)
+            other_names = sorted({data["name"] for data in self.treasure_data} - room_names)
+            if not (candidates := same_func_names or other_names):
+                continue
+            name = random.choice(candidates)
+            if (pos := self.find_decoy_position(room_treasures, used_positions, name)) is None:
+                continue
+            used_positions.add(pos)
+            decoy_data.append(DecoyTreasureData(name = name, line = line, end = end, shown_from = shown_from, func = func, x = pos[0], y = pos[1], is_opened = False, is_placed = False, has_entered_range = False, is_finished = False))
+        return decoy_data
+
+    def find_decoy_position(self, room_treasures: list[TreasureData], used_positions: set[tuple[int, int]], name: str) -> tuple[int, int] | None:
+        """本物の宝箱の近く (3マス以内) で、部屋の中 (周りの8マスのうち6マス以上が床) の空いた床を探す
+
+        名前の表示が、本物の宝箱の名前の表示や宝箱と重ならない床を優先する (なければ、本物の宝箱と隣り合わない床)
+        """
+        def is_floor(x: int, y: int) -> bool:
+            if not (0 <= x < self.col and 0 <= y < self.row):
+                return False
+            # 壁などの特殊なマップチップの番号は movable_type の範囲外なので、先に除く (is_movable と同じ順)
+            chip = self.map[y][x]
+            return not (3200 <= chip <= 3299 or chip == 16000) and self.movable_type[chip] != 0
+
+        def is_label_clear(x: int, y: int) -> bool:
+            label = Treasure.get_default_label_rect(x, y, name)
+            image = pygame.Rect(x * GS, y * GS, GS, GS)
+            for t in self.treasure_data:
+                tx, ty = int(t["x"]), int(t["y"])
+                other_label = Treasure.get_default_label_rect(tx, ty, t["name"])
+                if label.colliderect(other_label) or label.colliderect(pygame.Rect(tx * GS, ty * GS, GS, GS)) or other_label.colliderect(image):
+                    return False
+            return True
+
+        candidates: list[tuple[int, int]] = []
+        for data in room_treasures:
+            tx, ty = int(data["x"]), int(data["y"])
+            for dy in range(-3, 4):
+                for dx in range(-3, 4):
+                    x, y = tx + dx, ty + dy
+                    if (dx, dy) == (0, 0) or abs(dx) + abs(dy) > 3 or (x, y) in used_positions or not is_floor(x, y):
+                        continue
+                    if self.get_event(x, y) is not None or self.get_chara(x, y) is not None:
+                        continue
+                    if any(max(abs(int(t["x"]) - x), abs(int(t["y"]) - y)) < 2 for t in self.treasure_data):
+                        continue
+                    if sum(is_floor(x + ax, y + ay) for ax in (-1, 0, 1) for ay in (-1, 0, 1) if (ax, ay) != (0, 0)) < 6:
+                        continue
+                    candidates.append((x, y))
+        if (clear_candidates := [pos for pos in candidates if is_label_clear(*pos)]):
+            return random.choice(clear_candidates)
+        return random.choice(candidates) if candidates else None
+
+    def open_decoy(self, decoy: DecoyTreasure):
+        """おとりの宝箱を開けた (巻き戻しても置き直さない)"""
+        for data in self.decoy_data or []:
+            if (data["x"], data["y"]) == decoy.pos():
+                data["is_opened"] = True
+        self.remove_event(decoy)
 
     def warp_player(self, map_name: str, dest_x: int, dest_y: int):
         if PLAYER is None:
@@ -1828,6 +1989,22 @@ class Player(Character):
     def search(self, mymap: Map):
         """足もとに宝箱またはワープゾーンがあるか調べる"""
         event = mymap.get_event(*self.pos())
+        if isinstance(event, DecoyTreasure):
+            # おとりの宝箱はサーバに送らず、間違ったアクションと同じダメージを与える (巻き戻しても戻さない)
+            SMANAGER.play_se("treasure_open")
+            mymap.open_decoy(event)
+            message = (
+                f"You opened the chest !!\nWhoa! It was a decoy chest !!\f\"{event.name}\" is not a variable declared in line {event.start}..."
+                if ISENGLISH else
+                f"宝箱を開けた！\nなんと! おとりの宝箱だった!!\f「{event.name}」は {event.start}行目で宣言される変数ではありません..."
+            )
+            if self.status["HP"] > 0:
+                self.damage()
+                message += "\fPLAYER took 10 damage !!" if ISENGLISH else "\fプレイヤーに10ダメージ !!"
+            MSGWND.set(message)
+            self.add_log(f"Opened a decoy chest \"{event.name}\"" if ISENGLISH else f"おとりの宝箱「{event.name}」を開けた")
+            self.fp.write(f"decoy_open, {mymap.name},{self.x}, {self.y},{event.name}\n")
+            return True
         if isinstance(event, Treasure):
             # 宝箱を開けることの情報を送信する
             self.sender.send_event(Game2DebuggerEvent(item = ItemInfo(name = event.name, line = event.start), start = event.start, end = event.end))
@@ -4430,6 +4607,27 @@ class Treasure(Event):
     """宝箱"""
     FONT_SIZE = 16
     TEXT_MARGIN = 4
+    # 名前の表示をずらすときの、表示どうしの間隔 (px)
+    LABEL_GAP = 2
+    # 名前の表示の大きさを、宝箱を作る前 (おとりの場所を選ぶとき) に測るためのフォント
+    label_font: pygame.freetype.Font | None = None
+
+    @classmethod
+    def get_label_size(cls, name: str) -> tuple[int, int]:
+        """名前の表示 (文字 + 余白) の幅と高さ"""
+        if cls.label_font is None:
+            cls.label_font = pygame.freetype.SysFont("monospace", cls.FONT_SIZE)
+        text_rect = cls.label_font.get_rect(name)
+        return text_rect.width + cls.TEXT_MARGIN * 2, text_rect.height + cls.TEXT_MARGIN * 2
+
+    @staticmethod
+    def get_default_label_rect(x: int, y: int, name: str) -> pygame.Rect:
+        """マス (x, y) の宝箱の、名前の表示の通常の位置 (宝箱のすぐ上の中央。マップ上の座標)"""
+        width, height = Treasure.get_label_size(name)
+        rect = pygame.Rect(0, 0, width, height)
+        rect.centerx = x * GS + GS // 2
+        rect.bottom = y * GS
+        return rect
 
     def __init__(self, pos: tuple[int, int], name: str, start: int, end: int, func: str, func_groups: list[FuncWarpGroup], mapname: str):
         super().__init__(pos, 138)
@@ -4453,9 +4651,27 @@ class Treasure(Event):
 
         # アイテム名表示枠の矩形（文字サイズ + パディング）
         self.bg_rect = self.text_rect.inflate(self.TEXT_MARGIN * 2, self.TEXT_MARGIN * 2)
+        # 名前の表示のマップ上の位置 (ほかの表示や宝箱に重なるときは Map.layout_treasure_labels がずらす)
+        self.label_rect = self.get_label_candidates()[0]
+
+    def get_label_candidates(self) -> list[pygame.Rect]:
+        """名前の表示を置く位置の候補 (通常の位置、宝箱の下、さらに上、さらに下… の順)"""
+        candidates: list[pygame.Rect] = []
+        step = self.bg_rect.height + self.LABEL_GAP
+        for level in range(4):
+            above = self.bg_rect.copy()
+            above.centerx = self.rect.centerx
+            above.bottom = self.rect.top - level * step
+            candidates.append(above)
+            if level < 3:
+                below = self.bg_rect.copy()
+                below.centerx = self.rect.centerx
+                below.top = self.rect.bottom + level * step
+                candidates.append(below)
+        return candidates
 
     def open(self, data: DeclaredVariableInfo):
-        """宝箱をあける"""
+        """宝箱をあける (おとりの宝箱では呼ばない)"""
         SMANAGER.play_se("treasure_open")
         PLAYER.itembag.add(Item(self.name, data["line"], data["declared_value"]))
 
@@ -4467,9 +4683,14 @@ class Treasure(Event):
         px, py = self.rect.topleft
         screen.blit(self.image, (px - offset_x, py - offset_y))
 
-        # 表示枠を画面上の宝箱の位置に合わせる
-        self.bg_rect.centerx = self.rect.centerx - offset_x
-        self.bg_rect.bottom = self.rect.top - offset_y
+        # 表示枠を画面上の位置に合わせる
+        self.bg_rect.topleft = (self.label_rect.left - offset_x, self.label_rect.top - offset_y)
+
+        # 宝箱から離れた位置にずらした表示は、どの宝箱のものか分かるように線で結ぶ
+        if self.label_rect.bottom < self.rect.top:
+            pygame.draw.line(screen, (0, 0, 0), (self.rect.centerx - offset_x, self.rect.top - offset_y), (self.rect.centerx - offset_x, self.label_rect.bottom - offset_y), 2)
+        elif self.label_rect.top > self.rect.bottom:
+            pygame.draw.line(screen, (0, 0, 0), (self.rect.centerx - offset_x, self.rect.bottom - offset_y), (self.rect.centerx - offset_x, self.label_rect.top - offset_y), 2)
 
         # 文字を表示枠の中央に配置する
         self.text_rect.center = self.bg_rect.center
@@ -4480,6 +4701,13 @@ class Treasure(Event):
         # テキストを描画
         screen.blit(self.text_surface, self.text_rect)
 
+
+
+class DecoyTreasure(Treasure):
+    """おとりの宝箱 (見た目は本物の宝箱と同じ。開けるとダメージを受ける)"""
+
+    def __init__(self, pos: tuple[int, int], name: str, line: int, func: str, mapname: str):
+        super().__init__(pos, name, line, line, func, [], mapname)
 
 class SmallDoor(Event):
     """小さいドアクラス"""
@@ -5693,13 +5921,13 @@ class MiniMapWindow(Window, Map):
         if (hint_target := PLAYER.nearest_hint_target()) is not None:
             self.draw_hint_arrow(screen, hint_target)
 
-        # Treasureの場所を青丸、ワープゾーンの場所を緑丸で表示
-        for event in map.events:
-            if not isinstance(event, (Treasure, MoveEvent)):
-                continue
-            ex, ey = self.tile_center(event.x, event.y)
+        # Treasureの場所を青丸、ワープゾーンの場所を緑丸で表示 (まだ置いていないおとりの宝箱も、本物と同じ青丸で表示する)
+        dots = [((event.x, event.y), self.BLUE if isinstance(event, Treasure) else self.GREEN) for event in map.events if isinstance(event, (Treasure, MoveEvent))]
+        dots += [(pos, self.BLUE) for pos in map.get_minimap_decoy_positions()]
+        for (x, y), color in dots:
+            ex, ey = self.tile_center(x, y)
             if self.y <= ey <= self.y + self.rect[3] and self.x <= ex <= self.x + self.rect[2]:
-                pygame.draw.circle(screen, self.BLUE if isinstance(event, Treasure) else self.GREEN, (ex, ey), self.radius)
+                pygame.draw.circle(screen, color, (ex, ey), self.radius)
 
         for chara in map.charas:
             cx, cy = self.tile_center(chara.x, chara.y)

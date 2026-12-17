@@ -417,9 +417,44 @@ class MapInfo:
         )
 
     # スカラー変数に対応した宝箱の設定 (item_exp_infoは、変数名、値の計算式で使われている変数、計算式で使われている関数、宣言の行数を格納している)
+    # ゲームで宝箱の上に描く名前の表示の大きさ (px)。ゲームの等幅フォント (16px) の1文字の幅は約10px
+    TILE_SIZE = 32
+    TREASURE_LABEL_CHAR_WIDTH = 10
+    TREASURE_LABEL_MARGIN = 4
+    TREASURE_LABEL_HEIGHT = 24
+
+    def get_treasure_rects(self, pos: tuple[int, int], name: str) -> tuple[tuple[float, float, float, float], tuple[float, float, float, float]]:
+        """宝箱 (ローカル座標 (y, x)) の、名前の表示と宝箱の絵の範囲 (左, 上, 右, 下。px)"""
+        y, x = pos
+        label_width = self.TREASURE_LABEL_CHAR_WIDTH * len(name) + self.TREASURE_LABEL_MARGIN * 2
+        center_x = (x + 0.5) * self.TILE_SIZE
+        top = y * self.TILE_SIZE
+        label = (center_x - label_width / 2, top - self.TREASURE_LABEL_HEIGHT, center_x + label_width / 2, top)
+        image = (x * self.TILE_SIZE, top, (x + 1) * self.TILE_SIZE, top + self.TILE_SIZE)
+        return label, image
+
+    def is_treasure_label_clear(self, pos: tuple[int, int], name: str) -> bool:
+        """posに宝箱を置いても、名前の表示がほかの宝箱の名前の表示や絵と重ならないか"""
+        def intersects(a, b):
+            return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
+
+        label, image = self.get_treasure_rects(pos, name)
+        for treasure in self.treasures:
+            other_label, other_image = self.get_treasure_rects(treasure.local_pos, treasure.name)
+            if intersects(label, other_label) or intersects(label, other_image) or intersects(other_label, image):
+                return False
+        return True
+
     def set_treasure(self, room_nodeID: str, item_name: str, var_info: VarInfo, crnt_func_name: str):
         local_y, local_x, height, width = self.room_info[room_nodeID]["room_size"]
-        y, x = self.pick_random_space_pos_from_map(self.event_map[local_y+self.offset["y"]:local_y+self.offset["y"]+height, local_x+self.offset["x"]:local_x+self.offset["x"]+width])
+        room_event_map = self.event_map[local_y+self.offset["y"]:local_y+self.offset["y"]+height, local_x+self.offset["x"]:local_x+self.offset["x"]+width]
+        # 名前の表示が重ならない場所を優先する (部屋が狭くて見つからなければ、空いている場所から選び、ゲームが表示をずらす)
+        space_positions = np.argwhere(room_event_map == 0)
+        clear_positions = [pos for pos in space_positions if self.is_treasure_label_clear((local_y+int(pos[0]), local_x+int(pos[1])), item_name)]
+        if clear_positions:
+            y, x = clear_positions[np.random.choice(len(clear_positions))]
+        else:
+            y, x = self.pick_random_space_pos_from_map(room_event_map)
         self.treasures.append(Treasure((local_y+y, local_x+x), item_name, var_info, crnt_func_name))
         self.execution_lines[var_info["start"]] = var_info["end"]
         self.event_map[local_y+self.offset["y"]+y, local_x+self.offset["x"]+x] = self.ISEVENT
