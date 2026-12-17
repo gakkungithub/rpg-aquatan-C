@@ -514,8 +514,7 @@ def main():
 
             PAUSEWND = PauseWindow(SCR_RECT)
             # コマンド入力ウィンドウ
-            CMNDWND = CommandWindow(TXTBOX_RECT)
-            CMNDWND.hide()
+            CMNDWND = CommandWindow(TXTBOX_RECT)  # 作った時点で閉じている (hide() を呼ぶと閉じる音が鳴る)
             # endregion
 
             load_charachips()
@@ -2602,7 +2601,7 @@ class Player(Character):
             # HPが満タンで回復しなかったときは、メッセージを出さない (ログには残す)
             if (healed := self.heal(MANUAL_CLEAR_HEAL_AMOUNT)) > 0:
                 bonus = f"Bonus: HP +{healed} !!" if ISENGLISH else f"ボーナスでHPが{healed}回復しました!!"
-                MSGWND.bonus_messages.append(f"{cleared}\n{bonus}")
+                MSGWND.bonus_messages.append((f"{cleared}\n{bonus}", "heal"))
             self.add_log(f"{cleared} (HP +{healed})")
             self.fp.write(f"manual_clear, {manual_clear['kind']}, {manual_clear['func']}, {manual_clear['line']}, {healed}\n")
 
@@ -2930,17 +2929,24 @@ class MessageWindow(Window):
         self.file_message = ""
         self.memory_message = ""
         self.str_messages: list[str] = []
-        # 自力で関数・ループを抜けたボーナスと、ワープ装置が直ったことのメッセージ (処理のメッセージの後に出す)
-        self.bonus_messages: list[str] = []
+        # 自力で関数・ループを抜けたボーナスと、ワープ装置が直ったことのメッセージと、そのページを出すときの効果音 (処理のメッセージの後に出す)
+        self.bonus_messages: list[tuple[str, str]] = []
+        # ページの番号 → そのページを出すときの効果音 (ないページは message_window)
+        self.page_se: dict[int, str] = {}
 
         self.var_quiz_list: list[tuple[tuple[str, ...], bool]] = []
         self.var_quiz_answer = True
 
     def set(self, base_message: str, choice_message_info: tuple[list[str],str] | None = None, se: str = "message_window"):
-        """メッセージをセットしてウィンドウを画面に表示する (se はウィンドウを開くときの効果音)"""
+        """メッセージをセットしてウィンドウを画面に表示する
+
+        se は base_message の最初のページを出すときの効果音。ボーナスのメッセージは、それぞれの効果音 (回復など) をそのページで鳴らす。
+        ほかのページは message_window
+        """
         message_list: list[str] = []
+        # message_list の要素の番号 → その要素の最初のページで鳴らす効果音
+        item_se: dict[int, str] = {}
         if base_message or len(self.new_std_messages) or len(self.str_messages) or len(self.file_message) or len(self.memory_message) or len(self.bonus_messages):
-            SMANAGER.play_se(se)
             if len(self.new_std_messages):
                 message_list.append("\n".join(["Output:" if ISENGLISH else "コンソール出力:", *self.new_std_messages]))
                 self.new_std_messages = []
@@ -2949,9 +2955,12 @@ class MessageWindow(Window):
                 self.str_messages = []
             # 選択肢のある質問 (スキップするかなど) では、ボーナスのメッセージを質問より前に出す
             if len(self.bonus_messages) and choice_message_info is not None:
-                message_list.extend(self.bonus_messages)
+                for bonus_message, bonus_se in self.bonus_messages:
+                    item_se[len(message_list)] = bonus_se
+                    message_list.append(bonus_message)
                 self.bonus_messages = []
             if len(base_message):
+                item_se[len(message_list)] = se
                 message_list.append(base_message)
             if len(self.file_message):
                 message_list.append(self.file_message)
@@ -2960,7 +2969,9 @@ class MessageWindow(Window):
                 message_list.append(self.memory_message)
                 self.memory_message = ""
             if len(self.bonus_messages):
-                message_list.extend(self.bonus_messages)
+                for bonus_message, bonus_se in self.bonus_messages:
+                    item_se[len(message_list)] = bonus_se
+                    message_list.append(bonus_message)
                 self.bonus_messages = []
 
         if choice_message_info is not None:
@@ -2981,10 +2992,17 @@ class MessageWindow(Window):
         self.hide_flag = False
         # 全角スペースで初期化
         self.text = ""
-        # メッセージをセット
+        # メッセージをセット (各要素の最初のページの番号を求め、そのページの効果音を決める)
         p = 0
-        message = "\f".join(message_list)
-        for ch in message:
+        self.page_se = {}
+        message_chars: list[tuple[str, int | None]] = []
+        for index, item in enumerate(message_list):
+            if index > 0:
+                message_chars.append(("\f", None))
+            message_chars.extend((ch, index if i == 0 else None) for i, ch in enumerate(item))
+        for ch, item_index in message_chars:
+            if item_index is not None and item_index in item_se:
+                self.page_se.setdefault(p // self.max_chars_per_page, item_se[item_index])
             if ch == "\n":  # \nは改行文字
                 self.text += "\n"
                 self.text += "　" * (self.max_chars_per_line - (p+1) % self.max_chars_per_line)
@@ -2997,6 +3015,7 @@ class MessageWindow(Window):
                 self.text += ch
                 p += 1
 
+        SMANAGER.play_se(self.page_se.get(0, "message_window"))
         self.show()
 
     def update(self):
@@ -3132,7 +3151,8 @@ class MessageWindow(Window):
             self.move_player_to_loop_condition(skip_result["line"], fieldmap)
             stop_kind = "loop_jumped" if skip_result.get("loop_jumped") else "loop_skip_stopped"
             PLAYER.fp.write(f"{stop_kind}, {fieldmap.name},{PLAYER.x}, {PLAYER.y}\n")
-            self.set(skip_result["message"])
+            # 「はい」でスキップが止まったときは、ワープ装置が壊れた
+            self.set(skip_result["message"], se = "message_window" if skip_result.get("loop_jumped") else "broken_warp")
             PLAYER.remove_all_itemvalue_comment()
             PLAYER.update_item_values(skip_result["items"])
             return
@@ -3220,7 +3240,7 @@ class MessageWindow(Window):
     def warp_into_checking_function(self, fieldmap: Map, message: str | None = None):
         """スキップしない関数 (確認中の関数) の処理へ遷移する
 
-        message: 遷移の後に、サーバからの遷移のメッセージの代わりに出すメッセージ (スキップを拒否されたとき)
+        message: 遷移の後に、サーバからの遷移のメッセージの代わりに出すメッセージ (スキップを拒否された (ワープ装置が壊れた) とき)
         """
         if len(PLAYER.checking_func) == 0:
             sys.exit("checking func info is not found")
@@ -3229,7 +3249,10 @@ class MessageWindow(Window):
         next_func = skip_result["next_func"]
         PLAYER.add_log(f"Moved to function \"{next_func["name"]}\"" if ISENGLISH else f"関数 「{next_func["name"]}」 に遷移")
         PLAYER.add_local_item_layer(items_from(next_func["items"]))
-        self.set(skip_result['message'] if message is None else message)
+        if message is None:
+            self.set(skip_result['message'])
+        else:
+            self.set(message, se = "broken_warp")
         # 今は一つのファイルだけに対応しているので、マップ名は現在のマップと同じ
         PLAYER.move_history.append(PlayerFuncHistory(mapname = fieldmap.name, x = PLAYER.x, y = PLAYER.y, line = skip_result["from_line"], func = PLAYER.func))
         PLAYER.func = next_func["name"]
@@ -3347,7 +3370,7 @@ class MessageWindow(Window):
             self.hide()
         # ▼が表示されてれば次のページへ
         if self.next_flag:
-            SMANAGER.play_se("message_window")
+            SMANAGER.play_se(self.page_se.get(self.cur_page + 1, "message_window"))
             self.cur_page += 1
             self.cur_pos = 0
             self.next_flag = False
@@ -5228,6 +5251,9 @@ class LevelSelectWindow(Window):
     NUMBER_COLOR = Color(255, 255, 255, 255)
     SELECTED_NUMBER_COLOR = Color(255, 255, 0, 255)
     DISABLED_ARROW_ALPHA = 80  # これ以上進めない向きの矢印は薄く描く
+    # 左上の「レベル」(Lv.) のラベル。レベル1の上に立つキャラの左の空き (約30px) に収まる大きさにする
+    LABEL_FONT_SIZE = 10
+    LABEL_MARGIN = 4
     speed = Character.speed
     animcycle = Character.animcycle
 
@@ -5260,6 +5286,7 @@ class LevelSelectWindow(Window):
         self.chara_x = self._chara_x_of(self.level)
         self.image = self.images[0]
         self.is_visible = True
+        self.label_font = pygame.freetype.Font(resource_path(FONT_DIR + FONT_NAME), self.LABEL_FONT_SIZE)
 
     def _number_center_x(self, level: int) -> int:
         return self.line_left + self.LEVEL_SPACING * (level - MIN_LEVEL) + self.LEVEL_SPACING // 2
@@ -5295,6 +5322,9 @@ class LevelSelectWindow(Window):
             return
 
         Window.draw(self)
+        # ステージ選択画面で言語を切り替えられるので、描くたびに今の言語で作る
+        label_surf, _ = self.label_font.render("Lv." if ISENGLISH else "レベル", self.NUMBER_COLOR)
+        self.surface.blit(label_surf, (self.LABEL_MARGIN, self.LABEL_MARGIN))
         self.surface.blit(self.image, (self.chara_x, self.CHARA_TOP))
         pygame.draw.line(self.surface, self.LINE_COLOR, (self.line_left, self.line_y), (self.line_right, self.line_y), self.LINE_WIDTH)
         for level in range(MIN_LEVEL, MAX_LEVEL + 1):
@@ -6257,7 +6287,7 @@ class EventSender:
                     if (manual_clears := msg.get("manual_clears")):
                         PLAYER.apply_manual_clear_bonuses(manual_clears)
                     if msg.get("warp_device_fixed"):
-                        MSGWND.bonus_messages.append("The warp device is fixed !!" if ISENGLISH else "ワープ装置が直りました!!")
+                        MSGWND.bonus_messages.append(("The warp device is fixed !!" if ISENGLISH else "ワープ装置が直りました!!", "message_window"))
 
                 if "line" in msg:
                     self.programCodeWindow.update_code_line(msg["line"])
@@ -6324,7 +6354,7 @@ class SoundManager:
 
     def load_initial(self):
         for name in ("button_io", "scroll", "stage_entry", "pause_open", "pause_close", "game_over", "walk", "grass_walk", "sand_walk", "iron_walk", "steel_walk", "goal", "warp", "skip", "rollback",
-            "message_window", "select_menu_cursor", "treasure_open", "door_open", "door_close", "command_open", "command_close", "rollback_cursor", "incorrect_action", "hp_warning", "decoy", "quiz_correct", "level_up", "level_down", "hint",):
+            "message_window", "select_menu_cursor", "treasure_open", "door_open", "door_close", "command_open", "command_close", "rollback_cursor", "incorrect_action", "hp_warning", "decoy", "quiz_correct", "level_up", "level_down", "hint", "broken_warp", "heal",):
             self.load(name)
 
     def load(self, name: str):
