@@ -4592,7 +4592,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
         def should_stop_loop_skip(self, loop_status_handler: DynamicNonVarStatusHandler, loop_line_info: LoopLineInfo, skipped_iterations: int, is_jump: bool) -> bool:
             """ループを飛ばしている間、条件の行に戻ってきた(次の繰り返しが始まる)ときに、飛ばすのを止めるか決める
 
-            is_jump: 「スキップしない」を選んで、ワープ装置の暴走でランダムな繰り返しまで飛ばしている
+            is_jump: 「スキップしない」を選んで、ランダムな繰り返しまで飛ばしている
             """
             if is_jump:
                 return self.loop_random.random() < loop_jump_stop_rate(skipped_iterations)
@@ -4652,7 +4652,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
             if (is_skip := event.get("skip")) is None:
                 sys.exit("\"skip\" attribute is not found in a sent message")
-            # 「スキップしない」を選んでも、ワープ装置の暴走で、ランダムな繰り返しまで飛ばしてから自力で進めさせる
+            # 「スキップしない」を選んでも、ランダムな繰り返しまで飛ばしてからプレイヤーに進めさせる
             is_jump = not is_skip
 
             is_stopped = False
@@ -4727,9 +4727,9 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 if is_jump:
                     stopped_event["loop_jumped"] = True
                     stopped_message = (
-                        f"Whoa! The warp device went haywire, and you were warped to iteration {loop_line_info['iteration']} of the loop !!\fGo on by yourself from here !!"
+                        f"Since you chose not to skip, you moved on to iteration {loop_line_info['iteration']} of the loop !!"
                         if self.is_english else
-                        f"なんと! ワープ装置が暴走して、{loop_line_info['iteration']}回目のループに飛びました!!\fここから自力で進めましょう!!"
+                        f"スキップしなかったので、{loop_line_info['iteration']}回目のループに入りました!!"
                     )
                 else:
                     loop_line_info["skip_stop_count"] += 1
@@ -4746,9 +4746,9 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             if is_jump:
                 # 止める繰り返しに着く前に、ループが終わった (条件が偽、break、return)
                 send_event["message"] = (
-                    "Whoa! The warp device went haywire, and you got out of the loop !!"
+                    "Since you chose not to skip, you went through to the end of the loop !!"
                     if self.is_english else
-                    "なんと! ワープ装置が暴走して、ループを脱出してしまいました!!"
+                    "スキップしなかったので、ループの最後まで進みました!!"
                 )
 
             send_event["message"] = self.prepend_std_function_notifications(send_event["message"])

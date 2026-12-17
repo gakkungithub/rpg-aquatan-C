@@ -1990,8 +1990,9 @@ class Player(Character):
         """足もとに宝箱またはワープゾーンがあるか調べる"""
         event = mymap.get_event(*self.pos())
         if isinstance(event, DecoyTreasure):
-            # おとりの宝箱はサーバに送らず、間違ったアクションと同じダメージを与える (巻き戻しても戻さない)
-            SMANAGER.play_se("treasure_open")
+            # おとりの宝箱はサーバに送らず、間違ったアクションと同じダメージを与える (巻き戻しても戻さない)。
+            # 効果音は、宝箱を開ける音とダメージの音の代わりに、おとりの音だけを鳴らす
+            SMANAGER.play_se("decoy")
             mymap.open_decoy(event)
             message = (
                 f"You opened the chest !!\nWhoa! It was a decoy chest !!\f\"{event.name}\" is not a variable declared in line {event.start}..."
@@ -1999,7 +2000,7 @@ class Player(Character):
                 f"宝箱を開けた！\nなんと! おとりの宝箱だった!!\f「{event.name}」は {event.start}行目で宣言される変数ではありません..."
             )
             if self.status["HP"] > 0:
-                self.damage()
+                self.damage(se = None)
                 message += "\fPLAYER took 10 damage !!" if ISENGLISH else "\fプレイヤーに10ダメージ !!"
             MSGWND.set(message)
             self.add_log(f"Opened a decoy chest \"{event.name}\"" if ISENGLISH else f"おとりの宝箱「{event.name}」を開けた")
@@ -2609,8 +2610,10 @@ class Player(Character):
             SMANAGER.stop_se("hp_warning")
         return self.status["HP"] - previous_hp
 
-    def damage(self, amount: int = DAMAGE_AMOUNT):
-        SMANAGER.play_se("incorrect_action")
+    def damage(self, amount: int = DAMAGE_AMOUNT, se: str | None = "incorrect_action"):
+        """HPを減らす。se はダメージの効果音 (呼び出し元が別の効果音を鳴らすときは None)"""
+        if se is not None:
+            SMANAGER.play_se(se)
         previous_hp = self.status["HP"]
         self.status["HP"] -= amount
         self.damage_label = f"-{amount}"
@@ -3232,7 +3235,7 @@ class MessageWindow(Window):
         # メッセージを先に進める。ただし、選択メッセージの場合、全てのメッセージが表示されるまで次には行けないようにする (暴発阻止のため)
         if self.choice_messages and self.hide_flag:
             if self.choice_type == "loop_skip":
-                # 「スキップしない」でも、ワープ装置の暴走でランダムな繰り返しまで飛ぶので、スキップと同じ形の応答を受け取る
+                # 「スキップしない」でもランダムな繰り返しまで飛ぶので、スキップと同じ形の応答を受け取る
                 DIMWND.show(200, "skip")
                 self.sender.send_event(Game2DebuggerEvent(skip = self.choice_messages[self.selecting_choice_index] in ("はい", "Yes")))
                 self.handle_skip_result("loop_skip", self.sender.receive_json(), fieldmap)
@@ -3253,6 +3256,7 @@ class MessageWindow(Window):
                 # 選んだ答えがクイズの答え(値が変わったか)と一致すれば正解、そうでなければダメージを与える
                 if self.choice_messages[self.selecting_choice_index] in ("はい", "Yes"):
                     if self.var_quiz_answer:
+                        SMANAGER.play_se("quiz_correct")
                         message = "CORRECT !!\nIts value has changed !!" if ISENGLISH else "正解です!!\n値は変わってます !!"
                     else:
                         message = "INCORRECT...\nIts value has changed !!" if ISENGLISH else "不正解です...\n値は変わってません !!"
@@ -3262,6 +3266,7 @@ class MessageWindow(Window):
                         message = "INCORRECT...\nIts value has not changed !!" if ISENGLISH else "不正解です...\n値は変わってます !!"
                         PLAYER.damage()
                     else:
+                        SMANAGER.play_se("quiz_correct")
                         message = "CORRECT !!\nIts value has not changed !!" if ISENGLISH else "正解です!!\n値は変わってませせん !!"
                 # 次の問題があるならさらに追加する
                 if len(self.var_quiz_list):
@@ -6313,7 +6318,7 @@ class SoundManager:
 
     def load_initial(self):
         for name in ("button_io", "scroll", "stage_entry", "pause_open", "pause_close", "game_over", "walk", "grass_walk", "sand_walk", "iron_walk", "steel_walk", "goal", "warp", "skip", "rollback",
-            "message_window", "select_menu_cursor", "treasure_open", "door_open", "door_close", "command_open", "command_close", "rollback_cursor", "incorrect_action", "hp_warning",):
+            "message_window", "select_menu_cursor", "treasure_open", "door_open", "door_close", "command_open", "command_close", "rollback_cursor", "incorrect_action", "hp_warning", "decoy", "quiz_correct",):
             self.load(name)
 
     def load(self, name: str):
