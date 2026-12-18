@@ -20,7 +20,7 @@
             "y": 9,
             "dir": 0,
             "movetype": 1,
-            "message": "Congraturations !! Here is A Goal !!",
+            "message": "Congratulations !! Here is A Goal !!",
             "execution_info": {
                 "type": "return",
                 "line": 27

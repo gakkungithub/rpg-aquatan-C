@@ -2081,7 +2081,7 @@ class AST2Flowchart:
 
         comp_stmt_cursor, cond_cursor = children
         if self.get_cursor_extent_start(cond_cursor).line != self.get_cursor_extent_end(cond_cursor).line:
-            set_sys_exit_error_msg("condition expression has to be in one line", "do-while文の条件式は1行で書いてください")
+            set_sys_exit_error_msg("condition expression has to be in one line", "do while文の条件式は1行で書いてください")
 
         self.line_info_dict[self.scanning_func].set_execution_line(self.get_cursor_extent_start(cursor).line)
         self.register_execution_info(init_nodeID, create_do_while_execution_info(self.get_cursor_extent_start(cursor).line, None))

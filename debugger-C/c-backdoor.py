@@ -3819,7 +3819,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                     self.pop_top_expr_status_handler_dict()
 
                 if self.is_end:
-                    send_event["message"] = "Congraturations!! Here is a goal!!" if self.is_english else "おめでとうございます!! ここがゴールです!!"
+                    send_event["message"] = "Congratulations!! Here is a goal!!" if self.is_english else "おめでとうございます!! ここがゴールです!!"
                     send_event["is_finished"] = True
             else:
                 return "incorrect"
@@ -4565,10 +4565,11 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             self.complete_manual_iteration(loop_line_info)
             loop_line_info["iteration"] += 1
 
+            loop_type = loop_line_info["type"].replace("_", " ")  # do_while は do while と書く
             question = (
-                f"Will you skip {loop_line_info['type']} loop of line {loop_line_info['top_edge']} to {loop_line_info['bottom_edge']} ?"
+                f"Will you skip {loop_type} loop of line {loop_line_info['top_edge']} to {loop_line_info['bottom_edge']} ?"
                 if self.is_english else
-                f"{loop_line_info['top_edge']}から{loop_line_info['bottom_edge']}行の{loop_line_info['type']}文の処理をスキップしますか?"
+                f"{loop_line_info['top_edge']}から{loop_line_info['bottom_edge']}行の{loop_type}文の処理をスキップしますか?"
             )
             if self.has_stdin_in_lines(self.func_name, range(loop_line_info["top_edge"], loop_line_info["bottom_edge"] + 1), set()):
                 question = f"{self.get_stdin_notice_before_skip()}\f{question}"

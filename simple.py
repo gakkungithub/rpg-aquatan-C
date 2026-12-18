@@ -94,6 +94,11 @@ def level_settings() -> LevelSettings:
     return LEVEL_SETTINGS[GAME_LEVEL]
 
 
+def statement_type_label(statement_type: str) -> str:
+    """メッセージやログに出す構文の種類 (do_while を do while と書く)"""
+    return statement_type.replace("_", " ")
+
+
 def manual_clear_bonus_key(manual_clear: ManualClearInfo) -> tuple[str, str, int]:
     """自力で進めたボーナスを1度だけにするための記録のキー (関数は再帰でも1度だけにするため、行は見ない)"""
     return (manual_clear["kind"], manual_clear["func"], manual_clear["line"] if manual_clear["kind"] == "loop" else 0)
@@ -1890,7 +1895,7 @@ class Player(Character):
             9: ([["Welcome to the C Dungeon Game !!"], ["You are a character with a blue hat !!"], ["Let's begin tutorial !!"],["Move right with the right key (or d key) onto the treasure box !!", "Then, open the box with \"f\" key for item !!"]], ["Get item \"test\" !!"], (27,27)),
             11: ([["You got item !!"], ["You can check the item on the right-top window !!"], ["Get item left-top the next !! (keep holding an arrow key, WASD key or arrow button to dash)"]], ["Get item \"c\" !!"], (19,20)),
             14: ([["There are types of items (variables)", "Different icons for different types !!"], ["Highlight is set to the item with new value, and you can check about the value clicking on the highlighted line !!"], ["Next, open the right door, and talk to the character with a correct C condition over the door !!"]], ["Talk to the right character !!"], (26,19)),
-            20: ([["Talk to a white character next!!"], ["They are supervisers of C expressions, and do the expressions for you !!"], ["Similar to condition check, you can understand about the expressions on a red string !!"]], ["Talk to the white", "exp character !!"], (27,17)),
+            20: ([["Talk to a white character next!!"], ["They are supervisors of C expressions, and do the expressions for you !!"], ["Similar to condition check, you can understand about the expressions on a red string !!"]], ["Talk to the white", "exp character !!"], (27,17)),
             24: ([["Open a treasure box after getting in the right warp zone !!"], ["It looks like the expression contains a function \"testCheck\"..."],
                  ["Go through a function or", "loop by yourself without", "skipping it, and you", f"recover up to {MANUAL_CLEAR_HEAL_AMOUNT} HP", "if your HP is not full !!"]], ["Get item \"finalResult\" !!"], (5,11)),
             27: ([["Then, the final mission is... to talk to a brown Goal character !!"], ["But, if you are nervous with how-to-play, check it going the past !!"], ["You can go back the past with \"r\" key or Rollback button in status !!", "(it uses RP !!)"], ["Rolling back recovers half", "of the HP lost by mistakes", "since that point !!"]], ["Talk to the brown", "Goal Character !!"], (6,9)),
@@ -2354,10 +2359,12 @@ class Player(Character):
                 self.add_log("Here is a goal" if ISENGLISH else "ゴールに辿り着いた")
 
                 if mymap.name in ("tutorial", "tutorial_en"):
+                    # キーボード・マウスでは画面にPauseボタンを出さないので、pキーで案内する
+                    pause_guide_en, pause_guide_ja = ("the Pause button left-bottom", "左下のPauseボタン") if INPUT_MODE == "touch" else ("\"p\" key", "pキー")
                     received_event['message'] += (
-                        "\fTutorial is end !!\fCheck how to play this game with the Pause button left-bottom !!\n(There is also a button back to the Stage-Select menu)\fNow begins the Dungeon Game !!"
+                        f"\fThe tutorial is over !!\fCheck how to play this game with {pause_guide_en} !!\n(There is also a button back to the Stage-Select menu)\fNow begins the Dungeon Game !!"
                         if ISENGLISH else
-                        "\fこれでチュートリアルは終了です!!\fゲーム途中で分からない操作があれば左下のPauseボタンで確認しましょう!!\n(ステージ選択画面に戻るボタンもその画面にあります)\fでは、C言語ダンジョンを楽しんでください!!"
+                        f"\fこれでチュートリアルは終了です!!\fゲーム途中で分からない操作があれば{pause_guide_ja}で確認しましょう!!\n(ステージ選択画面に戻るボタンもその画面にあります)\fでは、C言語ダンジョンを楽しんでください!!"
                     )
 
                 MSGWND.set(received_event['message'], (["Back to the Stage-Select menu"] if ISENGLISH else ["ステージ選択画面に戻る"], 'finished'))
@@ -2412,7 +2419,7 @@ class Player(Character):
             self.add_log(f"Skipped function \"{target['func']}\"" if ISENGLISH else f"関数「{target['func']}」の処理をスキップ")
             return
 
-        line, loop_type = target["line"], target["loop_type"].replace("_", " ")
+        line, loop_type = target["line"], statement_type_label(target["loop_type"])
         iteration = skip_result.get("iteration")
         if skip_result.get("loop_skip_stopped"):
             if skip_result.get("loop_jumped"):
@@ -2442,9 +2449,9 @@ class Player(Character):
             en, ja = f"Checked while condition of line {line} is {en_tf}", f"{line}行目のwhile文の条件が{ja_tf}であることを確認"
         elif exec_type == "do_while":
             if execution_info["condition"] is None:
-                en, ja = f"The first do-while loop began from line {line}", f"{line}行目から最初のdo while処理が始まりました"
+                en, ja = f"The first do while loop began from line {line}", f"{line}行目から最初のdo while処理が始まりました"
             else:
-                en, ja = f"Checked do-while condition of line {line} is {en_tf}", f"{line}行目のdo while文の条件が{ja_tf}であることを確認"
+                en, ja = f"Checked do while condition of line {line} is {en_tf}", f"{line}行目のdo while文の条件が{ja_tf}であることを確認"
         elif exec_type == "for":
             en, ja = f"Checked for-condition of line {line} is {en_tf}", f"{line}行目のfor文の条件が{ja_tf}であることを確認"
         elif exec_type == "for_initializer":
@@ -2716,7 +2723,7 @@ class Player(Character):
                 cleared = (f"You got out of function \"{manual_clear['func']}\" by yourself !!" if ISENGLISH
                            else f"関数 {manual_clear['func']} を自力で抜け出しました!!")
             else:
-                loop_type = manual_clear["loop_type"].replace("_", "-")
+                loop_type = statement_type_label(manual_clear["loop_type"])
                 cleared = (f"You went through one iteration of the {loop_type} loop of line {manual_clear['line']} by yourself !!" if ISENGLISH
                            else f"{manual_clear['line']}行目の{loop_type}文の1回分を自力で進めました!!")
 
@@ -3047,6 +3054,7 @@ class MessageWindow(Window):
     def __init__(self, rect: pygame.Rect, sender: EventSender):
         Window.__init__(self, rect, 18)
         self.color = self.WHITE
+        self.baseline_from_center: int | None = None  # 行の縦の中央からベースラインまでの距離 (baseline_offset で初回に求める)
 
         self.sender = sender
         self.text_rect = self.rect.inflate(-self.TEXT_MARGIN*3, -self.TEXT_MARGIN*3)
@@ -3263,6 +3271,13 @@ class MessageWindow(Window):
 
         Window.blit(self, screen)
 
+    def baseline_offset(self, y: int) -> int:
+        """1文字を描く行の上端 y から、ベースラインの y 座標を求める"""
+        if self.baseline_from_center is None:
+            reference_rect = self.font.get_rect("あ")
+            self.baseline_from_center = reference_rect.y - reference_rect.height // 2
+        return y + self.font_size // 2 + self.baseline_from_center
+
     def draw_character(self, screen: pygame.Surface, pos: tuple[int, int], ch: str):
         """1文字だけ描画する"""
         if ch in [" ", "　"]:
@@ -3271,7 +3286,8 @@ class MessageWindow(Window):
         x, y = pos
         try:
             surf, rect = self.font.render(ch, self.color)
-            screen.blit(surf, (x, y+(self.font_size//2) - rect[3]//2))
+            # 文字ごとに縦の中央へそろえると「_」が「-」の高さに来るので、全角文字を中央に置いたときのベースラインにそろえる
+            screen.blit(surf, (x, self.baseline_offset(y) - rect.y))
         except KeyError:
             print(f"描画できない文字があります:{ch}")
 
@@ -3376,7 +3392,7 @@ class MessageWindow(Window):
                 else:
                     execution_info = None
             if execution_info is not None:
-                skip_result['message'] += f'\fmoved to end of the {execution_info["type"]} statement line {line} !!' if ISENGLISH else f'\f{line}行の{execution_info["type"]}文の終了直前まで遷移しました!!'
+                skip_result['message'] += f'\fmoved to end of the {statement_type_label(execution_info["type"])} statement line {line} !!' if ISENGLISH else f'\f{line}行の{statement_type_label(execution_info["type"])}文の終了直前まで遷移しました!!'
 
         self.set(skip_result['message'])
         PLAYER.remove_all_itemvalue_comment()
@@ -3461,15 +3477,15 @@ class MessageWindow(Window):
                         SMANAGER.play_se("quiz_correct")
                         message = "CORRECT !!\nIts value has changed !!" if ISENGLISH else "正解です!!\n値は変わってます !!"
                     else:
-                        message = "INCORRECT...\nIts value has changed !!" if ISENGLISH else "不正解です...\n値は変わってません !!"
+                        message = "INCORRECT...\nIts value has not changed !!" if ISENGLISH else "不正解です...\n値は変わってません !!"
                         PLAYER.damage()
                 else:
                     if self.var_quiz_answer:
-                        message = "INCORRECT...\nIts value has not changed !!" if ISENGLISH else "不正解です...\n値は変わってます !!"
+                        message = "INCORRECT...\nIts value has changed !!" if ISENGLISH else "不正解です...\n値は変わってます !!"
                         PLAYER.damage()
                     else:
                         SMANAGER.play_se("quiz_correct")
-                        message = "CORRECT !!\nIts value has not changed !!" if ISENGLISH else "正解です!!\n値は変わってませせん !!"
+                        message = "CORRECT !!\nIts value has not changed !!" if ISENGLISH else "正解です!!\n値は変わってません !!"
                 # 次の問題があるならさらに追加する
                 if len(self.var_quiz_list):
                     message += "\fNext Question !!" if ISENGLISH else "\f次の問題です !!"

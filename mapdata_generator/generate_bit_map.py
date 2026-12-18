@@ -596,7 +596,7 @@ class MapInfo:
                 y = int(chara_return.local_pos[0]+self.offset["y"]),
                 dir = 0,
                 movetype = 1,
-                message = ("Congraturations !! Here is A Goal !!" if self.is_english else "おめでとうございます!! ここがゴールです!!") if chara_return.func_name == "main" else (f"This is the end of function \"{chara_return.func_name}\" !!" if self.is_english else f"ここが {chara_return.func_name} の終了地点です!!"),
+                message = ("Congratulations !! Here is A Goal !!" if self.is_english else "おめでとうございます!! ここがゴールです!!") if chara_return.func_name == "main" else (f"This is the end of function \"{chara_return.func_name}\" !!" if self.is_english else f"ここが {chara_return.func_name} の終了地点です!!"),
                 execution_info = chara_return.execution_info,
                 detail = self.convert_to_comment_window_info(chara_return.comment_window_info),
                 func = chara_return.func_name
@@ -1235,7 +1235,7 @@ class BitMapGenerator:
                 crnt_room_nodeID = nodeID
 
                 func_reference_group = FuncReferenceGroup(
-                    name = f"do-while condition line of {expr_node_info["line"]}" if self.is_english else f"{expr_node_info["line"]}行目のdo-while条件",
+                    name = f"do while condition line of {expr_node_info["line"]}" if self.is_english else f"{expr_node_info["line"]}行目のdo while条件",
                     func = expr_node_info["funcs"]
                 ) if len(expr_node_info["funcs"]) else None
 
@@ -1255,9 +1255,9 @@ class BitMapGenerator:
                             to_nodeID,
                             self.create_comment_window_info(
                                 detail = [
-                                    ["do-while", f"of line {expr_node_info["line"]} is true"]
+                                    ["do while", f"of line {expr_node_info["line"]} is true"]
                                     if self.is_english else
-                                    [f"{expr_node_info["line"]}行目のdo-while文の", "が真"]
+                                    [f"{expr_node_info["line"]}行目のdo while文の", "が真"]
                                 ],
                                 hover = [expr_node_info["comments"]],
                                 func_reference_group = func_reference_group,
@@ -1270,9 +1270,9 @@ class BitMapGenerator:
                             to_nodeID,
                             self.create_comment_window_info(
                                 detail = [
-                                    ["do-while", f"of line {expr_node_info["line"]} is false"]
+                                    ["do while", f"of line {expr_node_info["line"]} is false"]
                                     if self.is_english else
-                                    [f"{expr_node_info["line"]}行目のdo-while文の", "が偽"]
+                                    [f"{expr_node_info["line"]}行目のdo while文の", "が偽"]
                                 ],
                                 hover = [expr_node_info["comments"]],
                                 func_reference_group = func_reference_group,
@@ -1886,7 +1886,7 @@ class BitMapGenerator:
                 crnt_room_nodeID,
                 trueNodeID,
                 self.create_comment_window_info(
-                    detail = [[f"the first do-while loop begins from line {line}"] if self.is_english else [f"{line}行目からdo-while文を始めます"]]
+                    detail = [[f"the first do while loop begins from line {line}"] if self.is_english else [f"{line}行目からdo while文を始めます"]]
                 ),
                 self.func_name,
                 warp_nodeID = nodeID
