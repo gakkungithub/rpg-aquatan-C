@@ -771,6 +771,8 @@ def main():
                     CMDSELWND.draw(screen)
                 if is_osk_active:
                     OSKWND.draw(screen)
+                # 関数名の吹き出しは操作ガイドのウィンドウなどに重なるので、最後に描く
+                STATUSWND.draw_func_name_tooltip(screen)
 
                 for event in pygame.event.get():
                     if event.type == QUIT:
@@ -903,6 +905,7 @@ def main():
 
                         if STATUSWND.is_hint_button_clicked(event.pos):
                             PLAYER.request_hint()
+                        STATUSWND.handle_func_row_tap(event.pos)
 
                         if cmd == BTNWND.is_clicked(event.pos):
                             if cmd == "pause":
@@ -3986,6 +3989,16 @@ class StatusWindow(Window):
     HINT_BUTTON_COLOR = pygame.Color(0, 120, 200, 255)
     HINT_BUTTON_DISABLED_COLOR = pygame.Color(100, 100, 100, 255)
     HINT_BUTTON_FONT_SIZE = 12
+    # 現在地の関数名は、入りきらないときだけ順に小さくし、最も小さくしても入らなければ省略する
+    FUNC_NAME_FONT_SIZES = (16, 14, 12)
+    FUNC_ROW_Y = 30
+    FUNC_LABEL_TO_NAME_GAP = 8
+    FUNC_NAME_RIGHT_MARGIN = 4
+    ELLIPSIS = "…"
+    # 縮小・省略した関数名の全体を出す吹き出し (タッチパネルではタップで出し、この時間で消す)
+    TOOLTIP_BG_COLOR = pygame.Color(0, 0, 0, 220)
+    TOOLTIP_PADDING = 6
+    TOOLTIP_TOUCH_FRAMES = MAX_FRAME_PER_SEC * 3
 
     def __init__(self, rect: pygame.Rect, player: Player, stage_index: int):
         Window.__init__(self, rect, 16)
@@ -3998,6 +4011,87 @@ class StatusWindow(Window):
         self.hint_button_rect = pygame.Rect(self.width - 82, 8, 72, 22)
         # 言語はステージ中に変わらないので、ラベルは一度だけ描いて使い回す (ボタンの色だけ MP に合わせて毎回変える)
         self.hint_button_label, _ = self.hint_button_font.render(f"Hint (MP{HINT_MP_COST})" if ISENGLISH else f"ヒント(MP{HINT_MP_COST})", self.WHITE)
+
+        self.func_label = "Now:" if ISENGLISH else "現在地:"
+        self.func_name_x = 10 + int(self.font.get_rect(self.func_label).width) + self.FUNC_LABEL_TO_NAME_GAP
+        self.func_name_fonts = {
+            size: self.font if size == self.font_size else pygame.freetype.Font(resource_path(FONT_DIR + FONT_NAME), size)
+            for size in self.FUNC_NAME_FONT_SIZES
+        }
+        # 関数名が変わったときだけ描き直す (関数名, 描く文字列, フォント, 縮小・省略したか)
+        self.func_name_layout: tuple[str, str, pygame.freetype.Font, bool] | None = None
+        # ホバーとタップで吹き出しを出す範囲 (ウィンドウ内の座標)。現在地の行全体
+        self.func_row_rect = pygame.Rect(10, self.FUNC_ROW_Y, self.width - 10 - self.EDGE_WIDTH, self.font_size + 2)
+        self.tooltip_touch_frames = 0
+
+    def layout_func_name(self) -> tuple[str, str, pygame.freetype.Font, bool]:
+        """現在地の関数名を、入る大きさのフォントと、必要なら省略した文字列で返す"""
+        func_name = f"{self.player.func}"
+        if self.func_name_layout is not None and self.func_name_layout[0] == func_name:
+            return self.func_name_layout
+
+        max_width = self.width - self.EDGE_WIDTH - self.FUNC_NAME_RIGHT_MARGIN - self.func_name_x
+        for size in self.FUNC_NAME_FONT_SIZES:
+            font = self.func_name_fonts[size]
+            if font.get_rect(func_name).width <= max_width:
+                self.func_name_layout = (func_name, func_name, font, size != self.font_size)
+                return self.func_name_layout
+
+        # 最も小さいフォントでも入らなければ、入るところまで残して省略する
+        font = self.func_name_fonts[self.FUNC_NAME_FONT_SIZES[-1]]
+        shown = func_name
+        while shown and font.get_rect(shown + self.ELLIPSIS).width > max_width:
+            shown = shown[:-1]
+        self.func_name_layout = (func_name, shown + self.ELLIPSIS, font, True)
+        return self.func_name_layout
+
+    def draw_func_row(self):
+        """現在地のラベルと関数名を、ベースラインをそろえて描く"""
+        label_surf, label_rect = self.font.render(self.func_label, self.CYAN)
+        label_y = self.FUNC_ROW_Y + (self.font_size + 2) - label_rect.height
+        self.surface.blit(label_surf, (10, label_y))
+        baseline = label_y + label_rect.y
+
+        _, shown, font, _ = self.layout_func_name()
+        name_surf, name_rect = font.render(shown, self.CYAN)
+        self.surface.blit(name_surf, (self.func_name_x, baseline - name_rect.y))
+
+    def is_func_name_shortened(self) -> bool:
+        return self.layout_func_name()[3]
+
+    def is_func_row_at(self, pos: tuple[int, int]) -> bool:
+        return self.is_visible and self.func_row_rect.collidepoint(pos[0] - self.x, pos[1] - self.y)
+
+    def handle_func_row_tap(self, pos: tuple[int, int]):
+        """タッチパネルで現在地の行をタップしたら、縮小・省略した関数名の吹き出しを出す (出ていれば消す)"""
+        if INPUT_MODE != "touch" or not self.is_func_row_at(pos) or not self.is_func_name_shortened():
+            return
+        self.tooltip_touch_frames = 0 if self.tooltip_touch_frames > 0 else self.TOOLTIP_TOUCH_FRAMES
+
+    def draw_func_name_tooltip(self, screen: pygame.Surface):
+        """縮小・省略した関数名の全体を、現在地の行の下に吹き出しで描く (ほかのウィンドウより手前に描くこと)"""
+        if not self.is_visible or not self.is_func_name_shortened():
+            self.tooltip_touch_frames = 0
+            return
+        if INPUT_MODE == "touch":
+            if self.tooltip_touch_frames <= 0:
+                return
+            self.tooltip_touch_frames -= 1
+        elif not self.is_func_row_at(pygame.mouse.get_pos()):
+            return
+
+        text_surf, text_rect = self.font.render(self.layout_func_name()[0], self.CYAN)
+        box = pygame.Rect(0, 0, text_rect.width + self.TOOLTIP_PADDING * 2, self.font_size + self.TOOLTIP_PADDING * 2)
+        box.topleft = (self.x + self.func_name_x - self.TOOLTIP_PADDING, self.y + self.FUNC_ROW_Y + self.font_size + 4)
+        # 画面の右端からはみ出す長い名前は、左へずらす
+        box.right = min(box.right, screen.get_width() - 4)
+        box.left = max(box.left, 4)
+
+        bg = pygame.Surface(box.size, pygame.SRCALPHA)
+        bg.fill(self.TOOLTIP_BG_COLOR)
+        screen.blit(bg, box.topleft)
+        pygame.draw.rect(screen, self.WHITE, box, 1)
+        screen.blit(text_surf, (box.x + self.TOOLTIP_PADDING, box.y + self.TOOLTIP_PADDING + self.font_size - text_rect.height))
 
     def draw_string(self, x: int, y: int, string: str, color: pygame.Color):
         """文字列出力"""
@@ -4017,7 +4111,7 @@ class StatusWindow(Window):
 
         Window.draw(self)
         self.draw_string(10, 10, f"Stage {self.stage_index}" if ISENGLISH else f"ステージ {self.stage_index}", self.WHITE)
-        self.draw_string(10, 30, f"Now:　{self.player.func}" if ISENGLISH else f"現在地:　{self.player.func}", self.CYAN)
+        self.draw_func_row()
 
         self.draw_status(10, 50, "HP")
         self.draw_status(100, 50, "MP")
