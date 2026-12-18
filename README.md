@@ -1,132 +1,230 @@
-C Programming Dungeon Game
+# C言語プログラムダンジョン (C Programming Dungeon)
 
-C言語プログラムダンジョン
-=========================
-## how to play (download version)
-Download `CProgrammingDungeon-<version>-macos-arm64.zip`, unzip it, and open "C Programming Dungeon.app" (Apple Silicon Mac only).
-Xcode Command Line Tools is required once: run `xcode-select --install` in Terminal.
-The app is not signed, so the first time macOS blocks it; open "System Settings > Privacy & Security" and click "Open Anyway".
-Scores are saved in `~/Library/Application Support/CProgrammingDungeon/`.
+日本語 | [English](README.en.md)
 
-配布版の `CProgrammingDungeon-<版>-macos-arm64.zip` を展開し, 「C Programming Dungeon.app」を開いてください (Apple Silicon の Mac のみ).
-最初に一度だけ, ターミナルで `xcode-select --install` を実行して Xcode Command Line Tools を入れる必要があります.
-アプリは署名していないため, 初回は macOS に止められます. 「システム設定 > プライバシーとセキュリティ」で「このまま開く」を押してください.
-スコアは `~/Library/Application Support/CProgrammingDungeon/` に保存されます.
+C 言語のプログラムをダンジョンのマップに変換し、そのプログラムの実際の実行を1ステップずつ進めていく RPG です。\
+関数は部屋、条件文・ループ・return・計算式は話しかけるキャラ、変数は宝箱から取り出すアイテムとして表されます。\
+プレイヤーの行動は LLDB で動かしているプログラムの状態と照らし合わされ、間違えるとダメージを受けます。
 
-## how to execute this system (for developers)
-This system runs on macOS (Apple Silicon) with [Homebrew](https://brew.sh/) and Xcode Command Line Tools (`xcode-select --install`).
-After cloning the repository, run the setup script once at the repository root.
-See [INSTALL.md](INSTALL.md) for details.
+![ステージ選択画面](README_imgs/stage_select_ja.png)
 
-本システムは macOS (Apple Silicon) で動作し, [Homebrew](https://brew.sh/) と Xcode Command Line Tools (`xcode-select --install`) が必要です.
-リポジトリを clone したら, ルートでセットアップスクリプトを一度実行してください. 詳細は [INSTALL.md](INSTALL.md) を参照してください.
+## 目次
+
+- [遊び方 (配布版)](#遊び方-配布版)
+- [実行方法 (開発者向け)](#実行方法-開発者向け)
+- [ゲームの遊び方](#ゲームの遊び方)
+- [開発履歴](#開発履歴)
+- [開発のヒント](#開発のヒント)
+- [謝辞](#謝辞)
+
+## 遊び方 (配布版)
+
+[Releases のページ](https://github.com/gakkungithub/rpg-aquatan-C/releases/latest) から、最新版の `CProgrammingDungeon-<版>-macos-arm64.zip` をダウンロードしてください。
+
+| 項目 | 内容 |
+|---|---|
+| 対応環境 | Apple Silicon の Mac |
+| 必要なもの | Xcode Command Line Tools (ターミナルで `xcode-select --install` を一度だけ実行) |
+| 記録とゲームのデータ | `~/Library/Application Support/CProgrammingDungeon/` |
+
+1. zip を展開し、「C Programming Dungeon.app」を開きます。
+2. アプリは署名していないため、初回は macOS に止められます。\
+   「システム設定 > プライバシーとセキュリティ」で「このまま開く」を押してください。
+3. 初めてステージに入ったとき、macOS がデバッグ (開発者ツール) の許可を求めることがあります。
+
+## 実行方法 (開発者向け)
+
+本システムは macOS (Apple Silicon) で動作し、[Homebrew](https://brew.sh/) と Xcode Command Line Tools (`xcode-select --install`) が必要です。\
+リポジトリを clone したら、ルートでセットアップスクリプトを一度実行し、ゲームを起動します。\
+詳細は [INSTALL.md](INSTALL.md) を参照してください。
 
 ```bash
 ./scripts/setup_mac.sh
+.venv/bin/python simple.py
 ```
 
-The "mapdata" folder (copied from "mapdata_for_distribute" by the setup script) contains C source codes; this system generates a map data from the source code in order to depict the dungeon map.
+- `mapdata/` には各ステージの C のソースコードが入っています (セットアップスクリプトが `mapdata_for_distribute/` からコピーします)。
+- ステージを選ぶと、そのソースコードからマップを生成し、ダンジョンを描画します。
 
-「mapdata」フォルダ (セットアップスクリプトが「mapdata_for_distribute」からコピーします) にはcソースコードが含まれており,このソースコードからマップを生成し,ダンジョンを描画します. 
+## ゲームの遊び方
 
-## how to play this game
-Input **.venv/bin/python simple.py** on your terminal at the repository root for executing this game system.
+### ステージを選ぶ
 
-リポジトリのルートで **.venv/bin/python simple.py** とコマンドを打つことでゲームシステムが起動します.
+ステージ選択画面では、次のものを選べます。
 
-Click a white-blue stage button you would like to play this game.
+| 項目 | 内容 |
+|---|---|
+| ステージ | 1〜5 (変数・条件文と関数・繰り返し文・配列と構造体・ポインタ)。初めての人は「チュートリアル」から |
+| 操作方法 | キーボード・マウス (K) / タッチパネル (T) |
+| レベル | 1〜3。高いほど HP・MP・RP が少なく、スキップの失敗やおとりの宝箱が増える |
+| 言語・色 | 日本語 / 英語の切り替え、色覚サポート |
 
-タイトル画面のステージをクリックで選ぶと,そのステージが描画され,遊ぶことができます.
+ステージのボタンには、選択中のレベルの記録が表示されます。
 
-![IMAGE ALT TEXT](README_imgs/title.png)
-![IMAGE ALT TEXT](README_imgs/dungeon.png)
+- ★の数: クリアしたときに残った HP の割合 (0〜5)
+- 金色のメダル: 満点でクリアした
+- 「MP」に斜線の盾: MP を使わずにクリアした
 
-You need guide the character with a blue hat to a character with a black hat and orange skin.
+### 目的
 
-青帽子のキャラクターを動かして,黒帽子のオレンジ肌のキャラクターに話しかけられたらゴールです.
+青い帽子のキャラを動かして、プログラムの処理の順にキャラに話しかけたり宝箱を開けたりしながら進み、ゴールのキャラにたどり着けばクリアです。\
+HP が 0 になるとゲームオーバーです。
 
-**Arrow keys** or **WASD keys** are for move.
+<img src="data/goal.png" alt="ゴールのキャラ" width="200">
 
-**矢印キー** か **WASDキー** で移動です.
+### 操作
 
-**f key** lets you open a treasure box, or get into a well (warp zone).
+ゲーム中に **p キー** (タッチパネルでは Pause ボタン) を押すと、ポーズ画面で画像付きの操作説明を見られます。
 
-**fキー** で宝箱を開ける,井戸(ワープゾーン)に入るという足元へのアクションができます.
+| 操作 | キーボード・マウス | タッチパネル |
+|---|---|---|
+| 移動 | 矢印キー / WASD キー | 矢印ボタン |
+| ダッシュ | 移動のキーを押し続ける | 矢印ボタンを押し続ける |
+| 前方へのアクション (ドアを開ける、キャラに話しかける) | space / Enter / z キー | Forward ボタン |
+| 足元へのアクション (宝箱を開ける、ワープゾーンに入る) | f キー | Foot ボタン |
+| コマンドの候補を出す | c キー | Command ボタン |
+| ヒント | m キー / ヒントボタン | ヒントボタン |
+| 巻き戻し | r キー / 巻き戻しボタン | 巻き戻しボタン |
+| ポーズ | p キー | Pause ボタン |
+| ゲームの終了 | Cmd+W | Cmd+W |
 
-![IMAGE ALT TEXT](README_imgs/item_open.png)
-You can talk to characters (handle return statements of functions, conditional statements, loop statements, and expressions) with **space key** or **Enter key**.
+| | |
+|---|---|
+| <img src="data/move.png" alt="移動" width="300"> | <img src="data/dash.png" alt="ダッシュ" width="300"> |
 
-**spaceキー**, **Enterキー** で扉を開ける,キャラクター(関数のreturnや条件文の条件,計算式を司っている)に話しかけるアクションができます.
+### プログラムとダンジョンの対応
 
-**c key** opens the command line window, and enables you input commands listed below.
+| プログラム | ダンジョン | すること |
+|---|---|---|
+| 関数 | 部屋 | 呼び出すとその関数の部屋へ移る。return のキャラに話しかけると呼び出し元へ戻る |
+| 条件文 (if・switch・ループの条件) | キャラ | ドアを開けて条件のキャラに話しかける。条件が合わないとダメージ |
+| 条件の分岐先 | ワープゾーン (井戸) | 合致する条件のワープゾーンに入る |
+| 計算式 | 白いキャラ | 次の処理が計算式のときに話しかけて実行する。変数の値が変わったかを「はい」「いいえ」で答える変数クイズが出ることもある (不正解はダメージ) |
+| 変数 | 宝箱 | 宣言の順に開けてアイテム (変数) を取得する |
+| 標準入力 (scanf など) | コマンドの stdin | 入力を待っているときに、`3 2` のように値を入力する |
 
-**cキー** でコマンドラインを開け,以下のコマンドを入力できます.
+| | |
+|---|---|
+| <img src="data/door.png" alt="ドアを開ける" width="300"> | <img src="data/characheckcondition.png" alt="条件のキャラ" width="300"> |
+| <img src="data/item_open.png" alt="宝箱を開ける" width="300"> | <img src="data/warp.png" alt="ワープゾーン" width="300"> |
 
-**rollback**: you can bring back the current LLDB step executions to a point (line) where you chose.
+関数やループに入るときは、スキップするかを聞かれます。\
+レベル2以上では、スキップに失敗する (ワープ装置が壊れる) ことがあり、そのときは自力で進めます。\
+関数やループの1回分を自力で進め終えると、HP が回復します。
 
-**rollback**: 特定の行番まで今までの処理を巻き戻すことが可能です.
+### 画面
 
-![IMAGE ALT TEXT](README_imgs/rollback.png)
-**stdin s++**: Stdin (e.x. input "stdin 3 4" for scanf(%d, %d))
+<img src="data/status.png" alt="ゲーム画面" width="600">
 
-**stdin s+**: 標準入力 (scanf(%d, %d)の場合、stdin 3 4のように入力)
+| ウィンドウ | 内容 |
+|---|---|
+| ステータス (左上) | ステージ、現在地 (関数)、HP・MP・RP、ヒントと巻き戻しのボタン |
+| 操作 | 今使える操作の一覧 |
+| ログ | 今までの行動の記録 |
+| アイテム (右上) | 取得した変数とその値。ポインタは指す先の値の一覧も見られる |
+| ソースコード (右下) | プログラムと、今実行している行 |
+| ミニマップ | ダンジョンの全体と、ヒントの対象の方向 |
 
-**up**, **down**, **right**, **left**: move in the direction
+ウィンドウの中はドラッグやホイール (タッチパネルでは指でなぞる) でスクロールでき、ボタンや「▷」を押すと詳しい情報を見られます。
 
-**up**, **down**, **right**, **left**: 指定の方向へ動けるならば１マス動く.
+### ヒント・巻き戻し・コマンド
 
-## current game image
-![IMAGE ALT TEXT](README_imgs/current_game_image_12_26_2025.png)
-a game screen as of **12/26/2025**
+| 機能 | 内容 |
+|---|---|
+| ヒント | MP を1消費して、次の行動のヒントを得る。対象のキャラや宝箱が点滅し、ミニマップの矢印で方向が分かる |
+| 巻き戻し (rollback) | RP を1消費して、選んだ行の処理の直前に戻る。巻き戻し先からのミスで減った HP の半分を回復する |
+| stdin | プログラムが入力を待っているときに、値を入力する |
 
-**12/26/2025**地点でのゲーム画面です.
+| | |
+|---|---|
+| <img src="data/hint_keyboard.png" alt="ヒント" width="400"> | <img src="data/rollback_keyboard.png" alt="巻き戻し" width="400"> |
+| <img src="data/command_window_on_keyboard.png" alt="コマンドの候補" width="400"> | <img src="data/stdin.png" alt="標準入力" width="400"> |
 
-enabled the system to draw both of the mini-map window and the code window at the same time
+## 開発履歴
 
-ミニマップとコードウィンドウを同時に表示できるようにしました.
+### タグとリリース
 
-added the windows for how-to-play and action log.
+| タグ | 内容 |
+|---|---|
+| `v2025-11-09` | 2025年11月9日時点のバージョン |
+| `v2026-03-09-conference` | 2026年7月の学会発表用のバージョン (2026年3月9日時点) |
+| `v2026-11-01-before-handler-class` | 計算式の解析をクラスにまとめる前のバージョン (下記) |
+| `v0.1.0` 〜 | 配布版のアプリ ([Releases](https://github.com/gakkungithub/rpg-aquatan-C/releases)) |
 
-操作説明用のウィンドウ,今までのアクションをログで表示するためのウィンドウを追加しました.
+### 2025年12月26日
 
-enabled opening the command window and searching on foot not only by keys but also by UI buttons at left bottom of the screen.
+![2025年12月26日時点のゲーム画面](README_imgs/current_game_image_12_26_2025.png)
 
-コマンドウィンドウを開く,足元を調べるアクションを,キーではなくボタンを押すことでも可能にしました.
+- ミニマップとソースコードのウィンドウを同時に表示できるようにしました。
+- 操作説明のウィンドウと、今までの行動を表示するログのウィンドウを追加しました。
+- コマンドウィンドウを開く操作と足元を調べる操作を、キーだけでなく画面左下のボタンでもできるようにしました。
 
-![IMAGE ALT TEXT](README_imgs/current_game_image_1_29_2026.png)
-a game screen as of **1/29/2026**
+### 2026年1月29日
 
-**1/29/2026**地点でのゲーム画面です.
+![2026年1月29日時点のゲーム画面](README_imgs/current_game_image_1_29_2026.png)
 
-for clearer understanding about roles of each windows on a screen, 
-set letters of the roles on left top of the windows. 
+- 各ウィンドウの役割が分かるように、ウィンドウの左上に役割名を表示しました。
+- 操作説明とログのウィンドウも、ほかのウィンドウと同様にスクロールできるようにしました。
 
-各ウィンドウの役割が分かるように,ウィンドウの左上に役割名を表示できるようにしました.
+### 2026年2月8日
 
-enabled scrolling contents in every screen
+| | |
+|---|---|
+| ![英語モードのタイトル画面](README_imgs/english_mode_title.png) | ![英語モードのゲーム画面](README_imgs/english_mode_game.png) |
 
-操作説明ウィンドウ,ログウィンドウも他のウィンドウと同様にスクロールできるようにしました.
+- 英語モードに切り替えられるようにしました。
 
-![IMAGE ALT TEXT](README_imgs/english_mode_title.png)
-![IMAGE ALT TEXT](README_imgs/english_mode_game.png)
+### 2026年11月1日 (`v2026-11-01-before-handler-class`)
 
-as of **2/8/2026**, you can play in the English mode.
+計算式の解析をクラスに整理する前の時点のシステムです。
 
-**2/8/2026**現在,英語訳モードの切り替えも可能になりました.
+- ステージは 101〜105 の5つ (変数の宣言と計算、条件文と関数、繰り返し文、配列と構造体、ポインタ) で、ソースから直接 (`Pipfile`) 起動していました。
+- 計算式のキャラに話しかけると、変数の値が変わったかを答える変数クイズが出るようになりました。
+- 計算式の動的な解析を作り、キャラの説明ウィンドウの赤いボタンから、式の解説を見られるようにしました。
+- スクロールできるウィンドウにスクロールバーのつまみを付けました。
+- コマンドは候補から選ぶのではなく、コマンドウィンドウに `rollback`・`stdin`・`goto`・`jump`・`up` などのコマンドを直接打っていました。
+- ヒント (MP)、巻き戻しのポイント (RP)、レベル、タッチパネル、配布版のアプリは、この後に追加しました。
 
+## 開発のヒント
 
-## tips for developing this system
-sockets by **sender module** make TCP connection between the game system and LLDB.
+### 構成
 
-**sender モジュール** でソケットによって, ゲーム側とLLDB側のTCP通信を管理しています.
+| コンポーネント | 場所 | 役割 |
+|---|---|---|
+| マップ生成部 | `mapdata_generator/` | C の AST を解析し、マップとイベントを生成する |
+| ゲーム本体 | `simple.py` | pygame の画面と操作 |
+| LLDB サーバ | `debugger-C/c-backdoor.py` | プログラムを実行し、プレイヤーの行動を判定する |
+| 共有の型定義 | `rpg_aquatan_utils/types/` | 3つの間でやり取りする JSON の形 |
 
-## Acknowledgment
-We use map tile images which we downloaded on **pipoya.net**
+### 開発の進め方
 
-マップチップ素材は**ぴぽ屋さん(pipoya.net)**のものを利用しています.
+- **Claude Code を使う場合**: リポジトリ直下の [CLAUDE.md](CLAUDE.md) に、アーキテクチャ、各機能の仕組み、守るべき制約がまとめてあります。\
+  Claude Code は作業の始めにこれを読み込むので、機能を追加・変更したら CLAUDE.md も合わせて更新してください (日本語で書く)。\
+  大きな変更は、先に方針を説明させてから実装させると安全です。
+- **ステージの C ソース**: `mapdata/` は作業用のコピーで git の管理対象外です。ステージの変更は `mapdata_for_distribute/` に対して行ってください。
+- **Python のバージョン**: LLDB サーバと共有の型定義は、配布版で Python 3.9 で動くため、3.9 で動く書き方を保ってください ([INSTALL.md](INSTALL.md#lldb-サーバの設定))。
+- **秘密情報**: `.local_env`、`.venv/` はその Mac 専用のファイルです。認証情報などをリポジトリに含めないでください。
 
-# SE 効果音
-otosozai.com　https://otosozai.com/ 
-(for commercial use, contact the web site 商用でのご利用の際は, メールフォームより連絡すること。).
+### ブランチ・プルリクエスト・タグ
 
-OtoLogic
+| 作業 | 方法 |
+|---|---|
+| 機能の開発 | `main` から作業用のブランチを切り、プルリクエストで確認してから `main` にマージする |
+| 履歴の扱い | 公開済みのブランチで `git push --force` や `git reset --hard` を使わない |
+| 節目の記録 | `git tag -a <タグ名> -m "<説明>"` で説明付きのタグを作り、`git push origin <タグ名>` で送る (`git tag -n` で説明を一覧できる) |
+| 配布版のリリース | `APP_VERSION=<版> ./scripts/build_app.sh` で zip を作り、`gh release create v<版> dist/CProgrammingDungeon-<版>-macos-arm64.zip` で公開する |
+
+## 謝辞
+
+### 画像
+
+マップチップ素材は **[ぴぽ屋](https://pipoya.net/)** さんのものを利用しています。
+
+### 効果音 (SE)
+
+| 素材サイト | 利用条件 |
+|---|---|
+| [OtoLogic](https://otologic.jp/) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/deed.ja)。非商用・商用を問わず無料で、連絡も不要。クレジット「OtoLogic」の表示が必要 ([利用規約](https://otologic.jp/free/license.html)) |
+| [otosozai.com](https://otosozai.com/) | 個人・商用で利用可。商用で利用するときは[メールフォーム](https://otosozai.com/form.html)から連絡が必要。素材の再配布・転売と加工は禁止。素材がプログラムの配布物に含まれる場合は、著作名の表示が必要 ([ご利用のルール](https://otosozai.com/rules.html)) |
+
+Sound effects: OtoLogic (CC BY 4.0), otosozai.com

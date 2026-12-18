@@ -1,5 +1,7 @@
 # 開発環境のセットアップ (macOS)
 
+日本語 | [English](INSTALL.en.md)
+
 ## 前提
 
 - Apple Silicon の Mac
