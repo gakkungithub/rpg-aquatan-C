@@ -4654,7 +4654,8 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 # 次の繰り返しの条件の確認から、その1回分をプレイヤーに進めさせる (プレイヤーは条件のキャラの前にいる)
                 loop_line_info["manual_phase"] = "waiting_check"
                 stopped_event = Debugger2GameEvent(
-                    message = "", status = "ok", loop_skip_stopped = True, items = self.vars_tracker.get_value(), line = line_number_to_back
+                    message = "", status = "ok", loop_skip_stopped = True, iteration = loop_line_info["iteration"],
+                    items = self.vars_tracker.get_value(), line = line_number_to_back
                 )
                 if is_jump:
                     stopped_event["loop_jumped"] = True

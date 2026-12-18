@@ -627,6 +627,9 @@ def main():
                     try:
                         sender.send_event(Game2DebuggerEvent(stdin = f"{parameter}\n"))
                         stdin_result = sender.receive_json()
+                        # 形式に合わない入力 (ng) は履歴に残らないので、ログにも足さない
+                        if stdin_result["status"] != "ng":
+                            PLAYER.add_log(f"Input \"{parameter}\" by stdin" if ISENGLISH else f"stdinで「{parameter}」を入力")
                         if MSGWND.pending_skip_type is not None:
                             # スキップ中のscanfへの入力なら、応答はスキップの完了か次の入力要求になる
                             MSGWND.handle_skip_result(MSGWND.pending_skip_type, stdin_result, fieldmap, is_resumed = True)
@@ -1840,6 +1843,8 @@ class Player(Character):
         # 前方に話しかけるキャラ ("talk") か、開けられる閉じた扉 ("open") があるか (Forward ボタンのラベルと操作ガイドに使う)
         self.forward_action: Literal["talk", "open"] | None = None
         self.log_lists: list[list[str]] = []
+        # 最後に出したスキップするかの質問の対象の関数・ループ (スキップの結果のログに使う)
+        self.skip_target: ManualClearInfo | None = None
 
         self.sender.programCodeWindow.history.append(
             ProgramHistory(
@@ -2374,6 +2379,7 @@ class Player(Character):
         """
         message = received_event["message"]
         target = received_event.get("skip_bonus_target")
+        self.skip_target = target
         if (target is None or self.status["HP"] >= level_settings()["initial_hp"]
                 or manual_clear_bonus_key(target) in self.manual_clear_bonus_keys):
             return message
@@ -2386,6 +2392,29 @@ class Player(Character):
                       else f"1回分を自力で進めると、HPが最大{MANUAL_CLEAR_HEAL_AMOUNT}回復します!!")
         # 質問は最後のページにあるので、選択肢と同時に見えるよう同じページに添える
         return f"{message}\n{notice}"
+
+    def add_skip_log(self, skip_type: Literal["loop_skip", "func_skip"], skip_result: Debugger2GameEvent, is_skip_chosen: bool):
+        """スキップするかの質問に答えた結果 (スキップした、途中で止まった、ランダムな繰り返しまで飛ばした) をログに足す"""
+        if (target := self.skip_target) is None:
+            return
+        if skip_type == "func_skip":
+            self.add_log(f"Skipped function \"{target['func']}\"" if ISENGLISH else f"関数「{target['func']}」の処理をスキップ")
+            return
+
+        line, loop_type = target["line"], target["loop_type"].replace("_", " ")
+        iteration = skip_result.get("iteration")
+        if skip_result.get("loop_skip_stopped"):
+            if skip_result.get("loop_jumped"):
+                en = f"Jumped to iteration {iteration} of {loop_type} loop of line {line}"
+                ja = f"{line}行目の{loop_type}文の{iteration}回目のループまで飛ばした"
+            else:
+                en = f"Skip of {loop_type} loop of line {line} stopped at iteration {iteration}"
+                ja = f"{line}行目の{loop_type}文のスキップが{iteration}回目のループで止まった"
+        elif is_skip_chosen:
+            en, ja = f"Skipped {loop_type} loop of line {line}", f"{line}行目の{loop_type}文をスキップ"
+        else:
+            en, ja = f"Jumped to the end of {loop_type} loop of line {line}", f"{line}行目の{loop_type}文をループの最後まで飛ばした"
+        self.add_log(en if ISENGLISH else ja)
 
     def add_log_of_action(self, execution_info: ExecutionInfo):
         exec_type, line = execution_info["type"], execution_info["line"]
@@ -3024,6 +3053,8 @@ class MessageWindow(Window):
         self.pressed_choice_index: int | None = None
         # スキップ中にscanfへの入力を求められ、入力待ちで中断しているスキップの種類
         self.pending_skip_type: Literal["loop_skip", "func_skip"] | None = None
+        # スキップするかの質問で「はい」を選んだか (scanfへの入力で中断した後も、スキップの結果のログに使う)
+        self.is_skip_chosen = False
 
         self.new_std_messages: list[str] = []
         self.file_message = ""
@@ -3259,6 +3290,7 @@ class MessageWindow(Window):
             return
 
         self.pending_skip_type = None
+        PLAYER.add_skip_log(skip_type, skip_result, self.is_skip_chosen)
 
         # ループを飛ばすのが止まった (スキップの失敗、または「スキップしない」でランダムな繰り返しまで飛んだ)。
         # 次の繰り返しを条件の確認からプレイヤーに進めさせる
@@ -3381,10 +3413,12 @@ class MessageWindow(Window):
             if self.choice_type == "loop_skip":
                 # 「スキップしない」でもランダムな繰り返しまで飛ぶので、スキップと同じ形の応答を受け取る
                 DIMWND.show(200, "skip")
-                self.sender.send_event(Game2DebuggerEvent(skip = self.choice_messages[self.selecting_choice_index] in ("はい", "Yes")))
+                self.is_skip_chosen = self.choice_messages[self.selecting_choice_index] in ("はい", "Yes")
+                self.sender.send_event(Game2DebuggerEvent(skip = self.is_skip_chosen))
                 self.handle_skip_result("loop_skip", self.sender.receive_json(), fieldmap)
             elif self.choice_type == "func_skip":
                 if self.choice_messages[self.selecting_choice_index] in ("はい", "Yes"):
+                    self.is_skip_chosen = True
                     self.sender.send_event(Game2DebuggerEvent(skip = True))
                     skip_result = self.sender.receive_json()
                     if skip_result.get("func_skip_refused"):
@@ -6247,10 +6281,15 @@ class LogWindow(ScrollableWindow):
     TEXT_COLOR = Color(255, 255, 255, 255)
     MISSION_LABEL_COLOR = Color(255, 0, 0, 255)
     MISSION_COLOR = Color(100, 248, 248, 255)
+    # 巻き戻した後に残る一番新しいログ (コードのウィンドウの巻き戻し先の行と同じ色) と、巻き戻すと消えるログ
+    ROLLBACK_COLOR = Color(100, 248, 248, 255)
+    UNDONE_TEXT_COLOR = Color(130, 130, 130, 255)
     SCROLL_X = False
 
     def __init__(self, rect: pygame.Rect):
         ScrollableWindow.__init__(self, rect, 12)
+        # 巻き戻し先を選び直したときだけ、そのログが見えるようにスクロールするため、前に描いた巻き戻し先を覚えておく
+        self.shown_rollback_index: int | None = None
 
     def draw(self, screen: pygame.Surface, is_tutorial: bool):
         if not self.is_visible:
@@ -6271,14 +6310,51 @@ class LogWindow(ScrollableWindow):
 
             y += self.font_size + 4
 
-        for log_list in PLAYER.log_lists:
+        program_code_window = PLAYER.sender.programCodeWindow
+        # 巻き戻すと消えるログの件数 (新しい順に並べた一覧で、この番号のログが巻き戻した後に残る一番新しいログ)
+        undone_log_count = program_code_window.rollback_undone_log_count(len(PLAYER.log_lists))
+        line_height = self.font_size + 4
+        # 巻き戻した後に残る一番新しいログの、内容の中での上端と下端
+        target_top: int | None = None
+        target_bottom = 0
+        for i, log_list in enumerate(PLAYER.log_lists):
+            is_target = undone_log_count is not None and i == undone_log_count
+            is_undone = undone_log_count is not None and i < undone_log_count
+            if is_target:
+                target_top = y
+                target_bottom = y + line_height * len(log_list)
+                self.fill_content_rect(y, line_height * len(log_list), self.ROLLBACK_COLOR)
             for log in log_list:
-                self.draw_string(x, y, log)
-                y += self.font_size + 4
-            y += self.font_size + 4
+                self.draw_string(x, y, log, self.UNDONE_TEXT_COLOR if is_undone else self.TEXT_COLOR)
+                y += line_height
+            y += line_height
+
+        if program_code_window.rollback_index != self.shown_rollback_index:
+            self.shown_rollback_index = program_code_window.rollback_index
+            if target_top is not None:
+                self.scroll_into_view(target_top, target_bottom)
 
         self.draw_base("LOG" if ISENGLISH else "ログ")
         ScrollableWindow.blit(self, screen)
+
+    def fill_content_rect(self, y: int, height: int, color: Color):
+        """内容の y から height の範囲を、タイトルの行に重ならないように塗る"""
+        content_top = 10 + self.TITLE_FONT_SIZE
+        rect = pygame.Rect(5, self.offset_y + y, self.view_width - 10, height)
+        rect = rect.clip(pygame.Rect(0, content_top, self.view_width, self.view_height - content_top))
+        if rect.height > 0:
+            pygame.draw.rect(self.surface, color, rect)
+
+    def scroll_into_view(self, top: int, bottom: int):
+        """内容の top から bottom の範囲が表示範囲の外にあれば、見えるようにスクロールする (ウィンドウの端に接しないよう1行分空ける)"""
+        content_top = 10 + self.TITLE_FONT_SIZE
+        margin = self.font_size + 4
+        if self.offset_y + top < content_top:
+            self.offset_y = content_top + margin - top
+        elif self.offset_y + bottom > self.view_height:
+            self.offset_y = self.view_height - margin - bottom
+        # 内容の先頭より上と末尾より下まではスクロールしない (scroll_offset と同じ範囲)
+        self.offset_y = min(10, max(self.offset_y, self.view_height - self.local_bottom_edge_y))
 
     def is_cursor_in_window(self, pos : tuple[int, int]):
         return self.x <= pos[0] <= self.x + self.rect.width and self.y + self.offset_y <= pos[1] <= self.y + self.rect.height
@@ -6543,6 +6619,15 @@ class ProgramCodeWindow(ScrollableWindow):
             return "scroll"
         else:
             return None
+
+    def rollback_undone_log_count(self, log_count: int) -> int | None:
+        """今のログ (log_count 件) のうち、巻き戻すと消えるログの件数。巻き戻し先を選んでいなければ None
+
+        履歴の各時点はその処理の直前の状態で、巻き戻すとその時点のログに戻るので、件数の差が消えるログになる
+        """
+        if self.rollback_index is None:
+            return None
+        return log_count - len(self.history[self.rollback_index]["log_lists"])
 
     def truncate_history(self, length: int):
         """履歴を length 件にする (巻き戻し先に選べない番号も、消した範囲のものを取り除く)"""

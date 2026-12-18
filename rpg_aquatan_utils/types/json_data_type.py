@@ -148,6 +148,8 @@ class Debugger2GameEvent(TypedDict):
     loop_skip_stopped: NotRequired[Literal[True]]
     # loop_skip_stoppedのうち、「スキップしない」を選んでランダムな繰り返しまで飛ばしたもの (ほかはレベルによるスキップの失敗)
     loop_jumped: NotRequired[Literal[True]]
+    # loop_skip_stoppedの場合のみ。止めた繰り返しが何回目か (ゲームのログに使う)
+    iteration: NotRequired[int]
     # この応答の処理で、自力で最後まで進めて抜けた関数と、自力で1回分を進め終えたループ (ゲームはHPを回復するボーナスを与える)
     manual_clears: NotRequired[list[ManualClearInfo]]
     # この応答の処理で、ワープ装置が壊れた場所 (拒否された関数、失敗したループの1回分) を全て自力で抜けた (直ったことを伝える)
