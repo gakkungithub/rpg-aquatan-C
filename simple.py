@@ -1882,7 +1882,7 @@ class Player(Character):
             20: ([["次は全身白色のキャラクターに話しかけてみましょう!!"], ["彼らはプログラムの計算式を司っていて、話しかけるとその計算式を実行してくれます!!"]], ["計算式キャラクターに", "話しかけろ!!"], (27,17)),
             24: ([["次はアイテム「finalResult」を取得しましょう!!"], ["どうやら計算式にtestCheckという関数が含まれているそうですね、、、"],
                  ["スキップできる関数やループをスキップせずに自力で", f"最後まで進めると、HPが減っていれば最大{MANUAL_CLEAR_HEAL_AMOUNT}回復します!!"]], ["アイテム「finalResult」を", "取得せよ!!"], (5,11)),
-            27: ([["あとは、茶色のキャラクターに話しかけてゴールするだけです!!"], ["操作に不安があるなら今までの処理を逆戻し(rollback)して確認してみましょう!!", "(rキーかステータスの巻き戻しボタンで、RPを消費して巻き戻せます!!)"]], ["ゴールキャラクターに", "話しかけろ!!"], (6,9)),
+            27: ([["あとは、茶色のキャラクターに話しかけてゴールするだけです!!"], ["操作に不安があるなら今までの処理を逆戻し(rollback)して確認してみましょう!!", "(rキーかステータスの巻き戻しボタンで、RPを消費して巻き戻せます!!)"], ["巻き戻すと、巻き戻し先から今までのミスで減ったHPの半分が回復します!!"]], ["ゴールキャラクターに", "話しかけろ!!"], (6,9)),
         }
         self.help_dict_en: dict[int, tuple[list[list[str]], list[str], tuple[int, int]]] = {
             3: ([["If you don't skip function, you warp to the room of function !!"]], ["Talk to the white", "character again !!"], (13,6)),
@@ -1893,7 +1893,7 @@ class Player(Character):
             20: ([["Talk to a white character next!!"], ["They are supervisers of C expressions, and do the expressions for you !!"], ["Similar to condition check, you can understand about the expressions on a red string !!"]], ["Talk to the white", "exp character !!"], (27,17)),
             24: ([["Open a treasure box after getting in the right warp zone !!"], ["It looks like the expression contains a function \"testCheck\"..."],
                  ["Go through a function or", "loop by yourself without", "skipping it, and you", f"recover up to {MANUAL_CLEAR_HEAL_AMOUNT} HP", "if your HP is not full !!"]], ["Get item \"finalResult\" !!"], (5,11)),
-            27: ([["Then, the final mission is... to talk to a brown Goal character !!"], ["But, if you are nervous with how-to-play, check it going the past !!"], ["You can go back the past with \"r\" key or Rollback button in status !!", "(it uses RP !!)"]], ["Talk to the brown", "Goal Character !!"], (6,9)),
+            27: ([["Then, the final mission is... to talk to a brown Goal character !!"], ["But, if you are nervous with how-to-play, check it going the past !!"], ["You can go back the past with \"r\" key or Rollback button in status !!", "(it uses RP !!)"], ["Rolling back recovers half", "of the HP lost by mistakes", "since that point !!"]], ["Talk to the brown", "Goal Character !!"], (6,9)),
         }
         self.help_line_number_aquired: list[int] = []
 
@@ -3602,7 +3602,7 @@ class PauseWindow(Window):
         # ポーズウィンドウはステージの開始時に作られ、ステージ中は INPUT_MODE が変わらないので、ここで操作方法に合う画像と説明文を選ぶ
         # (タッチパネルではパソコンのキーボードを受け付けないので、キーの代わりに画面上のボタンで説明する。Cmd+W での終了は両方で使える)
         is_touch = INPUT_MODE == "touch"
-        guide_image_names = [("move", "dash"), ("door", "characheckcondition"), ("expression",), ("item_open", "warp"), (f"command_window_on_{INPUT_MODE}", "stdin"), ("game_quit",), ("status", f"hint_{INPUT_MODE}"), (f"rollback_{INPUT_MODE}",), ("click", "scroll"), ("goal",)]
+        guide_image_names = [("move", "dash"), ("door", "characheckcondition"), ("expression",), ("item_open", "warp"), (f"command_window_on_{INPUT_MODE}", "stdin"), ("game_quit",), ("status", f"hint_{INPUT_MODE}"), (f"rollback_{INPUT_MODE}", "rollback_heal"), ("click", "scroll"), ("goal",)]
         self.guide_images_list = [tuple(pygame.transform.smoothscale(load_image("data", f"{name}.png"), self.GUIDE_IMAGE_SIZE) for name in names) for names in guide_image_names]
         self.guide_texts_list = [
             [["矢印ボタンで移動します" if is_touch else "矢印キーかWASDキーで移動します"], ["矢印ボタンを押し続けるとダッシュします" if is_touch else "矢印キーかWASDキーを押し続けるとダッシュします"]],
@@ -3615,7 +3615,8 @@ class PauseWindow(Window):
              ["ステータスのヒントボタンを押すと" if is_touch else "mキーかステータスのヒントボタンを押すと", f"MP{HINT_MP_COST}を消費して、次の行動のヒントが出ます",
               "次の行動のキャラや宝箱が点滅し、", "ミニマップの矢印で方向が分かります"]],
             [["巻き戻しボタンか、Commandボタンの" if is_touch else "rキーか巻き戻しボタン、またはcキーの", "候補のrollbackで巻き戻す行を選びます",
-              f"RP{ROLLBACK_RP_COST}を消費して、選んだ行の", "処理の直前に戻れます", "その間のミスで減ったHPの半分を回復します"]],
+              f"RP{ROLLBACK_RP_COST}を消費して、選んだ行の", "処理の直前に戻れます"],
+             ["巻き戻すと、巻き戻し先からのミスで", "減ったHPの半分を回復します"]],
             [["ウィンドウ内のボタンや「▷」は", "タップすると詳しい情報が見られます" if is_touch else "クリックすると詳しい情報が見られます"],
              ["ウィンドウの中は指でなぞると" if is_touch else "ウィンドウの中はドラッグや", "スクロールできます" if is_touch else "ホイールでスクロールできます"]],
             [["ダンジョンを進んでこの色の", "ゴールキャラを目指しましょう!!"]]
@@ -3631,7 +3632,8 @@ class PauseWindow(Window):
              ["push Hint button in status" if is_touch else "press m key or Hint button in status", f"spend {HINT_MP_COST} MP to get a hint of next action",
               "the next character or box blinks,", "the minimap arrow shows its direction"]],
             [["push Rollback button, or choose" if is_touch else "press r key, Rollback button, or choose", "rollback with Command button," if is_touch else "rollback in the commands (c key),",
-              f"then choose a line and spend {ROLLBACK_RP_COST} RP", "to go back to just before it", "and recover half of the HP", "lost by mistakes since then"]],
+              f"then choose a line and spend {ROLLBACK_RP_COST} RP", "to go back to just before it"],
+             ["rollback recovers half of the HP", "lost by mistakes since that line"]],
             [["tap buttons or \"▷\" in windows" if is_touch else "click buttons or \"▷\" in windows", "to see more details"],
              ["slide a finger" if is_touch else "drag or use the wheel", "to scroll in windows"]],
             [["get deeper in a dungeon", "to a Goal character !!"]]
