@@ -132,6 +132,8 @@ WHEEL_SCROLL_PIXELS = 45
 # 次に取るべき行動のヒントを得るのに消費するMP
 HINT_MP_COST = 1
 ROLLBACK_RP_COST = 1  # 巻き戻し1回で消費するポイント (ゲーム開始時点への巻き戻しでは消費しない)
+# 巻き戻すと、巻き戻し先から今までにミスで受けたダメージをこの値で割った分 (切り捨て) を回復する
+ROLLBACK_HEAL_DIVISOR = 2
 # 巻き戻しの再実行の応答を待つ上限 (秒)。記録した操作を最初から実行し直すので、通常の応答より長く待つ
 ROLLBACK_TIMEOUT_SEC = 120
 # 巻き戻しの再実行を待つ間、画面とOSのイベントを更新する間隔 (秒)
@@ -1845,6 +1847,8 @@ class Player(Character):
         self.helps_aquired: list[tuple[int, int]] = []
         # 自力で進めたボーナスを受け取った関数・ループ (同じ関数・ループでは1回のステージに1度だけ。巻き戻しでも戻さない)
         self.manual_clear_bonus_keys: set[tuple[str, str, int]] = set()
+        # ミスで受けたダメージの累計。巻き戻すと巻き戻し先の値に戻す (回復済みのダメージを再び回復しないため)
+        self.mistake_damage = 0
         self.is_foot_action_valid: bool = False
         # 前方に話しかけるキャラ ("talk") か、開けられる閉じた扉 ("open") があるか (Forward ボタンのラベルと操作ガイドに使う)
         self.forward_action: Literal["talk", "open"] | None = None
@@ -1864,7 +1868,8 @@ class Player(Character):
                 checking_func = [],
                 func = "main",
                 log_lists = [],
-                move_history = []
+                move_history = [],
+                mistake_damage = 0
             )
         )
 
@@ -2738,12 +2743,25 @@ class Player(Character):
             SMANAGER.play_se(se)
         previous_hp = self.status["HP"]
         self.status["HP"] -= amount
+        self.mistake_damage += amount
         self.start_hp_effect(f"-{amount}", self.DAMAGE_LABEL_COLOR, self.DAMAGE_FLASH_COLOR)
         self.damage_motion = [2,2,2,-2,-2,-2,0]
         if self.status["HP"] <= 0:
             SMANAGER.stop_se("hp_warning")
         elif self.status["HP"] <= hp_warning_threshold() < previous_hp:
             SMANAGER.play_se_loop("hp_warning")
+
+    def heal_rollback_mistake_damage(self, target_history: ProgramHistory):
+        """巻き戻し先から今までにミスで受けたダメージの半分を回復し、ボーナスのメッセージを足す"""
+        undone_damage = self.mistake_damage - target_history["mistake_damage"]
+        self.mistake_damage = target_history["mistake_damage"]
+        if (healed := self.heal(undone_damage // ROLLBACK_HEAL_DIVISOR)) <= 0:
+            return
+        MSGWND.bonus_messages.append((
+            f"Recovered {healed} HP, half of the HP lost by mistakes !!" if ISENGLISH else f"ミスで減ったHPの半分({healed})を回復しました!!",
+            "heal", healed
+        ))
+        self.fp.write(f"rollback_heal, {undone_damage}, {healed}\n")
 
     def show_heal_effect(self, amount: int):
         """回復のラベルと薄い緑を出す (キャラは揺らさない)"""
@@ -3490,6 +3508,7 @@ class MessageWindow(Window):
                     fieldmap.warp_player(fieldmap.name, player_history["x"], player_history["y"])
                     # RPは巻き戻しでも戻さない (巻き戻してやり直して何度も巻き戻せないようにするため)
                     PLAYER.status["RP"] -= ROLLBACK_RP_COST
+                    PLAYER.heal_rollback_mistake_damage(player_history)
                     MSGWND.set(
                         f"Went back to right before line {player_history['line']} (RP -{ROLLBACK_RP_COST})" if ISENGLISH else
                         f"{player_history['line']}行目の処理の実行前まで巻き戻しました (RP -{ROLLBACK_RP_COST})"
@@ -3511,6 +3530,7 @@ class MessageWindow(Window):
                     PLAYER.restore_history(player_history)
                     self.sender.programCodeWindow.truncate_history(1)
                     fieldmap.warp_player(fieldmap.name, player_history["x"], player_history["y"])
+                    PLAYER.heal_rollback_mistake_damage(player_history)
 
                     MSGWND.set("Went back to right after the game began" if ISENGLISH else "ゲーム開始時点まで巻き戻しました")
                 else:
@@ -3595,7 +3615,7 @@ class PauseWindow(Window):
              ["ステータスのヒントボタンを押すと" if is_touch else "mキーかステータスのヒントボタンを押すと", f"MP{HINT_MP_COST}を消費して、次の行動のヒントが出ます",
               "次の行動のキャラや宝箱が点滅し、", "ミニマップの矢印で方向が分かります"]],
             [["巻き戻しボタンか、Commandボタンの" if is_touch else "rキーか巻き戻しボタン、またはcキーの", "候補のrollbackで巻き戻す行を選びます",
-              f"RP{ROLLBACK_RP_COST}を消費して、選んだ行の", "処理の直前に戻れます"]],
+              f"RP{ROLLBACK_RP_COST}を消費して、選んだ行の", "処理の直前に戻れます", "その間のミスで減ったHPの半分を回復します"]],
             [["ウィンドウ内のボタンや「▷」は", "タップすると詳しい情報が見られます" if is_touch else "クリックすると詳しい情報が見られます"],
              ["ウィンドウの中は指でなぞると" if is_touch else "ウィンドウの中はドラッグや", "スクロールできます" if is_touch else "ホイールでスクロールできます"]],
             [["ダンジョンを進んでこの色の", "ゴールキャラを目指しましょう!!"]]
@@ -3611,7 +3631,7 @@ class PauseWindow(Window):
              ["push Hint button in status" if is_touch else "press m key or Hint button in status", f"spend {HINT_MP_COST} MP to get a hint of next action",
               "the next character or box blinks,", "the minimap arrow shows its direction"]],
             [["push Rollback button, or choose" if is_touch else "press r key, Rollback button, or choose", "rollback with Command button," if is_touch else "rollback in the commands (c key),",
-              f"then choose a line and spend {ROLLBACK_RP_COST} RP", "to go back to just before it"]],
+              f"then choose a line and spend {ROLLBACK_RP_COST} RP", "to go back to just before it", "and recover half of the HP", "lost by mistakes since then"]],
             [["tap buttons or \"▷\" in windows" if is_touch else "click buttons or \"▷\" in windows", "to see more details"],
              ["slide a finger" if is_touch else "drag or use the wheel", "to scroll in windows"]],
             [["get deeper in a dungeon", "to a Goal character !!"]]
@@ -6536,6 +6556,8 @@ class ProgramHistory(TypedDict):
     func: str | None
     log_lists: list[list[str]]
     move_history: list[PlayerFuncHistory]
+    # その時点までにミスで受けたダメージの累計 (巻き戻しで回復する量を求めるため)
+    mistake_damage: int
 
 
 class ProgramCodeWindow(ScrollableWindow):
@@ -6810,7 +6832,8 @@ class EventSender:
                             checking_func = PLAYER.checking_func.copy(),
                             func = PLAYER.func,
                             log_lists = PLAYER.log_lists.copy(),
-                            move_history = PLAYER.move_history.copy()
+                            move_history = PLAYER.move_history.copy(),
+                            mistake_damage = PLAYER.mistake_damage
                         )
                     )
 
