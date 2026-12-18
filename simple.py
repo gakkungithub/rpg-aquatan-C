@@ -2268,7 +2268,7 @@ class Player(Character):
             received_event = self.sender.receive_json()
 
             if received_event is None: # 結果を取得できない場合
-                MSGWND.set("You did a different action" if ISENGLISH else "異なる行動をしようとしています")
+                MSGWND.set("That's not the right move now !!" if ISENGLISH else "今はその行動をするときではありません!!")
                 return False
 
             if received_event['status'] == "ng": # 間違った行動をした場合

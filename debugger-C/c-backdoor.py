@@ -33,6 +33,10 @@ DATA_DIR = os.environ.get("RPG_DATA_DIR") or BASE_DIR + "/mapdata"
 CONTINUE = 1
 PROGRESS = 0
 
+# 間違った行動をしたときのメッセージ。答えを漏らさないよう、場面によらず同じ文にする (場面によっては3回目からヒントを出す)
+def wrong_action_message(is_english: bool) -> str:
+    return "That's not the right move now !!" if is_english else "今はその行動をするときではありません!!"
+
 # ループ処理の開始地点から終了地点を登録するクラス
 # ループスキップ処理の判断の際に用いる
 class LoopLineInfo(TypedDict):
@@ -1034,7 +1038,7 @@ class DynamicCommentHandler:
                         message =
                             (f"input values in the format ({scanf_format}) !!" if io.is_english else f"値をフォーマット({scanf_format})\nに沿って入力してください!!")
                             if error_count >= 3 else
-                            ("input values for scanf" if io.is_english else "値を入力してください!!"),
+                            wrong_action_message(io.is_english),
                         status = "ng"
                     )
                 )
@@ -3564,18 +3568,14 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 message = (
                     ("HINT: Get a correct item !!" if self.is_english else "アイテムを取得してください !!")
                     if is_hint else
-                    ("You did a different action !!" if self.is_english else "異なる行動をしようとしています !!")
+                    wrong_action_message(self.is_english)
                 )
             # 変数宣言の処理の行番は完全一致ではなくbetweenで確認する
-            elif (var_to_get := (item["name"], item["line"])) != var or line_number < event["start"] or event["end"] < line_number:
+            elif (item["name"], item["line"]) != var or line_number < event["start"] or event["end"] < line_number:
                 message = (
                     (f"HINT: Get item {var[0]} !!" if self.is_english else f"ヒント: アイテム {var[0]} を取得してください!!")
                     if is_hint else
-                    (
-                        f"You are trying to get a different item {var_to_get[0]} !!"
-                        if self.is_english else
-                        f"異なるアイテム {var_to_get[0]} を取得しようとしています!!"
-                    )
+                    wrong_action_message(self.is_english)
                 )
             else:
                 return True
@@ -4222,7 +4222,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 ):
                     self.event_sender(
                         Debugger2GameEvent(
-                            message = ("You did a different action !!" if self.is_english else "異なる処理に対するアクションをしました!!"),
+                            message = wrong_action_message(self.is_english),
                             status = "ng",
                             analyzed_comments = current_expr_status_handler.get_analyzed_comments()
                         )
