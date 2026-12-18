@@ -94,6 +94,10 @@ def level_settings() -> LevelSettings:
     return LEVEL_SETTINGS[GAME_LEVEL]
 
 
+def manual_clear_bonus_key(manual_clear: ManualClearInfo) -> tuple[str, str, int]:
+    """自力で進めたボーナスを1度だけにするための記録のキー (関数は再帰でも1度だけにするため、行は見ない)"""
+    return (manual_clear["kind"], manual_clear["func"], manual_clear["line"] if manual_clear["kind"] == "loop" else 0)
+
 def hp_warning_threshold() -> int:
     """HPの警告を出し始めるHP (このHP以下で警告する)"""
     return max(level_settings()["initial_hp"] * HP_WARNING_PERCENT // 100, DAMAGE_AMOUNT)
@@ -1860,7 +1864,8 @@ class Player(Character):
             11: ([["取得したアイテムは右上のアイテムウィンドウで確認できます!!"], ["次は左上のアイテムを取りに行きましょう!!(矢印キー・WASDキー・矢印ボタンを押し続けるとダッシュになります)"]], ["アイテム「c」を取得せよ!!"], (19,20)),
             14: ([["アイテムには種類(変数の型)があり、", "アイコンが異なります!!"], ["値が更新されたアイテムにはハイライトが引かれており、", "クリックでその内容を確認できます!!"], ["次はドアを開けて、キャラクターに話しかけてみましょう!!"], ["条件が正しいキャラクターに話しかけるとその先に進めます!!(今回は右のキャラが正しいです!!)"]], ["右のキャラクターに話しかけよ!!"], (26,19)),
             20: ([["次は全身白色のキャラクターに話しかけてみましょう!!"], ["彼らはプログラムの計算式を司っていて、話しかけるとその計算式を実行してくれます!!"]], ["計算式キャラクターに", "話しかけろ!!"], (27,17)),
-            24: ([["次はアイテム「finalResult」を取得しましょう!!"], ["どうやら計算式にtestCheckという関数が含まれているそうですね、、、"]], ["アイテム「finalResult」を", "取得せよ!!"], (5,11)),
+            24: ([["次はアイテム「finalResult」を取得しましょう!!"], ["どうやら計算式にtestCheckという関数が含まれているそうですね、、、"],
+                 ["スキップできる関数やループをスキップせずに自力で", f"最後まで進めると、HPが減っていれば最大{MANUAL_CLEAR_HEAL_AMOUNT}回復します!!"]], ["アイテム「finalResult」を", "取得せよ!!"], (5,11)),
             27: ([["あとは、茶色のキャラクターに話しかけてゴールするだけです!!"], ["操作に不安があるなら今までの処理を逆戻し(rollback)して確認してみましょう!!", "(rキーかステータスの巻き戻しボタンで、RPを消費して巻き戻せます!!)"]], ["ゴールキャラクターに", "話しかけろ!!"], (6,9)),
         }
         self.help_dict_en: dict[int, tuple[list[list[str]], list[str], tuple[int, int]]] = {
@@ -1870,7 +1875,8 @@ class Player(Character):
             11: ([["You got item !!"], ["You can check the item on the right-top window !!"], ["Get item left-top the next !! (keep holding an arrow key, WASD key or arrow button to dash)"]], ["Get item \"c\" !!"], (19,20)),
             14: ([["There are types of items (variables)", "Different icons for different types !!"], ["Highlight is set to the item with new value, and you can check about the value clicking on the highlighted line !!"], ["Next, open the right door, and talk to the character with a correct C condition over the door !!"]], ["Talk to the right character !!"], (26,19)),
             20: ([["Talk to a white character next!!"], ["They are supervisers of C expressions, and do the expressions for you !!"], ["Similar to condition check, you can understand about the expressions on a red string !!"]], ["Talk to the white", "exp character !!"], (27,17)),
-            24: ([["Open a treasure box after getting in the right warp zone !!"], ["It looks like the expression contains a function \"testCheck\"..."]], ["Get item \"finalResult\" !!"], (5,11)),
+            24: ([["Open a treasure box after getting in the right warp zone !!"], ["It looks like the expression contains a function \"testCheck\"..."],
+                 ["Go through a function or", "loop by yourself without", "skipping it, and you", f"recover up to {MANUAL_CLEAR_HEAL_AMOUNT} HP", "if your HP is not full !!"]], ["Get item \"finalResult\" !!"], (5,11)),
             27: ([["Then, the final mission is... to talk to a brown Goal character !!"], ["But, if you are nervous with how-to-play, check it going the past !!"], ["You can go back the past with \"r\" key or Rollback button in status !!", "(it uses RP !!)"]], ["Talk to the brown", "Goal Character !!"], (6,9)),
         }
         self.help_line_number_aquired: list[int] = []
@@ -2100,7 +2106,7 @@ class Player(Character):
 
                     # 繰り返し文のスキップ
                     if received_event.get("loop_skip", False):
-                        MSGWND.set(received_event['message'], (["Yes", "No"] if ISENGLISH else ["はい", "いいえ"], 'loop_skip'))
+                        MSGWND.set(self.skip_question_message(received_event), (["Yes", "No"] if ISENGLISH else ["はい", "いいえ"], 'loop_skip'))
                     else:
                         self.set_completed_checked_func_location(mymap.name, event.func, event.execution_info["line"])
 
@@ -2282,7 +2288,7 @@ class Player(Character):
                 self.add_log_of_action(chara.execution_info)
 
                 if received_event.get("loop_skip", False):
-                    MSGWND.set(received_event['message'], (["Yes", "No"] if ISENGLISH else ["はい", "いいえ"], 'loop_skip'))
+                    MSGWND.set(self.skip_question_message(received_event), (["Yes", "No"] if ISENGLISH else ["はい", "いいえ"], 'loop_skip'))
                 else:
                     self.ccchara = chara.set_checked()
 
@@ -2356,9 +2362,30 @@ class Player(Character):
 
         self.set_checking_function(object, func_skip_index)
 
-        MSGWND.set(received_event["message"], (["Yes", "No"] if ISENGLISH else ["はい", "いいえ"], "func_skip"))
+        MSGWND.set(self.skip_question_message(received_event), (["Yes", "No"] if ISENGLISH else ["はい", "いいえ"], "func_skip"))
 
         return True
+
+    def skip_question_message(self, received_event: Debugger2GameEvent) -> str:
+        """スキップするかの質問に、自力で進めたときのボーナスで回復できるなら、そのことを添える
+
+        回復しない場合 (HPが満タン、そのループ・関数のボーナスを受け取り済み) は添えない。
+        質問の応答で同時に受け取ったボーナスは適用済みなので、その後のHPと記録で判定する
+        """
+        message = received_event["message"]
+        target = received_event.get("skip_bonus_target")
+        if (target is None or self.status["HP"] >= level_settings()["initial_hp"]
+                or manual_clear_bonus_key(target) in self.manual_clear_bonus_keys):
+            return message
+        # 自動の折り返しで語の途中が切れないよう、メッセージウィンドウの1行に収まる長さで改行する
+        if target["kind"] == "function":
+            notice = (f"Exit the function yourself\nto recover up to {MANUAL_CLEAR_HEAL_AMOUNT} HP !!" if ISENGLISH
+                      else f"自力で関数を抜け出すと、HPが最大{MANUAL_CLEAR_HEAL_AMOUNT}回復します!!")
+        else:
+            notice = (f"Do 1 iteration by yourself\nto recover up to {MANUAL_CLEAR_HEAL_AMOUNT} HP !!" if ISENGLISH
+                      else f"1回分を自力で進めると、HPが最大{MANUAL_CLEAR_HEAL_AMOUNT}回復します!!")
+        # 質問は最後のページにあるので、選択肢と同時に見えるよう同じページに添える
+        return f"{message}\n{notice}"
 
     def add_log_of_action(self, execution_info: ExecutionInfo):
         exec_type, line = execution_info["type"], execution_info["line"]
@@ -2640,8 +2667,7 @@ class Player(Character):
     def apply_manual_clear_bonuses(self, manual_clears: list[ManualClearInfo]):
         """自力で最後まで進めて抜けた関数と、自力で1回分を進め終えたループのボーナスとしてHPを回復し、メッセージを出す"""
         for manual_clear in manual_clears:
-            # 関数は再帰でも1度だけにするため、行は見ない
-            key = (manual_clear["kind"], manual_clear["func"], manual_clear["line"] if manual_clear["kind"] == "loop" else 0)
+            key = manual_clear_bonus_key(manual_clear)
             if key in self.manual_clear_bonus_keys:
                 continue
             self.manual_clear_bonus_keys.add(key)

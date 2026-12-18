@@ -4017,7 +4017,8 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                     message = skip_question,
                     status = "ok",
                     func_skip_index = index,
-                    skipped_function_list = skipped_function_list
+                    skipped_function_list = skipped_function_list,
+                    skip_bonus_target = ManualClearInfo(kind = "function", func = self.func_crnt_name, line = 0, loop_type = "")
                 )
             )
 
@@ -4573,6 +4574,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 question = f"{self.get_stdin_notice_before_skip()}\f{question}"
             send_event["message"] = question
             send_event["loop_skip"] = True
+            send_event["skip_bonus_target"] = ManualClearInfo(kind = "loop", func = loop_line_info["func"], line = loop_line_info["top_edge"], loop_type = loop_line_info["type"])
             send_event["skipped_function_list"] = current_expr_status_handler.get_skipped_functions()
 
             self.event_sender(send_event)

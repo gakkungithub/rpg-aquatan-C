@@ -142,6 +142,8 @@ class Debugger2GameEvent(TypedDict):
     # レベルにより関数のスキップを拒否したことを示す (ゲームはすぐにskip=Falseとfunc_warpを送って関数へ遷移し、遷移の後にmessageを出す)
     func_skip_refused: NotRequired[Literal[True]]
     loop_skip: NotRequired[Literal[True]]
+    # スキップするかの質問 (func_skip_index、loop_skip) で、スキップせずに自力で進めたときにボーナスの対象になる関数・ループ
+    skip_bonus_target: NotRequired[ManualClearInfo]
     # ループを飛ばすのを止めたことを示す (次の繰り返しの1回分をプレイヤーが条件の確認から進める)
     loop_skip_stopped: NotRequired[Literal[True]]
     # loop_skip_stoppedのうち、「スキップしない」を選んでランダムな繰り返しまで飛ばしたもの (ほかはレベルによるスキップの失敗)
