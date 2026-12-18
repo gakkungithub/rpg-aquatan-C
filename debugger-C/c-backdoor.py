@@ -2486,15 +2486,15 @@ class SideEffectValue(TypedDict):
 # endregion
 
 def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
-    # エラーハンドリング
+    # エラーハンドリング (ログは、クラスの定義時ではなく捕捉したときに出す)
     class ProgramFinished(Exception):
-        print("program finished" if args.english else "プログラムが終了しました")
+        pass
 
     class RollBack(Exception):
-        print("starting rollback" if args.english else "処理の巻き戻しを実行します")
+        pass
 
     class NoConnection(Exception):
-        print("Disconnected from the client" if args.english else "クライアントとの接続が切れました")
+        pass
 
     class VarPreviousValue:
         def __init__(self, value: int | float | str | None, address: int | None):
@@ -4830,9 +4830,10 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 while process.GetState() == lldb.eStateStopped:
                     debug_manager.analyze_frame()
             except ProgramFinished:
-                print("プログラムが終了しました")
+                print("program finished" if args.english else "プログラムが終了しました")
                 break
             except RollBack:
+                print("starting rollback" if args.english else "処理の巻き戻しを実行します")
                 stdout_r.close()
                 stderr_r.close()
                 os.unlink(stdout_file.name)

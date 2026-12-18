@@ -2572,7 +2572,7 @@ class Player(Character):
         if MSGWND.pending_skip_type is not None:
             MSGWND.set("Input values for scanf by stdin command before rollback !!" if ISENGLISH else "巻き戻しの前に、stdinコマンドで\nscanfへの値を入力してください!!")
         elif self.can_rollback_without_rp():
-            MSGWND.set(*(("Would you go back to rightly after the dungeon began ?", (['Yes', 'No'], 'rollback_to_init')) if ISENGLISH else
+            MSGWND.set(*(("Go back to right after the dungeon began ?", (['Yes', 'No'], 'rollback_to_init')) if ISENGLISH else
                          ("ゲーム開始時点に戻りますか?", (['はい', 'いいえ'], 'rollback_to_init'))))
         elif self.status["RP"] < ROLLBACK_RP_COST:
             MSGWND.set("Not enough RP for a rollback..." if ISENGLISH else "巻き戻すためのRPが足りません、、、")
@@ -3451,13 +3451,13 @@ class MessageWindow(Window):
                     # RPは巻き戻しでも戻さない (巻き戻してやり直して何度も巻き戻せないようにするため)
                     PLAYER.status["RP"] -= ROLLBACK_RP_COST
                     MSGWND.set(
-                        f"Went back to rightly before line {player_history['line']} (RP -{ROLLBACK_RP_COST})" if ISENGLISH else
+                        f"Went back to right before line {player_history['line']} (RP -{ROLLBACK_RP_COST})" if ISENGLISH else
                         f"{player_history['line']}行目の処理の実行前まで巻き戻しました (RP -{ROLLBACK_RP_COST})"
                     )
                 else:
                     self.sender.send_event(Game2DebuggerEvent(rollback = False))
                     self.sender.receive_json()
-                    MSGWND.set("巻き戻しを取り止めました")
+                    MSGWND.set("Stopped the rollback" if ISENGLISH else "巻き戻しを取り止めました")
                 self.sender.programCodeWindow.rollback_index = None
             elif self.choice_type == 'hint':
                 if self.choice_messages[self.selecting_choice_index] in ("はい", "Yes"):
@@ -3472,9 +3472,9 @@ class MessageWindow(Window):
                     self.sender.programCodeWindow.truncate_history(1)
                     fieldmap.warp_player(fieldmap.name, player_history["x"], player_history["y"])
 
-                    MSGWND.set("Back to rightly after game began" if ISENGLISH else "ゲーム開始時点まで巻き戻しました")
+                    MSGWND.set("Went back to right after the game began" if ISENGLISH else "ゲーム開始時点まで巻き戻しました")
                 else:
-                    MSGWND.set("stopped rollback" if ISENGLISH else "巻き戻しを取り止めました")
+                    MSGWND.set("Stopped the rollback" if ISENGLISH else "巻き戻しを取り止めました")
             elif self.choice_type == 'finished':
                 PLAYER.game_status = "goaled"
 
@@ -6651,7 +6651,7 @@ class EventSender:
                 if msg["status"] == "rollback_accept":
                     self.programCodeWindow.set_rollback_mode()
                     MSGWND.set(
-                        f"Use {ROLLBACK_RP_COST} RP to go back to rightly before blue-white line ?" if ISENGLISH else f"RPを{ROLLBACK_RP_COST}消費して、水色の行の処理直前まで巻き戻しますか?",
+                        f"Use {ROLLBACK_RP_COST} RP to go back to right before the light blue line ?" if ISENGLISH else f"RPを{ROLLBACK_RP_COST}消費して、水色の行の処理直前まで巻き戻しますか?",
                         (["Yes", "No"] if ISENGLISH else ["はい", "いいえ"], 'rollback')
                     )
                     return msg
