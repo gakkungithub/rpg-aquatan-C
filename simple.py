@@ -3516,7 +3516,7 @@ class PauseWindow(Window):
         # ポーズウィンドウはステージの開始時に作られ、ステージ中は INPUT_MODE が変わらないので、ここで操作方法に合う画像と説明文を選ぶ
         # (タッチパネルではパソコンのキーボードを受け付けないので、キーの代わりに画面上のボタンで説明する。Cmd+W での終了は両方で使える)
         is_touch = INPUT_MODE == "touch"
-        guide_image_names = [("move", "dash"), ("door", "characheckcondition"), ("expression",), ("item_open", "warp"), (f"command_window_on_{INPUT_MODE}", "stdin"), ("game_quit",), ("status", f"hint_{INPUT_MODE}"), ("click", "scroll"), ("goal",)]
+        guide_image_names = [("move", "dash"), ("door", "characheckcondition"), ("expression",), ("item_open", "warp"), (f"command_window_on_{INPUT_MODE}", "stdin"), ("game_quit",), ("status", f"hint_{INPUT_MODE}"), (f"rollback_{INPUT_MODE}",), ("click", "scroll"), ("goal",)]
         self.guide_images_list = [tuple(pygame.transform.smoothscale(load_image("data", f"{name}.png"), self.GUIDE_IMAGE_SIZE) for name in names) for names in guide_image_names]
         self.guide_texts_list = [
             [["矢印ボタンで移動します" if is_touch else "矢印キーかWASDキーで移動します"], ["矢印ボタンを押し続けるとダッシュします" if is_touch else "矢印キーかWASDキーを押し続けるとダッシュします"]],
@@ -3527,8 +3527,9 @@ class PauseWindow(Window):
             [["Cmd+Wキーでゲームを終了します"]],
             [["左上にはステータスが表示されています", "HPが0になるとゲームオーバーです"],
              ["ステータスのヒントボタンを押すと" if is_touch else "mキーかステータスのヒントボタンを押すと", f"MP{HINT_MP_COST}を消費して、次の行動のヒントが出ます",
-              "次の行動のキャラや宝箱が点滅し、", "ミニマップの矢印で方向が分かります",
-              "巻き戻しボタンを押すと" if is_touch else "rキーか巻き戻しボタンを押すと", f"RP{ROLLBACK_RP_COST}を消費して過去の処理に戻れます"]],
+              "次の行動のキャラや宝箱が点滅し、", "ミニマップの矢印で方向が分かります"]],
+            [["巻き戻しボタンか、Commandボタンの" if is_touch else "rキーか巻き戻しボタン、またはcキーの", "候補のrollbackで巻き戻す行を選びます",
+              f"RP{ROLLBACK_RP_COST}を消費して、選んだ行の", "処理の直前に戻れます"]],
             [["ウィンドウ内のボタンや「▷」は", "タップすると詳しい情報が見られます" if is_touch else "クリックすると詳しい情報が見られます"],
              ["ウィンドウの中は指でなぞると" if is_touch else "ウィンドウの中はドラッグや", "スクロールできます" if is_touch else "ホイールでスクロールできます"]],
             [["ダンジョンを進んでこの色の", "ゴールキャラを目指しましょう!!"]]
@@ -3542,8 +3543,9 @@ class PauseWindow(Window):
             [["quit game with Cmd+W keys"]],
             [["your status is on the left-top window", "game is over as HP reaches 0"],
              ["push Hint button in status" if is_touch else "press m key or Hint button in status", f"spend {HINT_MP_COST} MP to get a hint of next action",
-              "the next character or box blinks,", "the minimap arrow shows its direction",
-              "push Rollback button" if is_touch else "press r key or Rollback button", f"spend {ROLLBACK_RP_COST} RP to go back to the past"]],
+              "the next character or box blinks,", "the minimap arrow shows its direction"]],
+            [["push Rollback button, or choose" if is_touch else "press r key, Rollback button, or choose", "rollback with Command button," if is_touch else "rollback in the commands (c key),",
+              f"then choose a line and spend {ROLLBACK_RP_COST} RP", "to go back to just before it"]],
             [["tap buttons or \"▷\" in windows" if is_touch else "click buttons or \"▷\" in windows", "to see more details"],
              ["slide a finger" if is_touch else "drag or use the wheel", "to scroll in windows"]],
             [["get deeper in a dungeon", "to a Goal character !!"]]
