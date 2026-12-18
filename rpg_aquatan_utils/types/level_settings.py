@@ -7,6 +7,7 @@ from typing import TypedDict
 class LevelSettings(TypedDict):
     initial_hp: int  # ステージ開始時のHP
     initial_mp: int  # ステージ開始時のMP (0ならヒントを使えない)
+    initial_rp: int  # ステージ開始時の巻き戻しのポイント (ゲーム開始時点への巻き戻しには使わない)
     extra_var_quiz_count: int  # 変数クイズで、通常の問題数に加えて出す問題数 (候補の数を超えては出さない)
     func_skip_refusal_rate: float  # 関数のスキップを拒否する確率の初期値 (0なら拒否しない)
     func_skip_refusal_max: int  # 1回のステージで関数のスキップを拒否する回数の上限
@@ -19,11 +20,11 @@ MIN_LEVEL = 1
 MAX_LEVEL = 3
 
 LEVEL_SETTINGS: dict[int, LevelSettings] = {
-    1: LevelSettings(initial_hp=100, initial_mp=20, extra_var_quiz_count=0, func_skip_refusal_rate=0.0, func_skip_refusal_max=0,
+    1: LevelSettings(initial_hp=100, initial_mp=20, initial_rp=5, extra_var_quiz_count=0, func_skip_refusal_rate=0.0, func_skip_refusal_max=0,
                      loop_skip_stop_rate=0.0, loop_skip_stop_max=0, decoy_treasure_rate=0.0),
-    2: LevelSettings(initial_hp=50, initial_mp=7, extra_var_quiz_count=0, func_skip_refusal_rate=0.5, func_skip_refusal_max=3,
+    2: LevelSettings(initial_hp=50, initial_mp=7, initial_rp=3, extra_var_quiz_count=0, func_skip_refusal_rate=0.5, func_skip_refusal_max=3,
                      loop_skip_stop_rate=0.3, loop_skip_stop_max=1, decoy_treasure_rate=0.25),
-    3: LevelSettings(initial_hp=30, initial_mp=0, extra_var_quiz_count=1, func_skip_refusal_rate=0.7, func_skip_refusal_max=5,
+    3: LevelSettings(initial_hp=30, initial_mp=0, initial_rp=1, extra_var_quiz_count=1, func_skip_refusal_rate=0.7, func_skip_refusal_max=5,
                      loop_skip_stop_rate=0.4, loop_skip_stop_max=2, decoy_treasure_rate=0.5),
 }
 

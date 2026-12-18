@@ -4657,9 +4657,9 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 if is_jump:
                     stopped_event["loop_jumped"] = True
                     stopped_message = (
-                        f"Since you chose not to skip, you moved on to iteration {loop_line_info['iteration']} of the loop !!"
+                        f"You moved on to iteration {loop_line_info['iteration']} of the loop !!"
                         if self.is_english else
-                        f"スキップしなかったので、{loop_line_info['iteration']}回目のループに入りました!!"
+                        f"{loop_line_info['iteration']}回目のループに入りました!!"
                     )
                 else:
                     loop_line_info["skip_stop_count"] += 1
@@ -4676,9 +4676,9 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             if is_jump:
                 # 止める繰り返しに着く前に、ループが終わった (条件が偽、break、return)
                 send_event["message"] = (
-                    "Since you chose not to skip, you went through to the end of the loop !!"
+                    "You went through to the end of the loop !!"
                     if self.is_english else
-                    "スキップしなかったので、ループの最後まで進みました!!"
+                    "ループの最後まで進みました!!"
                 )
 
             send_event["message"] = self.prepend_std_function_notifications(send_event["message"])

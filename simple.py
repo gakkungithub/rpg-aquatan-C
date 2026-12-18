@@ -25,6 +25,7 @@ import_lib.ensure_package("pygame")
 
 import pygame
 import pygame.freetype
+import pygame.gfxdraw
 from pygame.locals import *
 
 from rpg_aquatan_utils.types.expr_descriptions import *
@@ -126,6 +127,7 @@ def held_move_key_direction(allow_letter_keys: bool) -> str | None:
 WHEEL_SCROLL_PIXELS = 45
 # 次に取るべき行動のヒントを得るのに消費するMP
 HINT_MP_COST = 1
+ROLLBACK_RP_COST = 1  # 巻き戻し1回で消費するポイント (ゲーム開始時点への巻き戻しでは消費しない)
 # HPの警告 (警告音と画面の赤み) を出し始める、初期HPに対する割合 (%)。ただし、ミス1回で0になるHPでは必ず出す
 HP_WARNING_PERCENT = 30
 # コマンドの候補の隠しコマンド (そのレベルで満点とMPを使わないクリアを達成したステージでだけ使える)
@@ -149,6 +151,11 @@ class CheckedFuncState:
     func_name: str
     return_value: str | None
     checked: bool
+
+
+def copy_checked_funcs(checked_funcs: dict[CheckedFuncLocation, list[list[CheckedFuncState]]]) -> dict[CheckedFuncLocation, list[list[CheckedFuncState]]]:
+    """確認済みの関数の記録を、中の一覧まで写す (記録は一覧に追加して更新するので、浅い写しでは巻き戻しの履歴と共有してしまう)"""
+    return {location: [list(states) for states in layers] for location, layers in checked_funcs.items()}
 
 # 長押し処理をするためのメソッド (200m秒後に長押しイベントをキューに追加する = キューの中の複数の処理が順に実行されていく)
 def start_timer():
@@ -583,7 +590,7 @@ def main():
             LOGWND = LogWindow(pygame.Rect(10, 280, SCR_WIDTH // 5 - 10, 370))
             LOGWND.show()
 
-            BTNWND = ArrowButtonWindow()
+            BTNWND = ArrowButtonWindow(CMNDWND, CMDSELWND)
             # 画面上の矢印ボタンなどは、タッチを選んだときだけ表示する
             if INPUT_MODE == "touch":
                 BTNWND.show()
@@ -605,15 +612,7 @@ def main():
             def run_command(command: str, parameter: str):
                 """コマンドを実行する (候補ウィンドウで選んだもの、またはコマンドウィンドウに打ったもの)"""
                 if command == "rollback":
-                    # 中断中のスキップの途中の状態はゲーム側の履歴と対応しないので、入力を済ませてスキップを完了させる
-                    if MSGWND.pending_skip_type is not None:
-                        MSGWND.set("Input values for scanf by stdin command before rollback !!" if ISENGLISH else "巻き戻しの前に、stdinコマンドで\nscanfへの値を入力してください!!")
-                    elif len(PCODEWND.history) > 1:
-                        sender.send_event(Game2DebuggerEvent(rollback_request = True))
-                        sender.receive_json()
-                    else:
-                        MSGWND.set(*(("Would you go back to rightly after the dungeon began ?", (['Yes', 'No'], 'rollback_to_init')) if ISENGLISH else
-                                     ("ゲーム開始時点に戻りますか?", (['はい', 'いいえ'], 'rollback_to_init'))))
+                    PLAYER.request_rollback()
                 # 同じマップ内の任意の座標にワープする (デバッグ用。候補ウィンドウには出さず、コマンドウィンドウもstdinの入力にしか使わないので止めている)
                 # elif command == "goto":
                 #     dest_x, dest_y = parameter.split(",", 1)
@@ -655,6 +654,14 @@ def main():
                 # 移動の途中で開くとマスの間で止まってしまうので、マスに収まっているときだけ開く
                 if not MSGWND.is_visible and not CMNDWND.is_visible and not PLAYER.moving:
                     CMDSELWND.show()
+
+            def run_forward_action():
+                """前方の扉を開けるか、キャラに話しかける (前方に何もなければ Forward ボタンは灰色で、キーでも何もしない)"""
+                if PLAYER.forward_action is None:
+                    return
+                close_item_popups()
+                if not PLAYER.unlock(fieldmap):
+                    PLAYER.talk(fieldmap)
 
             def close_item_popups():
                 """ファイルの表示とポインタの一覧を閉じる (開いた後にプレイヤーが動く・足元や前方を調べるときに呼ぶ)"""
@@ -819,9 +826,12 @@ def main():
                         elif event.key == K_m:
                             # MPを消費して次に取るべき行動のヒントを得るかを確認する
                             PLAYER.request_hint()
+                        elif event.key == K_r:
+                            # RPを消費して巻き戻す (ゲーム開始時点へは無償)
+                            PLAYER.request_rollback()
                         elif event.key == K_f:
-                            # 足元にあるのが宝箱かワープゾーンかを調べる
-                            if not MSGWND.is_visible:
+                            # 足元にあるのが宝箱かワープゾーンかを調べる (何もなければ Foot ボタンと同じく何もしない)
+                            if not MSGWND.is_visible and PLAYER.is_foot_action_valid:
                                 close_item_popups()
                                 if PLAYER.search(fieldmap):
                                     continue
@@ -831,9 +841,7 @@ def main():
                                 if not MSGWND.is_choice_by_button_only():
                                     MSGWND.next(fieldmap)
                             else:
-                                close_item_popups()
-                                if not PLAYER.unlock(fieldmap):
-                                    PLAYER.talk(fieldmap)
+                                run_forward_action()
                         elif move_key_direction(event.key) in ("l", "r") and bool(MSGWND.choice_messages) and not MSGWND.is_choice_by_button_only():
                             MSGWND.change_choice_message(-1 if move_key_direction(event.key) == "l" else 1)
                         elif move_key_direction(event.key) in ("d", "u") and PCODEWND.rollback_index is not None:
@@ -903,8 +911,12 @@ def main():
                             decide_command_candidate(CMDSELWND.pressed_index)
                         CMDSELWND.pressed_index = None
 
-                        if STATUSWND.is_hint_button_clicked(event.pos):
-                            PLAYER.request_hint()
+                        # 候補ウィンドウの表示中は、ステータスのボタンも使わない
+                        if not CMDSELWND.is_visible:
+                            if STATUSWND.is_hint_button_clicked(event.pos):
+                                PLAYER.request_hint()
+                            if STATUSWND.is_rollback_button_clicked(event.pos):
+                                PLAYER.request_rollback()
                         STATUSWND.handle_func_row_tap(event.pos)
 
                         if cmd == BTNWND.is_clicked(event.pos):
@@ -947,8 +959,8 @@ def main():
 
                     if cmd == "foot":
                         cmd = ""
-                        # 足元にあるのが宝箱かワープゾーンかを調べる
-                        if not MSGWND.is_visible:
+                        # 足元にあるのが宝箱かワープゾーンかを調べる (何もなければボタンは灰色で、何もしない)
+                        if not MSGWND.is_visible and PLAYER.is_foot_action_valid:
                             close_item_popups()
                             PLAYER.search(fieldmap)
                     elif cmd == "action":
@@ -957,9 +969,7 @@ def main():
                             if not MSGWND.is_choice_by_button_only():
                                 MSGWND.next(fieldmap)
                         else:
-                            close_item_popups()
-                            if not PLAYER.unlock(fieldmap):
-                                PLAYER.talk(fieldmap)
+                            run_forward_action()
 
                 while PAUSEWND.is_visible:
                     PAUSEWND.draw(screen)
@@ -1756,8 +1766,7 @@ class PlayerFuncHistory(TypedDict):
 class PlayerStatus(TypedDict):
     HP: int
     MP: int
-    ATK: int
-    DEF: int
+    RP: int  # 巻き戻しのポイント
     AGI: int
 
 class OpenedDoor(TypedDict):
@@ -1792,7 +1801,7 @@ class Player(Character):
         self.hp_flash_color = self.DAMAGE_FLASH_COLOR
         self.waitingMove = None
         self.move_history: list[PlayerFuncHistory] = []
-        self.status = PlayerStatus(HP = level_settings()["initial_hp"], MP = level_settings()["initial_mp"], ATK = 10, DEF = 10, AGI = 8)
+        self.status = PlayerStatus(HP = level_settings()["initial_hp"], MP = level_settings()["initial_mp"], RP = level_settings()["initial_rp"], AGI = 8)
         self.itembag = ItemBag()
         self.common_itembag = ItemBag()
         self.sender : EventSender = sender
@@ -1824,7 +1833,8 @@ class Player(Character):
         # 自力で進めたボーナスを受け取った関数・ループ (同じ関数・ループでは1回のステージに1度だけ。巻き戻しでも戻さない)
         self.manual_clear_bonus_keys: set[tuple[str, str, int]] = set()
         self.is_foot_action_valid: bool = False
-        self.is_foward_action_valid: bool = False
+        # 前方に話しかけるキャラ ("talk") か、開けられる閉じた扉 ("open") があるか (Forward ボタンのラベルと操作ガイドに使う)
+        self.forward_action: Literal["talk", "open"] | None = None
         self.log_lists: list[list[str]] = []
 
         self.sender.programCodeWindow.history.append(
@@ -1836,6 +1846,7 @@ class Player(Character):
                 door = None,
                 ccchara = None,
                 checked_funcs = {},
+                checking_func = [],
                 func = "main",
                 log_lists = [],
                 move_history = []
@@ -1850,7 +1861,7 @@ class Player(Character):
             14: ([["アイテムには種類(変数の型)があり、", "アイコンが異なります!!"], ["値が更新されたアイテムにはハイライトが引かれており、", "クリックでその内容を確認できます!!"], ["次はドアを開けて、キャラクターに話しかけてみましょう!!"], ["条件が正しいキャラクターに話しかけるとその先に進めます!!(今回は右のキャラが正しいです!!)"]], ["右のキャラクターに話しかけよ!!"], (26,19)),
             20: ([["次は全身白色のキャラクターに話しかけてみましょう!!"], ["彼らはプログラムの計算式を司っていて、話しかけるとその計算式を実行してくれます!!"]], ["計算式キャラクターに", "話しかけろ!!"], (27,17)),
             24: ([["次はアイテム「finalResult」を取得しましょう!!"], ["どうやら計算式にtestCheckという関数が含まれているそうですね、、、"]], ["アイテム「finalResult」を", "取得せよ!!"], (5,11)),
-            27: ([["あとは、茶色のキャラクターに話しかけてゴールするだけです!!"], ["操作に不安があるなら今までの処理を逆戻し(rollback)して確認してみましょう!!"]], ["ゴールキャラクターに", "話しかけろ!!"], (6,9)),
+            27: ([["あとは、茶色のキャラクターに話しかけてゴールするだけです!!"], ["操作に不安があるなら今までの処理を逆戻し(rollback)して確認してみましょう!!", "(rキーかステータスの巻き戻しボタンで、RPを消費して巻き戻せます!!)"]], ["ゴールキャラクターに", "話しかけろ!!"], (6,9)),
         }
         self.help_dict_en: dict[int, tuple[list[list[str]], list[str], tuple[int, int]]] = {
             3: ([["If you don't skip function, you warp to the room of function !!"]], ["Talk to the white", "character again !!"], (13,6)),
@@ -1860,7 +1871,7 @@ class Player(Character):
             14: ([["There are types of items (variables)", "Different icons for different types !!"], ["Highlight is set to the item with new value, and you can check about the value clicking on the highlighted line !!"], ["Next, open the right door, and talk to the character with a correct C condition over the door !!"]], ["Talk to the right character !!"], (26,19)),
             20: ([["Talk to a white character next!!"], ["They are supervisers of C expressions, and do the expressions for you !!"], ["Similar to condition check, you can understand about the expressions on a red string !!"]], ["Talk to the white", "exp character !!"], (27,17)),
             24: ([["Open a treasure box after getting in the right warp zone !!"], ["It looks like the expression contains a function \"testCheck\"..."]], ["Get item \"finalResult\" !!"], (5,11)),
-            27: ([["Then, the final mission is... to talk to a brown Goal character !!"], ["But, if you are nervous with how-to-play, check it going the past !!"], ["You can go back the past with \"rollback\" command !!", "(open the command window with \"c\" key, then input \"rollback\" !!)"]], ["Talk to the brown", "Goal Character !!"], (6,9)),
+            27: ([["Then, the final mission is... to talk to a brown Goal character !!"], ["But, if you are nervous with how-to-play, check it going the past !!"], ["You can go back the past with \"r\" key or Rollback button in status !!", "(it uses RP !!)"]], ["Talk to the brown", "Goal Character !!"], (6,9)),
         }
         self.help_line_number_aquired: list[int] = []
 
@@ -1889,7 +1900,7 @@ class Player(Character):
         mapは移動可能かの判定に必要。"""
         self.codeElementWindow_list = []
         self.is_foot_action_valid = False
-        self.is_foward_action_valid = False
+        self.forward_action = None
 
         # 移動中も押し続けているかを追い、離したら押し始めの時刻をやり直す
         is_dash = self.update_move_hold()
@@ -1954,7 +1965,6 @@ class Player(Character):
                 event = mymap.get_event(*self.pos())
                 if isinstance(event, (MoveEvent, Treasure)):
                     self.append_code_element_window(event.codeElementWindow)
-                    self.is_foot_action_valid = True
 
                 dx, dy = self.facing_directions[self.direction]
                 next_x = self.x + dx
@@ -1969,14 +1979,8 @@ class Player(Character):
                 chara = mymap.get_chara(next_x, next_y)
                 if isinstance(chara, (CharaCheckCondition, CharaReturn)):
                     self.append_code_element_window(chara.codeElementWindow)
-                    self.is_foward_action_valid = True
                 elif isinstance(chara, CharaExpression):
                     self.append_code_element_window(chara.codeElementWindow_dict.get(str(self.sender.programCodeWindow.linenum)))
-                    self.is_foward_action_valid = True
-
-                event = mymap.get_event(next_x, next_y)
-                if isinstance(event, SmallDoor) and not event.status:
-                    self.is_foward_action_valid = True
 
             if self.moving and self.ccchara and (self.ccchara["x"], self.ccchara["y"]) == self.pos():
                 chara = mymap.get_chara(self.ccchara["avoiding_x"], self.ccchara["avoiding_y"])
@@ -1985,11 +1989,26 @@ class Player(Character):
                     self.ccchara = None
                     self.close_opened_door(mymap)
 
+        # 移動のキーを押したまま壁やキャラに向かって止まっているときも、前方に話しかけたり扉を開けたりできるようにする
+        if not self.moving and not MSGWND.choice_messages:
+            self.update_action_targets(mymap)
+
         self.set_speed(8)
 
         # キャラクターアニメーション（frameに応じて描画イメージを切り替える）
         self.frame += 1
         self.image = self.images[self.name][self.direction * 4+(self.frame // self.animcycle % 4)]
+
+    def update_action_targets(self, mymap: Map):
+        """足元と前方に調べる対象があるかを決める (Foot / Forward のボタンとキーは、対象がなければ何もしない)"""
+        self.is_foot_action_valid = isinstance(mymap.get_event(*self.pos()), (MoveEvent, Treasure))
+
+        facing_x, facing_y = self.facing_pos()
+        # 扉を開ける処理 (unlock) は話しかけるより先に行うので、閉じた扉があれば扉を優先する
+        if isinstance((event := mymap.get_event(facing_x, facing_y)), SmallDoor) and not event.status:
+            self.forward_action = "open"
+        elif isinstance(mymap.get_chara(facing_x, facing_y), (CharaCheckCondition, CharaReturn, CharaExpression)):
+            self.forward_action = "talk"
 
     def update_move_hold(self) -> bool:
         """移動の入力を押し続けている向きを記録し、ダッシュになる時間を過ぎたかを返す
@@ -2217,7 +2236,7 @@ class Player(Character):
                     '''
                     quiz_count = min(len(var_quiz_list), math.ceil(len(var_quiz_list)/2) + level_settings()["extra_var_quiz_count"])
                     MSGWND.var_quiz_list = random.sample(var_quiz_list, quiz_count)
-                    MSGWND.set("Variable QUIZ!!" if ISENGLISH else "変数クイズ !!", (["Yes", "No"] if ISENGLISH else ["はい", "いいえ"], 'var_quiz'))
+                    MSGWND.set("Variable QUIZ!!" if ISENGLISH else "変数クイズ !!", (["Yes", "No"] if ISENGLISH else ["はい", "いいえ"], 'var_quiz'), se = "quiz")
                 else:
                     # とりあえずprintfであるかどうかに関わらず同じメッセージを入れる
                     MSGWND.set(chara.message)
@@ -2386,12 +2405,13 @@ class Player(Character):
         self.move_history = []
         self.opened_door = player_history["door"]
         self.ccchara = player_history["ccchara"]
-        self.checked_funcs = player_history["checked_funcs"]
+        # 復元した後の更新で履歴 (特に残るゲーム開始時点の履歴) を書き換えないように、写しを使う
+        self.checked_funcs = copy_checked_funcs(player_history["checked_funcs"])
+        self.checking_func = player_history["checking_func"].copy()
         self.codeElementWindow_list = []
         self.codeElementWindow_index = 0
-        self.std_messages = []
-        self.address_to_fname = {}
-        self.address_to_size = {}
+        # 出力の記録 (std_messages) と開いているファイル (address_to_fname) は、巻き戻しの応答 (rollback_success) を
+        # 受け取ったときに、サーバが実行し直した結果で作り直しているので、ここでは消さない
         self.func = player_history["func"]
 
     def update_item_values(self, variable_infos: list):
@@ -2511,6 +2531,27 @@ class Player(Character):
             f"Use {HINT_MP_COST} MP to get a hint for the next action ?" if ISENGLISH else f"MPを{HINT_MP_COST}消費して、次に取るべき行動のヒントを得ますか?",
             (["Yes", "No"] if ISENGLISH else ["はい", "いいえ"], 'hint')
         )
+
+    def can_rollback_without_rp(self) -> bool:
+        """まだ何も実行しておらず、ゲーム開始時点への巻き戻し (RPを消費しない) になるか"""
+        return len(self.sender.programCodeWindow.history) <= 1
+
+    def request_rollback(self):
+        """巻き戻しを始める (行を選ぶ巻き戻しはRPが必要。ゲーム開始時点への巻き戻しは詰み対策のため無償)"""
+        if MSGWND.is_visible:
+            return
+
+        # 中断中のスキップの途中の状態はゲーム側の履歴と対応しないので、入力を済ませてスキップを完了させる
+        if MSGWND.pending_skip_type is not None:
+            MSGWND.set("Input values for scanf by stdin command before rollback !!" if ISENGLISH else "巻き戻しの前に、stdinコマンドで\nscanfへの値を入力してください!!")
+        elif self.can_rollback_without_rp():
+            MSGWND.set(*(("Would you go back to rightly after the dungeon began ?", (['Yes', 'No'], 'rollback_to_init')) if ISENGLISH else
+                         ("ゲーム開始時点に戻りますか?", (['はい', 'いいえ'], 'rollback_to_init'))))
+        elif self.status["RP"] < ROLLBACK_RP_COST:
+            MSGWND.set("Not enough RP for a rollback..." if ISENGLISH else "巻き戻すためのRPが足りません、、、")
+        else:
+            self.sender.send_event(Game2DebuggerEvent(rollback_request = True))
+            self.sender.receive_json()
 
     def receive_hint(self, mymap: Map):
         """サーバから次に取るべき行動を受け取り、その対象を点滅させる"""
@@ -3358,6 +3399,10 @@ class MessageWindow(Window):
                     if self.sender.programCodeWindow.rollback_index is None:
                         sys.exit("rollback index is not found")
 
+                    # 巻き戻しの応答には、実行し直した間に開閉したファイルが全て入るので、それで開いているファイルを作り直す
+                    PLAYER.address_to_fname = {}
+                    ITEMWND.file_buttons.clear()
+                    ITEMWND.file_window.hide()
                     self.sender.send_event(Game2DebuggerEvent(rollback = True, index = self.sender.programCodeWindow.rollback_index-1))
                     rollback_result = self.sender.receive_json()
                     player_history = self.sender.programCodeWindow.history[self.sender.programCodeWindow.rollback_index]
@@ -3375,9 +3420,14 @@ class MessageWindow(Window):
                     PLAYER.restore_history(player_history)
                     PLAYER.log_lists = player_history["log_lists"]
                     PLAYER.move_history = player_history["move_history"]
-                    del self.sender.programCodeWindow.history[self.sender.programCodeWindow.rollback_index:]
+                    self.sender.programCodeWindow.truncate_history(self.sender.programCodeWindow.rollback_index)
                     fieldmap.warp_player(fieldmap.name, player_history["x"], player_history["y"])
-                    MSGWND.set(f"{player_history["line"]}行目の処理の実行前まで巻き戻しました")
+                    # RPは巻き戻しでも戻さない (巻き戻してやり直して何度も巻き戻せないようにするため)
+                    PLAYER.status["RP"] -= ROLLBACK_RP_COST
+                    MSGWND.set(
+                        f"Went back to rightly before line {player_history['line']} (RP -{ROLLBACK_RP_COST})" if ISENGLISH else
+                        f"{player_history['line']}行目の処理の実行前まで巻き戻しました (RP -{ROLLBACK_RP_COST})"
+                    )
                 else:
                     self.sender.send_event(Game2DebuggerEvent(rollback = False))
                     self.sender.receive_json()
@@ -3393,7 +3443,7 @@ class MessageWindow(Window):
                     PLAYER.hint_targets = []
                     player_history = self.sender.programCodeWindow.history[0]
                     PLAYER.restore_history(player_history)
-                    del self.sender.programCodeWindow.history[1:]
+                    self.sender.programCodeWindow.truncate_history(1)
                     fieldmap.warp_player(fieldmap.name, player_history["x"], player_history["y"])
 
                     MSGWND.set("Back to rightly after game began" if ISENGLISH else "ゲーム開始時点まで巻き戻しました")
@@ -3477,7 +3527,8 @@ class PauseWindow(Window):
             [["Cmd+Wキーでゲームを終了します"]],
             [["左上にはステータスが表示されています", "HPが0になるとゲームオーバーです"],
              ["ステータスのヒントボタンを押すと" if is_touch else "mキーかステータスのヒントボタンを押すと", f"MP{HINT_MP_COST}を消費して、次の行動のヒントが出ます",
-              "次の行動のキャラや宝箱が点滅し、", "ミニマップの矢印で方向が分かります"]],
+              "次の行動のキャラや宝箱が点滅し、", "ミニマップの矢印で方向が分かります",
+              "巻き戻しボタンを押すと" if is_touch else "rキーか巻き戻しボタンを押すと", f"RP{ROLLBACK_RP_COST}を消費して過去の処理に戻れます"]],
             [["ウィンドウ内のボタンや「▷」は", "タップすると詳しい情報が見られます" if is_touch else "クリックすると詳しい情報が見られます"],
              ["ウィンドウの中は指でなぞると" if is_touch else "ウィンドウの中はドラッグや", "スクロールできます" if is_touch else "ホイールでスクロールできます"]],
             [["ダンジョンを進んでこの色の", "ゴールキャラを目指しましょう!!"]]
@@ -3491,7 +3542,8 @@ class PauseWindow(Window):
             [["quit game with Cmd+W keys"]],
             [["your status is on the left-top window", "game is over as HP reaches 0"],
              ["push Hint button in status" if is_touch else "press m key or Hint button in status", f"spend {HINT_MP_COST} MP to get a hint of next action",
-              "the next character or box blinks,", "the minimap arrow shows its direction"]],
+              "the next character or box blinks,", "the minimap arrow shows its direction",
+              "push Rollback button" if is_touch else "press r key or Rollback button", f"spend {ROLLBACK_RP_COST} RP to go back to the past"]],
             [["tap buttons or \"▷\" in windows" if is_touch else "click buttons or \"▷\" in windows", "to see more details"],
              ["slide a finger" if is_touch else "drag or use the wheel", "to scroll in windows"]],
             [["get deeper in a dungeon", "to a Goal character !!"]]
@@ -3989,9 +4041,17 @@ class StatusWindow(Window):
     HINT_BUTTON_COLOR = pygame.Color(0, 120, 200, 255)
     HINT_BUTTON_DISABLED_COLOR = pygame.Color(100, 100, 100, 255)
     HINT_BUTTON_FONT_SIZE = 12
+    # HP・MP・RPを1行に等間隔で並べ (値はラベルのすぐ後ろ)、その下の行にヒントと巻き戻しのボタンを同じ幅で並べる
+    STAGE_ROW_Y = 8
+    STATUS_ROW_Y = 48
+    STATUS_COLUMN_WIDTH = 62
+    STATUS_LABEL_TO_VALUE_GAP = 6
+    BUTTON_ROW_Y = 70
+    BUTTON_HEIGHT = 20
+    BUTTON_GAP = 6
     # 現在地の関数名は、入りきらないときだけ順に小さくし、最も小さくしても入らなければ省略する
     FUNC_NAME_FONT_SIZES = (16, 14, 12)
-    FUNC_ROW_Y = 30
+    FUNC_ROW_Y = 28
     FUNC_LABEL_TO_NAME_GAP = 8
     FUNC_NAME_RIGHT_MARGIN = 4
     ELLIPSIS = "…"
@@ -4008,9 +4068,14 @@ class StatusWindow(Window):
         self.stage_index = stage_index
         # MPを消費して次に取るべき行動のヒントを得るボタン (ウィンドウ内の座標)
         self.hint_button_font = pygame.freetype.Font(resource_path(FONT_DIR + FONT_NAME), self.HINT_BUTTON_FONT_SIZE)
-        self.hint_button_rect = pygame.Rect(self.width - 82, 8, 72, 22)
+        button_width = (self.width - 10 - self.EDGE_WIDTH - 6 - self.BUTTON_GAP) // 2
+        self.hint_button_rect = pygame.Rect(10, self.BUTTON_ROW_Y, button_width, self.BUTTON_HEIGHT)
         # 言語はステージ中に変わらないので、ラベルは一度だけ描いて使い回す (ボタンの色だけ MP に合わせて毎回変える)
-        self.hint_button_label, _ = self.hint_button_font.render(f"Hint (MP{HINT_MP_COST})" if ISENGLISH else f"ヒント(MP{HINT_MP_COST})", self.WHITE)
+        self.hint_button_label, _ = self.hint_button_font.render(f"Hint(MP{HINT_MP_COST})" if ISENGLISH else f"ヒント(MP{HINT_MP_COST})", self.WHITE)
+        # RPを消費して巻き戻すボタン。ゲーム開始時点への巻き戻しはRPを使わないので、消費するRPを書かないラベルにする
+        self.rollback_button_rect = pygame.Rect(self.hint_button_rect.right + self.BUTTON_GAP, self.BUTTON_ROW_Y, button_width, self.BUTTON_HEIGHT)
+        self.rollback_button_label, _ = self.hint_button_font.render(f"Rollback(RP{ROLLBACK_RP_COST})" if ISENGLISH else f"巻き戻し(RP{ROLLBACK_RP_COST})", self.WHITE)
+        self.rollback_to_init_button_label, _ = self.hint_button_font.render("Rollback" if ISENGLISH else "巻き戻し", self.WHITE)
 
         self.func_label = "Now:" if ISENGLISH else "現在地:"
         self.func_name_x = 10 + int(self.font.get_rect(self.func_label).width) + self.FUNC_LABEL_TO_NAME_GAP
@@ -4098,10 +4163,12 @@ class StatusWindow(Window):
         surf, rect = self.font.render(string, color)
         self.surface.blit(surf, (x, y+(self.font_size+2)-rect[3]))
 
-    def draw_status(self,x,y,label):
+    def draw_status(self, column: int, label: Literal["HP", "MP", "RP"]):
+        """ステータスの行の column 列目に、ラベルと値 (列の右端にそろえる) を描く"""
         color = self.RED if label == "HP" and self.player.status["HP"] <= hp_warning_threshold() else self.WHITE
-        self.draw_string(x, y, label, color)
-        self.draw_string(x+40, y, f"{self.player.status[label]:>5}", color)
+        x = 10 + self.STATUS_COLUMN_WIDTH * column
+        self.draw_string(x, self.STATUS_ROW_Y, label, color)
+        self.draw_string(x + int(self.font.get_rect(label).width) + self.STATUS_LABEL_TO_VALUE_GAP, self.STATUS_ROW_Y, f"{self.player.status[label]}", color)
 
     def draw(self, screen):
         """メッセージを描画する
@@ -4110,22 +4177,31 @@ class StatusWindow(Window):
             return
 
         Window.draw(self)
-        self.draw_string(10, 10, f"Stage {self.stage_index}" if ISENGLISH else f"ステージ {self.stage_index}", self.WHITE)
+        self.draw_string(10, self.STAGE_ROW_Y, f"Stage {self.stage_index}" if ISENGLISH else f"ステージ {self.stage_index}", self.WHITE)
         self.draw_func_row()
 
-        self.draw_status(10, 50, "HP")
-        self.draw_status(100, 50, "MP")
-        self.draw_status(10, 70, "ATK")
-        self.draw_status(100, 70, "DEF")
+        self.draw_status(0, "HP")
+        self.draw_status(1, "MP")
+        self.draw_status(2, "RP")
 
-        button_color = self.HINT_BUTTON_COLOR if self.player.status["MP"] >= HINT_MP_COST else self.HINT_BUTTON_DISABLED_COLOR
-        pygame.draw.rect(self.surface, button_color, self.hint_button_rect, border_radius=4)
-        self.surface.blit(self.hint_button_label, self.hint_button_label.get_rect(center=self.hint_button_rect.center))
+        self.draw_button(self.hint_button_rect, self.hint_button_label, self.player.status["MP"] >= HINT_MP_COST)
+        # ゲーム開始時点への巻き戻しはRPがなくてもできる
+        if self.player.can_rollback_without_rp():
+            self.draw_button(self.rollback_button_rect, self.rollback_to_init_button_label, True)
+        else:
+            self.draw_button(self.rollback_button_rect, self.rollback_button_label, self.player.status["RP"] >= ROLLBACK_RP_COST)
 
         Window.blit(self, screen)
 
+    def draw_button(self, rect: pygame.Rect, label: pygame.Surface, is_enabled: bool):
+        pygame.draw.rect(self.surface, self.HINT_BUTTON_COLOR if is_enabled else self.HINT_BUTTON_DISABLED_COLOR, rect, border_radius=4)
+        self.surface.blit(label, label.get_rect(center=rect.center))
+
     def is_hint_button_clicked(self, pos: tuple[int, int]) -> bool:
         return self.is_visible and self.hint_button_rect.collidepoint(pos[0] - self.x, pos[1] - self.y)
+
+    def is_rollback_button_clicked(self, pos: tuple[int, int]) -> bool:
+        return self.is_visible and self.rollback_button_rect.collidepoint(pos[0] - self.x, pos[1] - self.y)
 
 
 def draw_comment_icon(screen: pygame.Surface, rect: pygame.Rect, offset: tuple[int, int]):
@@ -5627,20 +5703,52 @@ class StageButton:
 
 class ArrowButtonWindow:
     """矢印ボタンウィンドウ"""
-    def __init__(self):
+    def __init__(self, cmndwnd: CommandWindow, cmdselwnd: CommandSelectWindow):
+        # ボタンのラベルと使えるかを決めるのに使う (どちらも main の中で作られるので、グローバル変数ではなく受け取る)
+        self.cmndwnd = cmndwnd
+        self.cmdselwnd = cmdselwnd
         self.rect = pygame.Rect(10, SCR_HEIGHT - BUTTON_WIDTH * 2 - 10, BUTTON_WIDTH, BUTTON_WIDTH)
         self.surface = pygame.Surface((self.rect[2], self.rect[3]), pygame.SRCALPHA)
         self.is_visible = False
-        self.button_list = [
+        arrow_buttons = [
             Button("arrow.png", self.rect[0] + BUTTON_WIDTH*2, self.rect[1] + BUTTON_WIDTH, 0, "right"),
             Button("arrow.png", self.rect[0] + 0, self.rect[1] + BUTTON_WIDTH, 180, "left"),
             Button("arrow.png", self.rect[0] + BUTTON_WIDTH, self.rect[1] + 0, 90, "up"),
             Button("arrow.png", self.rect[0] + BUTTON_WIDTH, self.rect[1] + BUTTON_WIDTH, -90, "down"),
-            Button("pause.png", self.rect[0] + 0, self.rect[1] + 0, 0, "pause"),
-            Button("forward.png", self.rect[0] + BUTTON_WIDTH*2, self.rect[1] + 0, 0, "action"),
-            Button("foot.png", self.rect[0] + BUTTON_WIDTH*3, self.rect[1], 0, "foot"),
-            Button("command.png", self.rect[0] + BUTTON_WIDTH*3, self.rect[1] + BUTTON_WIDTH, 0, "command"),
         ]
+        black, white = pygame.Color(0, 0, 0), pygame.Color(255, 255, 255)
+        self.pause_button = CircleButton(self.rect[0] + 0, self.rect[1] + 0, "pause", "Pause", pygame.Color(5, 51, 254), white)
+        self.forward_button = CircleButton(self.rect[0] + BUTTON_WIDTH*2, self.rect[1] + 0, "action", "Forward", pygame.Color(255, 100, 0), black)
+        self.foot_button = CircleButton(self.rect[0] + BUTTON_WIDTH*3, self.rect[1], "foot", "Foot", pygame.Color(0, 128, 0), white)
+        self.command_button = CircleButton(self.rect[0] + BUTTON_WIDTH*3, self.rect[1] + BUTTON_WIDTH, "command", "Command", pygame.Color(255, 241, 0), black)
+        self.button_list: list[Button | CircleButton] = [*arrow_buttons, self.pause_button, self.forward_button, self.foot_button, self.command_button]
+
+    def update_circle_buttons(self):
+        """押したときの動作に合わせて、ボタンのラベルと使えるかを決める (押しても何も起きないボタンは灰色にする)"""
+        # コマンドウィンドウ (stdin の入力) と候補ウィンドウの表示中は、矢印と Command 以外のボタンを使わない
+        is_blocked = self.cmndwnd.is_visible or self.cmdselwnd.is_visible
+        self.pause_button.is_enabled = not is_blocked
+        # 足元・前方に調べる対象がなければ、押しても何もしないので灰色にする (ラベルは操作説明と同じ Foot / Forward のまま)
+        self.foot_button.is_enabled = not is_blocked and not MSGWND.is_visible and PLAYER.is_foot_action_valid
+
+        if MSGWND.is_visible:
+            # 選択肢があれば選んでいるものに決め、なければ次のページへ進む (最後のページなら閉じる)
+            if MSGWND.is_waiting_for_choice():
+                self.forward_button.label = "OK"
+            else:
+                self.forward_button.label = "Close" if MSGWND.hide_flag else "Next"
+            # タッチパネルでは選択肢をボタンでしか選ばないので、Forward で決めない
+            self.forward_button.is_enabled = not is_blocked and not MSGWND.is_choice_by_button_only()
+        else:
+            self.forward_button.label = {"talk": "Talk", "open": "Open"}.get(PLAYER.forward_action or "", "Forward")
+            self.forward_button.is_enabled = not is_blocked and PLAYER.forward_action is not None
+
+        if self.cmdselwnd.is_visible:
+            self.command_button.label = "Close"
+            self.command_button.is_enabled = True
+        else:
+            self.command_button.label = "Command"
+            self.command_button.is_enabled = not self.cmndwnd.is_visible and not MSGWND.is_visible
 
     def blit(self, screen: pygame.Surface):
         """blit"""
@@ -5656,6 +5764,7 @@ class ArrowButtonWindow:
     def draw(self, screen: pygame.Surface):
         if not self.is_visible:
             return
+        self.update_circle_buttons()
         for button in self.button_list:
             button.draw(screen)
         self.blit(screen)
@@ -5674,13 +5783,45 @@ class Button:
     """ボタン"""
     def __init__(self, file_plase: str, pos_x: int, pos_y: int, angle: float, name: str, size: int = BUTTON_WIDTH):
         self.button_image = pygame.image.load(resource_path(file_plase)).convert_alpha()
-        self.button_image = pygame.transform.scale(self.button_image, (size, size))
+        # 大きな画像を縮めるので、縁がギザギザにならないように滑らかに縮める
+        self.button_image = pygame.transform.smoothscale(self.button_image, (size, size))
         self.button_image = pygame.transform.rotate(self.button_image, angle)
         self.rect = pygame.Rect(pos_x, pos_y, size, size)
         self.name = name
 
     def draw(self, surface: pygame.Surface):
         surface.blit(self.button_image, self.rect)
+
+    def get_clicked_button_name(self, pos: tuple[int, int]):
+        return self.name if self.rect.collidepoint(pos) else None
+
+
+class CircleButton:
+    """円の中にラベルを書いたボタン (画像を縮めると文字が潰れるので、実際の大きさで描く)
+
+    ラベルと使えるかは場面で変わるので、描く前に label と is_enabled を設定する
+    """
+    FONT_SIZE = 12
+    DISABLED_COLOR = pygame.Color(110, 110, 110)
+    DISABLED_TEXT_COLOR = pygame.Color(190, 190, 190)
+
+    def __init__(self, pos_x: int, pos_y: int, name: str, label: str, color: pygame.Color, text_color: pygame.Color, size: int = BUTTON_WIDTH):
+        self.rect = pygame.Rect(pos_x, pos_y, size, size)
+        self.name = name
+        self.label = label
+        self.color = color
+        self.text_color = text_color
+        self.is_enabled = True
+        self.font = pygame.freetype.Font(resource_path(FONT_DIR + FONT_NAME), self.FONT_SIZE)
+
+    def draw(self, surface: pygame.Surface):
+        color, text_color = (self.color, self.text_color) if self.is_enabled else (self.DISABLED_COLOR, self.DISABLED_TEXT_COLOR)
+        center_x, center_y = self.rect.center
+        radius = self.rect.width // 2 - 1
+        pygame.gfxdraw.filled_circle(surface, center_x, center_y, radius, color)
+        pygame.gfxdraw.aacircle(surface, center_x, center_y, radius, color)
+        text_surf, _ = self.font.render(self.label, text_color)
+        surface.blit(text_surf, text_surf.get_rect(center=self.rect.center))
 
     def get_clicked_button_name(self, pos: tuple[int, int]):
         return self.name if self.rect.collidepoint(pos) else None
@@ -6046,9 +6187,10 @@ class ControllerGuideWindow(ScrollableWindow):
                 y += self.font_size + 4
             draw_operation(("p", "p"), ("Pauseボタン", "Pause button"), ("ポーズ", "pause"))
             draw_operation(("m", "m"), ("ステータスのヒントボタン", "Hint button in Status"), (f"MP{HINT_MP_COST}でヒントを得る", f"get a hint with {HINT_MP_COST} MP"))
+            draw_operation(("r", "r"), ("ステータスの巻き戻しボタン", "Rollback button in Status"), (f"RP{ROLLBACK_RP_COST}で巻き戻す", f"roll back with {ROLLBACK_RP_COST} RP"))
             if PLAYER.is_foot_action_valid:
                 draw_operation(("f", "f"), ("Footボタン", "Foot button"), ("足元へのアクション", "action on foot"))
-            if PLAYER.is_foward_action_valid:
+            if PLAYER.forward_action is not None:
                 draw_operation(("space", "space"), ("Forwardボタン", "Forward button"), ("前方へのアクション", "action to forward"))
             draw_operation(("矢印/WASDを長押し", "hold an arrow/WASD"), ("矢印ボタンを押し続ける", "hold an arrow button"), ("ダッシュ", "dash"))
             y += self.font_size + 4
@@ -6279,6 +6421,8 @@ class ProgramHistory(TypedDict):
     door: OpenedDoor | None
     ccchara: MovingCharaCheckCondition | None
     checked_funcs: dict[CheckedFuncLocation, list[list[CheckedFuncState]]]
+    # 確認中 (スキップせずに遷移した) の関数。move_history と対応させて巻き戻す
+    checking_func: list[tuple[CheckedFuncLocation, FuncWarp, int]]
     func: str | None
     log_lists: list[list[str]]
     move_history: list[PlayerFuncHistory]
@@ -6372,9 +6516,15 @@ class ProgramCodeWindow(ScrollableWindow):
         else:
             return None
 
+    def truncate_history(self, length: int):
+        """履歴を length 件にする (巻き戻し先に選べない番号も、消した範囲のものを取り除く)"""
+        del self.history[length:]
+        self.history_index_not_allowed_chosen_list = [index for index in self.history_index_not_allowed_chosen_list if index < length]
+
     def set_rollback_mode(self):
         self.rollback_index = len(self.history) - 1
-        while self.rollback_index in self.history_index_not_allowed_chosen_list:
+        # 番号 1 (ゲーム開始時点の直後) は選べない番号に入らないが、0 (サーバに -1 を送る) まで下がらないように止める
+        while self.rollback_index > 1 and self.rollback_index in self.history_index_not_allowed_chosen_list:
             self.rollback_index -= 1
         self.is_auto_scroll = True
 
@@ -6472,7 +6622,10 @@ class EventSender:
 
                 if msg["status"] == "rollback_accept":
                     self.programCodeWindow.set_rollback_mode()
-                    MSGWND.set("Will you go back to rightly before blue-white line ?" if ISENGLISH else "水色の行の処理直前まで巻き戻しますか?", (["Yes", "No"] if ISENGLISH else ["はい", "いいえ"], 'rollback'))
+                    MSGWND.set(
+                        f"Use {ROLLBACK_RP_COST} RP to go back to rightly before blue-white line ?" if ISENGLISH else f"RPを{ROLLBACK_RP_COST}消費して、水色の行の処理直前まで巻き戻しますか?",
+                        (["Yes", "No"] if ISENGLISH else ["はい", "いいえ"], 'rollback')
+                    )
                     return msg
 
                 if msg["status"] == "rollback_fail":
@@ -6488,7 +6641,8 @@ class EventSender:
                             y = PLAYER.y,
                             door = PLAYER.opened_door,
                             ccchara = PLAYER.ccchara,
-                            checked_funcs = PLAYER.checked_funcs.copy(),
+                            checked_funcs = copy_checked_funcs(PLAYER.checked_funcs),
+                            checking_func = PLAYER.checking_func.copy(),
                             func = PLAYER.func,
                             log_lists = PLAYER.log_lists.copy(),
                             move_history = PLAYER.move_history.copy()
@@ -6571,7 +6725,7 @@ class SoundManager:
 
     def load_initial(self):
         for name in ("button_io", "scroll", "stage_entry", "pause_open", "pause_close", "game_over", "walk", "grass_walk", "sand_walk", "iron_walk", "steel_walk", "goal", "warp", "skip", "rollback",
-            "message_window", "select_menu_cursor", "treasure_open", "door_open", "door_close", "command_open", "command_close", "rollback_cursor", "incorrect_action", "hp_warning", "decoy", "quiz_correct", "level_up", "level_down", "hint", "broken_warp", "heal",):
+            "message_window", "select_menu_cursor", "treasure_open", "door_open", "door_close", "command_open", "command_close", "rollback_cursor", "incorrect_action", "hp_warning", "decoy", "quiz", "quiz_correct", "level_up", "level_down", "hint", "broken_warp", "heal",):
             self.load(name)
 
     def load(self, name: str):
