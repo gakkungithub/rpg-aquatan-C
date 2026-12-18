@@ -4835,10 +4835,17 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 break
             except RollBack:
                 print("starting rollback" if args.english else "処理の巻き戻しを実行します")
-                stdout_r.close()
-                stderr_r.close()
+                for file in (stdout_r, stderr_r, stdout_file, stderr_file):
+                    file.close()
                 os.unlink(stdout_file.name)
                 os.unlink(stderr_file.name)
+
+                # 作り直す前に、止まったままの古いデバッグ対象のプロセスとデバッガを終了させる (残すと巻き戻すたびに溜まる)
+                # 作り直しの途中で失敗したときに finally で二重に後片付けしないよう、終了させたものは None にする
+                process.Kill()
+                process = None
+                lldb.SBDebugger.Destroy(debugger)
+                debugger = None
 
                 # 新しい一時ファイルを作成してプロセスを再起動
                 debugger, target = create_target()

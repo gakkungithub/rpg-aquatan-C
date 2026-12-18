@@ -132,6 +132,12 @@ WHEEL_SCROLL_PIXELS = 45
 # 次に取るべき行動のヒントを得るのに消費するMP
 HINT_MP_COST = 1
 ROLLBACK_RP_COST = 1  # 巻き戻し1回で消費するポイント (ゲーム開始時点への巻き戻しでは消費しない)
+# 巻き戻しの再実行の応答を待つ上限 (秒)。記録した操作を最初から実行し直すので、通常の応答より長く待つ
+ROLLBACK_TIMEOUT_SEC = 120
+# 巻き戻しの再実行を待つ間、画面とOSのイベントを更新する間隔 (秒)
+ROLLBACK_POLL_SEC = 0.1
+# 巻き戻しの再実行がこの秒数を超えたら、待っていることを画面に出す (すぐ終わるときにちらつかせないため)
+ROLLBACK_WAITING_SHOW_SEC = 0.5
 # HPの警告 (警告音と画面の赤み) を出し始める、初期HPに対する割合 (%)。ただし、ミス1回で0になるHPでは必ず出す
 HP_WARNING_PERCENT = 30
 # コマンドの候補の隠しコマンド (そのレベルで満点とMPを使わないクリアを達成したステージでだけ使える)
@@ -3464,7 +3470,7 @@ class MessageWindow(Window):
                     ITEMWND.file_buttons.clear()
                     ITEMWND.file_window.hide()
                     self.sender.send_event(Game2DebuggerEvent(rollback = True, index = self.sender.programCodeWindow.rollback_index-1))
-                    rollback_result = self.sender.receive_json()
+                    rollback_result = self.sender.receive_json(is_rollback = True)
                     player_history = self.sender.programCodeWindow.history[self.sender.programCodeWindow.rollback_index]
                     self.sender.programCodeWindow.linenum = player_history["line"]
 
@@ -6678,9 +6684,43 @@ class ProgramCodeWindow(ScrollableWindow):
         self.offset_x = 10
 
 
+class RollbackWaitingScreen:
+    """巻き戻しの再実行を待つ間、待つ前の画面を暗くして経過時間を出す
+
+    受信を待つ間はメインループが止まるので、OSのイベントも処理し、応答しないアプリとみなされないようにする
+    """
+    FONT_SIZE = 24
+    DIM_ALPHA = 160
+
+    def __init__(self):
+        self.screen = pygame.display.get_surface()
+        self.background = self.screen.copy()
+        self.dim_surface = pygame.Surface(self.screen.get_size(), pygame.SRCALPHA)
+        self.dim_surface.fill(Color(0, 0, 0, self.DIM_ALPHA))
+        self.font = pygame.freetype.Font(resource_path(FONT_DIR + FONT_NAME), self.FONT_SIZE)
+        self.start_time = time.time()
+
+    def elapsed(self) -> float:
+        return time.time() - self.start_time
+
+    def update(self):
+        pygame.event.pump()
+        if self.elapsed() < ROLLBACK_WAITING_SHOW_SEC:
+            return
+        seconds = int(self.elapsed())
+        text = f"Rolling back... {seconds}s" if ISENGLISH else f"巻き戻し中... {seconds}秒"
+        text_surface, text_rect = self.font.render(text, Color(255, 255, 255, 255))
+        text_rect.center = self.screen.get_rect().center
+        self.screen.blit(self.background, (0, 0))
+        self.screen.blit(self.dim_surface, (0, 0))
+        self.screen.blit(text_surface, text_rect)
+        pygame.display.update()
+
+
 class EventSender:
     def __init__(self, programCodeWindow: ProgramCodeWindow, host='localhost', port=9999, timeout=20.0, wait_timeout=10.0):
         self.programCodeWindow = programCodeWindow
+        self.timeout = timeout
         # スコープから外れて取り除かれたアイテム (メインループでその宝箱をマップに戻す)
         self.removed_items: list[tuple[str, int]] = []
         start = time.time()
@@ -6702,10 +6742,19 @@ class EventSender:
     def send_event(self, event: Game2DebuggerEvent):
         self.sock.sendall(json.dumps(event).encode() + b'\n')  # 改行区切りで複数送信可能
 
-    def receive_json(self):
+    def receive_json(self, is_rollback: bool = False):
+        """サーバの応答を1つ受け取って反映する
+
+        is_rollback: 巻き戻しの再実行の応答を待つ。時間がかかるので、短い間隔で受信を区切って画面とOSのイベントを更新し、
+        ROLLBACK_TIMEOUT_SEC を超えたらステージを終了する
+        """
+        waiting_screen = RollbackWaitingScreen() if is_rollback else None
+        if waiting_screen is not None:
+            self.sock.settimeout(ROLLBACK_POLL_SEC)
+        # 受信の区切りで途中まで届いたJSONを捨てないように、ループの外で持つ
+        buffer = ""
         while True:
             try:
-                buffer = ""
                 while True:
                     if not (data := self.sock.recv(1024)):
                         raise DebuggerError("The connection to the debugging system was lost." if ISENGLISH else "デバッグシステムとの接続が切れました。")
@@ -6715,6 +6764,9 @@ class EventSender:
                         break  # 成功したら抜ける
                     except json.JSONDecodeError:
                         continue  # JSONがまだ途中なら続けて読む
+
+                if waiting_screen is not None:
+                    self.sock.settimeout(self.timeout)
 
                 if msg["status"] == "error":
                     raise DebuggerError(msg["message"])
@@ -6821,8 +6873,14 @@ class EventSender:
             except json.JSONDecodeError:
                 continue  # JSONがまだ完全でないので続けて待つ
             except socket.timeout:
-                if self.programCodeWindow.rollback_index is None:
+                if waiting_screen is None:
                     raise TimeoutError("timeout in socket connection. endless loop or length of exection may result in this problem." if ISENGLISH else "ソケットの受信がタイムアウトしました。プログラム内の無限ループ、または処理の長さが問題だと考えられます。")
+                if waiting_screen.elapsed() > ROLLBACK_TIMEOUT_SEC:
+                    raise DebuggerError(
+                        f"The rollback did not finish within {ROLLBACK_TIMEOUT_SEC} seconds. Running the program again may take too long." if ISENGLISH else
+                        f"巻き戻しが{ROLLBACK_TIMEOUT_SEC}秒以内に終わりませんでした。プログラムの実行し直しに時間がかかりすぎている可能性があります。"
+                    )
+                waiting_screen.update()
             except Exception as e:
                 print(f"受信エラー: {e}")
                 raise
