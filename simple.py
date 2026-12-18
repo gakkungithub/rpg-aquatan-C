@@ -314,6 +314,8 @@ def main():
 
     app_paths.ensure_user_dirs()
     pygame.init()
+    # ウィンドウと Dock のアイコン (開発時に Python のアイコンが出ないようにする。アプリでは Info.plist のアイコンも使われる)
+    pygame.display.set_icon(pygame.image.load(resource_path(os.path.join("data", "app_icon.png"))))
     SMANAGER = SoundManager()
 
     error_message_list: list[str] = []

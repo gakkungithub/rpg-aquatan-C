@@ -7,6 +7,10 @@ ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))
 PREBUILT = os.path.join(ROOT, "build", "prebuilt_mapdata")
 if not os.path.isdir(PREBUILT):
     raise SystemExit("build/prebuilt_mapdata がありません。先に scripts/prebuild_maps.py を実行してください")
+# アプリのアイコン。scripts/build_app.sh が data/app_icon.png から作る
+ICON = os.path.join(ROOT, "build", "AppIcon.icns")
+if not os.path.isfile(ICON):
+    raise SystemExit("build/AppIcon.icns がありません。scripts/build_app.sh からビルドしてください")
 
 # 素材 (読み込み専用)。app_paths.RESOURCE_DIR からの相対パスで配置する
 RESOURCE_DIRS = ["font", "data", "mapchip", "charachip", "itemchip", "backgroundchip", "sound_effect"]
@@ -48,6 +52,7 @@ coll = COLLECT(exe, a.binaries, a.datas, name="CProgrammingDungeon")
 app = BUNDLE(
     coll,
     name="C Programming Dungeon.app",
+    icon=ICON,
     bundle_identifier="io.github.gakkungithub.c-programming-dungeon",
     info_plist={
         "CFBundleShortVersionString": os.environ.get("APP_VERSION", "0.1.0"),

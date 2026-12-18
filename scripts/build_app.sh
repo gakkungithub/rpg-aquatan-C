@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # 配布版の macOS アプリを作る。先に scripts/setup_mac.sh で開発環境を整えておくこと。
 #   1. build/prebuilt_mapdata にマップデータを事前生成する
-#   2. PyInstaller で dist/C Programming Dungeon.app を作る (簡易署名)
-#   3. 配布用の zip (dist/CProgrammingDungeon-<版>-macos-arm64.zip) を作る
+#   2. data/app_icon.png からアプリのアイコン build/AppIcon.icns を作る
+#   3. PyInstaller で dist/C Programming Dungeon.app を作る (簡易署名)
+#   4. 配布用の zip (dist/CProgrammingDungeon-<版>-macos-arm64.zip) を作る
 # 使い方: APP_VERSION=0.1.0 ./scripts/build_app.sh
 set -euo pipefail
 
@@ -22,6 +23,19 @@ info "ビルド用のパッケージを導入します"
 
 info "マップデータを事前生成します"
 "$PYTHON" scripts/prebuild_maps.py build/prebuilt_mapdata
+
+info "アプリのアイコンを作ります"
+# data/app_icon.png (1024x1024) を macOS のアイコンの各サイズに縮めて .icns にまとめる
+ICON_SRC=data/app_icon.png
+[[ -f "$ICON_SRC" ]] || fail "$ICON_SRC がありません"
+ICONSET=build/AppIcon.iconset
+rm -rf "$ICONSET"
+mkdir -p "$ICONSET"
+for size in 16 32 128 256 512; do
+    sips -z "$size" "$size" "$ICON_SRC" --out "$ICONSET/icon_${size}x${size}.png" > /dev/null
+    sips -z $((size * 2)) $((size * 2)) "$ICON_SRC" --out "$ICONSET/icon_${size}x${size}@2x.png" > /dev/null
+done
+iconutil -c icns "$ICONSET" -o build/AppIcon.icns
 
 info "アプリを作ります"
 "$PYTHON" -m PyInstaller --noconfirm --clean \
