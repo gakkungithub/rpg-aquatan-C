@@ -576,7 +576,7 @@ def main():
             CMDSELWND = CommandSelectWindow(MSGWND.x, MSGWND.y + MSGWND.height, is_secret_command_unlocked)
 
             # 操作説明ウィンドウ
-            CTRLGWND = ControllerGuideWindow(pygame.Rect(10, 120, SCR_WIDTH // 5 - 10, 150), MMAPWND, CMNDWND, CMDSELWND)
+            CTRLGWND = ControllerGuideWindow(pygame.Rect(10, 120, SCR_WIDTH // 5 - 10, 150), CMNDWND, CMDSELWND)
             CTRLGWND.show()
 
             # 今までのアクションのログウィンドウ
@@ -597,12 +597,10 @@ def main():
             PLAYER.fp.write(f"input_mode,{INPUT_MODE}\n")
             PLAYER.fp.write(f"level,{GAME_LEVEL}\n")
 
-            programCodeWindow_scroll_mouse_pos = None
-            itemWindow_scroll_mouse_pos = None
-            controllerGuideWindow_scroll_mouse_pos = None
-            logWindow_scroll_mouse_pos = None
-            codeElementWindow_scroll_mouse_pos = None
-            pointerWindow_scroll_mouse_pos = None
+            # ドラッグでスクロールしているウィンドウ (scroll_game_window の target) -> 前回のマウスの位置
+            # ウィンドウが重なっていた場合は、DRAG_SCROLL_TARGETS の前にあるウィンドウをスクロールする
+            drag_scroll_mouse_pos: dict[str, tuple[int, int]] = {}
+            DRAG_SCROLL_TARGETS = ("program code", "item", "guide", "log", "code element", "pointer")
 
             def run_command(command: str, parameter: str):
                 """コマンドを実行する (候補ウィンドウで選んだもの、またはコマンドウィンドウに打ったもの)"""
@@ -849,21 +847,21 @@ def main():
                         start_timer()
                         if PCODEWND.is_visible:
                             if PCODEWND.is_cursor_in_window(event.pos) == "scroll":
-                                programCodeWindow_scroll_mouse_pos = event.pos
+                                drag_scroll_mouse_pos["program code"] = event.pos
                         if ITEMWND.is_visible:
                             if (action_type := ITEMWND.is_cursor_in_window(event.pos)):
                                 if action_type == 'scroll':
-                                    itemWindow_scroll_mouse_pos = event.pos
+                                    drag_scroll_mouse_pos["item"] = event.pos
                         if ITEMWND.pointer_window.is_visible and ITEMWND.pointer_window.contains(event.pos):
-                            pointerWindow_scroll_mouse_pos = event.pos
+                            drag_scroll_mouse_pos["pointer"] = event.pos
                         if CTRLGWND.is_visible:
                             if CTRLGWND.is_cursor_in_window(event.pos):
-                                controllerGuideWindow_scroll_mouse_pos = event.pos
+                                drag_scroll_mouse_pos["guide"] = event.pos
                         if LOGWND.is_visible:
                             if LOGWND.is_cursor_in_window(event.pos):
-                                logWindow_scroll_mouse_pos = event.pos
+                                drag_scroll_mouse_pos["log"] = event.pos
                         if PLAYER.is_scrollable_code_element_window(event.pos):
-                            codeElementWindow_scroll_mouse_pos = event.pos
+                            drag_scroll_mouse_pos["code element"] = event.pos
                         if (cmd := BTNWND.is_clicked(pygame.mouse.get_pos())) is not None:
                             if CMNDWND.is_visible and cmd not in ("left", "right", "up", "down"):
                                 button_name = None
@@ -887,7 +885,7 @@ def main():
                     # マウスを離した時のアクション
                     elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
                         mouse_down = False
-                        if itemWindow_scroll_mouse_pos:
+                        if "item" in drag_scroll_mouse_pos:
                             ITEMWND.is_in_action = True
 
                         end_timer()
@@ -916,12 +914,7 @@ def main():
                                 else:
                                     open_command_candidates()
 
-                        programCodeWindow_scroll_mouse_pos = None
-                        itemWindow_scroll_mouse_pos = None
-                        controllerGuideWindow_scroll_mouse_pos = None
-                        logWindow_scroll_mouse_pos = None
-                        codeElementWindow_scroll_mouse_pos = None
-                        pointerWindow_scroll_mouse_pos = None
+                        drag_scroll_mouse_pos.clear()
                         button_name = None
 
                     # トラックパッドの2本指スクロールまたはマウスホイールで、カーソルの下のウィンドウをスクロールする
@@ -936,24 +929,11 @@ def main():
 
                     if mouse_down:
                         if event.type == pygame.MOUSEMOTION:
-                            if programCodeWindow_scroll_mouse_pos:
-                                scroll_game_window("program code", event.pos[0] - programCodeWindow_scroll_mouse_pos[0], event.pos[1] - programCodeWindow_scroll_mouse_pos[1])
-                                programCodeWindow_scroll_mouse_pos = event.pos
-                            elif itemWindow_scroll_mouse_pos:
-                                scroll_game_window("item", event.pos[0] - itemWindow_scroll_mouse_pos[0], event.pos[1] - itemWindow_scroll_mouse_pos[1])
-                                itemWindow_scroll_mouse_pos = event.pos
-                            elif controllerGuideWindow_scroll_mouse_pos:
-                                scroll_game_window("guide", 0, event.pos[1] - controllerGuideWindow_scroll_mouse_pos[1])
-                                controllerGuideWindow_scroll_mouse_pos = event.pos
-                            elif logWindow_scroll_mouse_pos:
-                                scroll_game_window("log", 0, event.pos[1] - logWindow_scroll_mouse_pos[1])
-                                logWindow_scroll_mouse_pos = event.pos
-                            elif codeElementWindow_scroll_mouse_pos:
-                                scroll_game_window("code element", event.pos[0] - codeElementWindow_scroll_mouse_pos[0], event.pos[1] - codeElementWindow_scroll_mouse_pos[1])
-                                codeElementWindow_scroll_mouse_pos = event.pos
-                            elif pointerWindow_scroll_mouse_pos:
-                                scroll_game_window("pointer", event.pos[0] - pointerWindow_scroll_mouse_pos[0], event.pos[1] - pointerWindow_scroll_mouse_pos[1])
-                                pointerWindow_scroll_mouse_pos = event.pos
+                            if (target := next((t for t in DRAG_SCROLL_TARGETS if t in drag_scroll_mouse_pos), None)) is not None:
+                                # 操作説明とログのウィンドウは横にスクロールしない (scroll_game_window が dx を使わない)
+                                prev_x, prev_y = drag_scroll_mouse_pos[target]
+                                scroll_game_window(target, event.pos[0] - prev_x, event.pos[1] - prev_y)
+                                drag_scroll_mouse_pos[target] = event.pos
 
                         if button_name is not None:
                             if button_name != BTNWND.is_clicked(pygame.mouse.get_pos()):
@@ -1544,13 +1524,13 @@ class Map:
         mapname = self.name.lower()
         self.treasure_data = [data for data in json_data["events"] if data["type"] == "TREASURE"]
         for data in json_data["characters"]:
-            pos, direction, movetype, message = (int(data["x"]), int(data["y"])), int(data["dir"]), int(data["movetype"]), data["message"]
+            pos, direction, message = (int(data["x"]), int(data["y"])), int(data["dir"]), data["message"]
             if data["type"] == "CHARAEXPRESSION":  # 計算式のチェックを行うキャラクター
-                self.charas.append(CharaExpression(data["name"], pos, direction, movetype, message, data["func"], data["comments"], mapname))
+                self.charas.append(CharaExpression(data["name"], pos, direction, message, data["func"], data["comments"], mapname))
             elif data["type"] == "CHARARETURN":  # キャラクター+遷移元に戻る
-                self.charas.append(CharaReturn(data["name"], pos, direction, movetype, message, data["execution_info"], data["func"], data["detail"], mapname))
+                self.charas.append(CharaReturn(data["name"], pos, direction, message, data["execution_info"], data["func"], data["detail"], mapname))
             elif data["type"] == "CHARACHECKCONDITION":  # 条件式のチェックを行うキャラクター
-                self.charas.append(CharaCheckCondition(data["name"], pos, direction, int(data["moveDir"]), movetype, message, data["execution_info"], data["func"], data["detail"], mapname))
+                self.charas.append(CharaCheckCondition(data["name"], pos, direction, int(data["moveDir"]), message, data["execution_info"], data["func"], data["detail"], mapname))
 
         for data in json_data["events"]:
             pos = (int(data["x"]), int(data["y"]))
@@ -1558,7 +1538,7 @@ class Map:
                 if PLAYER.find_item_belong_to_player(data["name"], data["start"]) is None:
                     self.events.append(Treasure(pos, data["name"], data["start"], data["end"], data["func"], data["func_groups"], mapname))
             elif data["type"] == "SDOOR":  # 小さいドア
-                self.events.append(SmallDoor(pos, data["door_name"], data["dir"]))
+                self.events.append(SmallDoor(pos, data["dir"]))
             elif data["type"] == "MOVE":  # マップ間移動イベント
                 self.events.append(MoveEvent(pos, int(data["mapchip"]), data["dest_map"], (int(data["dest_x"]), int(data["dest_y"])), data["execution_info"], data["func"], data["detail"], mapname))
 
@@ -1703,7 +1683,7 @@ class Character:
     DAMAGE_FONT_SIZE = 20
     damage_font: pygame.freetype.Font | None = None
 
-    def __init__(self, name: str, pos: tuple[int, int], direction: Literal[0, 1, 2, 3], movetype: int, message: str):
+    def __init__(self, name: str, pos: tuple[int, int], direction: Literal[0, 1, 2, 3], message: str):
         self.name = name  # プレイヤー名（ファイル名と同じ）
         self.image = self.images[name][0]  # 描画中のイメージ
         self.x, self.y = pos  # 座標（単位：マス）
@@ -1711,7 +1691,6 @@ class Character:
         self.vx, self.vy = 0, 0  # 移動速度
         self.moving = False  # 移動中か？
         self.direction: Literal[0,1,2,3] = direction  # 向き
-        self.movetype = movetype  # 移動タイプ
         self.message = message  # メッセージ
         self.damage_label = ""  # ダメージ・回復のラベル
         self.damage_color = (255, 0, 0, 255)
@@ -1727,18 +1706,22 @@ class Character:
     def update(self, mymap: Map):
         """キャラクター状態を更新する。
         mapは移動可能かの判定に必要。"""
-        # プレイヤーの移動処理
         if self.moving:
-            # ピクセル移動中ならマスにきっちり収まるまで移動を続ける
-            self.rect.move_ip(self.vx, self.vy)
-            if self.rect.left % GS == 0 and self.rect.top % GS == 0:  # マスにおさまったら移動完了
-                self.moving = False
-                self.x = self.rect.left // GS
-                self.y = self.rect.top // GS
+            self.move_pixels()
 
         # キャラクターアニメーション（frameに応じて描画イメージを切り替える）
         self.frame += 1
         self.image = self.images[self.name][self.direction * 4 + (self.frame // self.animcycle  % 4)]
+
+    def move_pixels(self) -> bool:
+        """ピクセル移動を1フレーム分進める。マスにきっちり収まって移動が完了したら True を返す"""
+        self.rect.move_ip(self.vx, self.vy)
+        if self.rect.left % GS == 0 and self.rect.top % GS == 0:
+            self.moving = False
+            self.x = self.rect.left // GS
+            self.y = self.rect.top // GS
+            return True
+        return False
 
     def draw(self, screen: pygame.Surface, offset: tuple[int, int]):
         """オフセットを考慮してプレイヤーを描画"""
@@ -1799,7 +1782,7 @@ class Player(Character):
     HEAL_FLASH_COLOR = (120, 255, 120)
 
     def __init__(self, name: str, pos: tuple[int, int], direction: int, sender: EventSender):
-        Character.__init__(self, name, pos, direction, False, None)
+        Character.__init__(self, name, pos, direction, None)
         self.font = pygame.freetype.Font(resource_path(FONT_DIR + FONT_NAME), self.FONT_SIZE)
         self.damage_motion: list[int] = []
         self.hp_effect_frames = 0
@@ -1910,13 +1893,7 @@ class Player(Character):
 
         # プレイヤーの移動処理
         if self.moving:
-            # ピクセル移動中ならマスにきっちり収まるまで移動を続ける
-            self.rect.move_ip(self.vx, self.vy)
-            if self.rect.left % GS == 0 and self.rect.top % GS == 0:  # マスにおさまったら移動完了
-                self.moving = False
-                self.x = self.rect.left // GS
-                self.y = self.rect.top // GS
-
+            if self.move_pixels():
                 SMANAGER.play_se({43: "grass_walk", 31: "sand_walk", 402: "iron_walk", 390: "steel_walk"}.get(mymap.map[self.y][self.x], "walk"))
         elif self.damage_motion:
             self.rect.move_ip(self.damage_motion.pop(0), 0)
@@ -2291,17 +2268,17 @@ class Player(Character):
 
                     self.set_completed_checked_func_location(mymap.name, chara.func, chara.execution_info["line"])
         elif isinstance(chara, CharaReturn):
-            # main以外のreturnキャラ (void関数の終了も含む)
             self.sender.send_event(Game2DebuggerEvent(execution_info = chara.execution_info))
             received_event = self.sender.receive_json()
 
-            if self.move_history:
-                if received_event['status'] == 'ok':
-                    self.add_skipped_funcs(received_event["skipped_function_list"], mymap.name, chara.func, chara.execution_info["line"])
+            if received_event['status'] == 'ok':
+                self.add_skipped_funcs(received_event["skipped_function_list"], mymap.name, chara.func, chara.execution_info["line"])
 
-                    if self.handle_func_skip_request(received_event, chara):
-                        return True
+                if self.handle_func_skip_request(received_event, chara):
+                    return True
 
+                # main以外のreturnキャラ (void関数の終了も含む)
+                if self.move_history:
                     self.set_completed_checked_func_location(mymap.name, chara.func, chara.execution_info["line"])
 
                     move = self.move_history.pop(-1)
@@ -2323,31 +2300,25 @@ class Player(Character):
                     self.fp.write("moveout, " + mymap.name + "," + str(self.x)+", " + str(self.y) + "\n")
                     MSGWND.set(chara.message)
                     return True
-            # mainのreturnキャラ
-            else:
-                if received_event['status'] == 'ok':
-                    self.add_skipped_funcs(received_event["skipped_function_list"], mymap.name, chara.func, chara.execution_info["line"])
 
-                    if self.handle_func_skip_request(received_event, chara):
-                        return True
+                # mainのreturnキャラ
+                if received_event.get("is_finished") is None:
+                    sys.exit("is_finished is not found in a sent event of return statement")
 
-                    if received_event.get("is_finished") is None:
-                        sys.exit("is_finished is not found in a sent event of return statement")
+                SMANAGER.stop_bgm()
+                SMANAGER.play_se("goal")
+                self.add_log("Here is a goal" if ISENGLISH else "ゴールに辿り着いた")
 
-                    SMANAGER.stop_bgm()
-                    SMANAGER.play_se("goal")
-                    self.add_log("Here is a goal" if ISENGLISH else "ゴールに辿り着いた")
+                if mymap.name in ("tutorial", "tutorial_en"):
+                    received_event['message'] += (
+                        "\fTutorial is end !!\fCheck how to play this game with the Pause button left-bottom !!\n(There is also a button back to the Stage-Select menu)\fNow begins the Dungeon Game !!"
+                        if ISENGLISH else
+                        "\fこれでチュートリアルは終了です!!\fゲーム途中で分からない操作があれば左下のPauseボタンで確認しましょう!!\n(ステージ選択画面に戻るボタンもその画面にあります)\fでは、C言語ダンジョンを楽しんでください!!"
+                    )
 
-                    if mymap.name in ("tutorial", "tutorial_en"):
-                        received_event['message'] += (
-                            "\fTutorial is end !!\fCheck how to play this game with the Pause button left-bottom !!\n(There is also a button back to the Stage-Select menu)\fNow begins the Dungeon Game !!"
-                            if ISENGLISH else
-                            "\fこれでチュートリアルは終了です!!\fゲーム途中で分からない操作があれば左下のPauseボタンで確認しましょう!!\n(ステージ選択画面に戻るボタンもその画面にあります)\fでは、C言語ダンジョンを楽しんでください!!"
-                        )
-
-                    MSGWND.set(received_event['message'], (["Back to the Stage-Select menu"] if ISENGLISH else ["ステージ選択画面に戻る"], 'finished'))
-                    self.fp.write("finished\n")
-                    return True
+                MSGWND.set(received_event['message'], (["Back to the Stage-Select menu"] if ISENGLISH else ["ステージ選択画面に戻る"], 'finished'))
+                self.fp.write("finished\n")
+                return True
 
             MSGWND.set(received_event['message'])
 
@@ -2999,6 +2970,15 @@ class MessageWindow(Window):
         self.var_quiz_list: list[tuple[tuple[str, ...], bool]] = []
         self.var_quiz_answer = True
 
+    def pop_bonus_messages_into(self, message_list: list[str], item_se: dict[int, str], item_heal: dict[int, int]):
+        """ボーナスのメッセージを、ページの効果音・回復量とともにメッセージのページの後ろに移す"""
+        for bonus_message, bonus_se, bonus_heal in self.bonus_messages:
+            item_se[len(message_list)] = bonus_se
+            if bonus_heal > 0:
+                item_heal[len(message_list)] = bonus_heal
+            message_list.append(bonus_message)
+        self.bonus_messages = []
+
     def set(self, base_message: str, choice_message_info: tuple[list[str],str] | None = None, se: str = "message_window"):
         """メッセージをセットしてウィンドウを画面に表示する
 
@@ -3017,13 +2997,8 @@ class MessageWindow(Window):
                 message_list.append("\n".join(self.str_messages))
                 self.str_messages = []
             # 選択肢のある質問 (スキップするかなど) では、ボーナスのメッセージを質問より前に出す
-            if len(self.bonus_messages) and choice_message_info is not None:
-                for bonus_message, bonus_se, bonus_heal in self.bonus_messages:
-                    item_se[len(message_list)] = bonus_se
-                    if bonus_heal > 0:
-                        item_heal[len(message_list)] = bonus_heal
-                    message_list.append(bonus_message)
-                self.bonus_messages = []
+            if choice_message_info is not None:
+                self.pop_bonus_messages_into(message_list, item_se, item_heal)
             if len(base_message):
                 item_se[len(message_list)] = se
                 message_list.append(base_message)
@@ -3033,13 +3008,7 @@ class MessageWindow(Window):
             if len(self.memory_message):
                 message_list.append(self.memory_message)
                 self.memory_message = ""
-            if len(self.bonus_messages):
-                for bonus_message, bonus_se, bonus_heal in self.bonus_messages:
-                    item_se[len(message_list)] = bonus_se
-                    if bonus_heal > 0:
-                        item_heal[len(message_list)] = bonus_heal
-                    message_list.append(bonus_message)
-                self.bonus_messages = []
+            self.pop_bonus_messages_into(message_list, item_se, item_heal)
 
         if choice_message_info is not None:
             # 選択肢を選ぶコメントウィンドウが表示されている時は要素ウィンドウを表示させない (画面全体がごちゃごちゃするのを防ぐため)
@@ -3809,6 +3778,15 @@ class ItemWindow(ScrollableWindow):
         self.draw_icon(icon, x, y)
         return x + icon.get_width() + 10
 
+    def draw_type_icon(self, itemvalue: ItemValue, x: int, y: int) -> int:
+        """型に応じたアイコン (const なら鍵も) を描き、名前を描き始める x 座標を返す"""
+        # typeの型はまだ修正途中なのでNoneの場合は""にする
+        icon, constLock = self.itemChips.get_chip(itemvalue.type or "")
+        text_x = self.draw_item_icon(icon, x, y)
+        if constLock:
+            self.draw_icon(constLock, x + icon.get_width() - 12, y)
+        return text_x
+
     def draw_info_icon(self, itemValue: ItemValue, y: int):
         if itemValue.pointer_comments is None:
             return
@@ -3831,17 +3809,11 @@ class ItemWindow(ScrollableWindow):
 
         # グローバル変数
         for item in PLAYER.common_itembag.get_current_item_layer():
-            is_itemValue_changed = self.draw_highlight(item.itemvalue, y)
+            self.draw_highlight(item.itemvalue, y)
 
             icon_x = self.draw_toggle(item.itemvalue, x, y, self.GREEN)
 
-            # 型に応じたアイコンを blit（描画）(typeの型はまだ修正途中なのでNoneの場合は""にする)
-            icon, constLock = self.itemChips.get_chip(item.itemvalue.type or "")
-
-            text_x = self.draw_item_icon(icon, icon_x, y)
-
-            if constLock:
-                self.draw_icon(constLock, icon_x + icon.get_width() - 12, y)
+            text_x = self.draw_type_icon(item.itemvalue, icon_x, y)
 
             # アイコンの右に名前と値を描画
             self.draw_string(text_x, y, f"{item.name:<8}", self.GREEN)
@@ -3865,12 +3837,7 @@ class ItemWindow(ScrollableWindow):
 
             icon_x = self.draw_toggle(item.itemvalue, x, y, color)
 
-            # 型に応じたアイコンを blit（描画）
-            icon, constLock = self.itemChips.get_chip(item.itemvalue.type or "")
-            text_x = self.draw_item_icon(icon, icon_x, y)
-
-            if constLock:
-                self.draw_icon(constLock, icon_x + icon.get_width() - 12, y)
+            text_x = self.draw_type_icon(item.itemvalue, icon_x, y)
 
             if item.itemvalue.value in PLAYER.address_to_size:
                 self.draw_string(text_x - 12, y, PLAYER.address_to_size[item.itemvalue.value]["size"], color)
@@ -3923,20 +3890,14 @@ class ItemWindow(ScrollableWindow):
         return target is not None and any(contains(item.itemvalue) for item in items)
 
     def draw_values(self, var_path: list[str], itemvalue_children: dict[str, ItemValue], y: int, x: int, is_local: bool):
-        for child_part_name, itemvalue in itemvalue_children.items():
+        for itemvalue in itemvalue_children.values():
             is_itemValue_changed = self.draw_highlight(itemvalue, y)
 
             color = (self.BLACK if is_itemValue_changed else self.WHITE) if is_local else self.GREEN
 
             icon_x = self.draw_toggle(itemvalue, x, y, color)
 
-            # 型に応じたアイコンを blit（描画)
-            icon, constLock = self.itemChips.get_chip(itemvalue.type or "")
-
-            text_x = self.draw_item_icon(icon, icon_x, y)
-
-            if constLock:
-                self.draw_icon(constLock, icon_x + icon.get_width() - 12, y)
+            text_x = self.draw_type_icon(itemvalue, icon_x, y)
 
             self.draw_string(text_x, y, f"{itemvalue.display_name:<8}", color)
 
@@ -4080,8 +4041,8 @@ def draw_comment_icon(screen: pygame.Surface, rect: pygame.Rect, offset: tuple[i
 
 class CharaReturn(Character):
     '''戻り値用のキャラクター'''
-    def __init__(self, name: str, pos: tuple[int, int], direction: Literal[0, 1, 2, 3], movetype: int, message: str, execution_info: ReturnExecutionInfo, func: str, comment_window_info: CommentWindowInfo, mapname):
-        super().__init__(name, pos, direction, movetype, message)
+    def __init__(self, name: str, pos: tuple[int, int], direction: Literal[0, 1, 2, 3], message: str, execution_info: ReturnExecutionInfo, func: str, comment_window_info: CommentWindowInfo, mapname):
+        super().__init__(name, pos, direction, message)
         self.execution_info = execution_info
         self.func = func
         self.codeElementWindow = CodeElementWindow(
@@ -4097,8 +4058,8 @@ class CharaReturn(Character):
 
 class CharaCheckCondition(Character):
     '''条件文を確認するキャラクター'''
-    def __init__(self, name: str, pos: tuple[int, int], direction: Literal[0,1,2,3], move_direction: int, movetype: int, message: str, execution_info: ExecutionInfo, func: str, comment_window_info: CommentWindowInfo, mapname: str):
-        super().__init__(name, pos, direction, movetype, message)
+    def __init__(self, name: str, pos: tuple[int, int], direction: Literal[0,1,2,3], move_direction: int, message: str, execution_info: ExecutionInfo, func: str, comment_window_info: CommentWindowInfo, mapname: str):
+        super().__init__(name, pos, direction, message)
         self.initial_direction: Literal[0,1,2,3] = direction
         self.move_direction = move_direction
         self.execution_info = execution_info
@@ -4120,18 +4081,12 @@ class CharaCheckCondition(Character):
     def update(self, mymap: Map):
         """キャラクター状態を更新する。
         mapは移動可能かの判定に必要。"""
-        # プレイヤーの移動処理
-        if self.moving:
-            # ピクセル移動中ならマスにきっちり収まるまで移動を続ける
-            self.rect.move_ip(self.vx, self.vy)
-            if self.rect.left % GS == 0 and self.rect.top % GS == 0:  # マスにおさまったら移動完了
-                if self.avoiding is True:
-                    self.direction = {DOWN: UP, LEFT: RIGHT, RIGHT: LEFT, UP: DOWN}[self.direction]
-                else:
-                    self.direction = self.initial_direction
-                self.moving = False
-                self.x = self.rect.left // GS
-                self.y = self.rect.top // GS
+        # マスにおさまったら、よけた後は進んだ向きの逆を向き、元の位置に戻ったら最初の向きに戻す
+        if self.moving and self.move_pixels():
+            if self.avoiding is True:
+                self.direction = {DOWN: UP, LEFT: RIGHT, RIGHT: LEFT, UP: DOWN}[self.direction]
+            else:
+                self.direction = self.initial_direction
         # キャラクターアニメーション（frameに応じて描画イメージを切り替える）
         self.frame += 1
         self.image = self.images[self.name][self.direction * 4 + (self.frame // self.animcycle  % 4)]
@@ -4163,8 +4118,8 @@ class CharaCheckCondition(Character):
 
 # 話しかけると頭に計算式が浮かぶようにすると良いかも?
 class CharaExpression(Character):
-    def __init__(self, name: str, pos: tuple[int, int], direction: int, movetype: int, message: str, func: str, comments: dict[str, ExpressionDetail], mapname: str):
-        super().__init__(name, pos, direction, movetype, message)
+    def __init__(self, name: str, pos: tuple[int, int], direction: int, message: str, func: str, comments: dict[str, ExpressionDetail], mapname: str):
+        super().__init__(name, pos, direction, message)
         self.func = func
         self.comments = comments
         self.linenum: int | None = None
@@ -4387,7 +4342,7 @@ class CodeElementWindow(Window):
     def get_hover_comment(self, comment_list: list[Comment]) -> list[HoverComment]:
         # a (=5) + b (=4) のような、変数(計算式)とその値を表示する文字列を、途中式のidごとに記録する
         hover_comment_list: list[HoverComment] = []
-        for comment_index, comment in enumerate(comment_list):
+        for comment in comment_list:
             expr_description = comment["comment"]
 
             condition_description_list: list[str] = []
@@ -4573,7 +4528,6 @@ class CodeElementWindow(Window):
             self.draw_string(offset_x, offset_y, "LIST OF FUNCTIONS" if ISENGLISH else "関数一覧", self.CYAN, 20)
             offset_y += 24
 
-        func_index = 0
         for i, func_groups in enumerate(self.func_groups):
             if func_groups is None:
                 continue
@@ -4630,8 +4584,6 @@ class CodeElementWindow(Window):
                 # 引数に関数がない時は現在の関数の下に次の関数を描画する
                 if len(y_pos_list) == 0:
                     offset_y += self.font_size + 10
-
-                func_index += 1
 
             offset_x = self.offset_x
             offset_y = bottom_edge + 10
@@ -4821,11 +4773,10 @@ class DecoyTreasure(Treasure):
 
 class SmallDoor(Event):
     """小さいドアクラス"""
-    def __init__(self, pos: tuple[int, int], name: str, direction: Literal[0,1,2,3]):
+    def __init__(self, pos: tuple[int, int], direction: Literal[0,1,2,3]):
         super().__init__(pos, 27)
         self.mapchip_list = [27,688]
         self.status = 0 # close
-        self.door_name = name  # ドア名
         self.direction: Literal[0,1,2,3] = direction
 
     def draw(self, screen: pygame.Surface, offset: tuple[int, int]):
@@ -5206,7 +5157,7 @@ class StageButtonWindow:
     def load_sb(self):
         explanations = self.code_explanations_en if ISENGLISH else self.code_explanations
         self.stage_window.set_buttons([
-            StageButton(code_name, explanations[i], i, get_achievement(self.achievements, code_name, self.level_window.level), self.stage_window.button_size)
+            StageButton(explanations[i], i, get_achievement(self.achievements, code_name, self.level_window.level), self.stage_window.button_size)
             for i, code_name in enumerate(self.code_names)
         ])
 
@@ -5504,11 +5455,10 @@ class StageButton:
     STAR_SIZE = 34
     LABEL_SIDE_PADDING = 8  # ラベルとボタンの左右の端の間に最低限空ける幅
 
-    def __init__(self, code_name: str, code_explanation: str, stage_num: int, achievement: StageAchievement, size: tuple[int, int]):
+    def __init__(self, code_explanation: str, stage_num: int, achievement: StageAchievement, size: tuple[int, int]):
         # 位置は StageSelectWindow 内のローカル座標で、set_buttons で設定する
         self.rect = pygame.Rect((0, 0), size)
         self.surface = pygame.Surface((self.rect[2], self.rect[3]), pygame.SRCALPHA)
-        self.code_name: str = code_name
         self.code_explanation: str = code_explanation
         self.stage_num = stage_num + 1
         self.font = pygame.freetype.Font(resource_path(FONT_DIR + FONT_NAME), self.STAGE_NAME_FONT_SIZE)
@@ -5902,7 +5852,7 @@ class OnScreenKeyboard:
         """pos のキーを押す。キーボードの範囲内なら (キーの間の隙間でも) True を返し、ほかの操作に使わせない"""
         if not self.rect.collidepoint(pos):
             return False
-        for rect, label, keycode, is_char in self.keys:
+        for rect, label, keycode, _ in self.keys:
             if not rect.collidepoint(pos):
                 continue
             self.pressed_label, self.pressed_at = label, pygame.time.get_ticks()
@@ -5934,10 +5884,9 @@ class OnScreenKeyboard:
 class ControllerGuideWindow(ScrollableWindow):
     SCROLL_X = False
 
-    def __init__(self, rect: pygame.Rect, mmapwnd: MiniMapWindow, cmndwnd: CommandWindow, cmdselwnd: CommandSelectWindow):
+    def __init__(self, rect: pygame.Rect, cmndwnd: CommandWindow, cmdselwnd: CommandSelectWindow):
         ScrollableWindow.__init__(self, rect, 12)
 
-        self.mmapwnd = mmapwnd
         self.cmndwnd = cmndwnd
         self.cmdselwnd = cmdselwnd
 

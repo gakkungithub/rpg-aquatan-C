@@ -1662,7 +1662,10 @@ class IfStatusHandler(DynamicNonVarStatusHandler):
         return hint
 
 
-class WhileStatusHandler(DynamicNonVarStatusHandler):
+# while 文と do-while 文の条件のハンドラ (違いは構文の種類だけ)
+class ConditionLoopStatusHandler(DynamicNonVarStatusHandler):
+    loop_type: Literal["while", "do_while"]
+
     def __init__(self, line: int, condition: list[Comment], is_english: bool):
         super().__init__(line, is_english)
         self.condition = condition
@@ -1696,7 +1699,7 @@ class WhileStatusHandler(DynamicNonVarStatusHandler):
             return "incorrect"
 
         send_event["analyzed_comments"] = AnalyzedComments(
-            type = "while",
+            type = self.loop_type,
             line = self.line,
             comments = [
                 ExecutionAndResult(
@@ -1724,13 +1727,17 @@ class WhileStatusHandler(DynamicNonVarStatusHandler):
             execution = self.dynamic_condition.get_str_of_analyzed_comments()
             result = f"so, the condition is {'True' if self.result else 'False'}" if self.is_english else f"ゆえに、{'真' if self.result else '偽'}です"
 
-        return AnalyzedComments(type = "while", line = self.line, comments = [ExecutionAndResult(execution = execution, result = result)])
+        return AnalyzedComments(type = self.loop_type, line = self.line, comments = [ExecutionAndResult(execution = execution, result = result)])
 
     def get_next_action_hint(self):
-        hint = NextActionHint(kind = "execution", type = "while", line = self.line)
+        hint = NextActionHint(kind = "execution", type = self.loop_type, line = self.line)
         if self.result is not None:
             hint["result"] = self.result
         return hint
+
+
+class WhileStatusHandler(ConditionLoopStatusHandler):
+    loop_type = "while"
 
 
 class DoWhileInitializerStatusHandler(DynamicNonVarStatusHandler):
@@ -1746,75 +1753,8 @@ class DoWhileInitializerStatusHandler(DynamicNonVarStatusHandler):
         return NextActionHint(kind = "execution", type = "do_while", line = self.line, result = None)
 
 
-class DoWhileStatusHandler(DynamicNonVarStatusHandler):
-    def __init__(self, line: int, condition: list[Comment], is_english: bool):
-        super().__init__(line, is_english)
-        self.condition = condition
-        self.dynamic_condition = DynamicCommentHandler(comments = condition)
-        self.result: bool | None = None
-
-    def analyze_comment(self, frame: lldb.SBFrame):
-        if self.result is not None:
-            return
-
-        dynamic_comment_handler = self.dynamic_condition
-        if dynamic_comment_handler.set_expr_comments(frame):
-            return
-
-        self.result = dynamic_comment_handler.get_result_in_bool(frame)
-
-    def get_next_function(self) -> tuple[DynamicCommentHandler, int]:
-        return self.dynamic_condition, 0
-
-    def get_side_effect_values(self):
-        return self.dynamic_condition.side_effect_values
-
-    def get_skipped_functions(self):
-        return [self.dynamic_condition.skipped_function_list]
-
-    def check_condition(self, send_event: Debugger2GameEvent, condition: bool):
-        if self.result is None:
-            return "next_function"
-
-        if self.result is not condition:
-            return "incorrect"
-
-        send_event["analyzed_comments"] = AnalyzedComments(
-            type = "do_while",
-            line = self.line,
-            comments = [
-                ExecutionAndResult(
-                    execution = self.dynamic_condition.get_str_of_analyzed_comments(),
-                    result = f"so, the condition is {'True' if self.result else 'False'}" if self.is_english else f"ゆえに、{'真' if self.result else '偽'}です"
-                )
-            ]
-        )
-
-        return "correct"
-
-    def check_expr_automatically(self):
-        if self.result is True:
-            return "progress"
-        elif self.result is False:
-            return "end"
-
-        return "next_function"
-
-    def get_analyzed_comments(self):
-        if self.result is None:
-            execution = self.dynamic_condition.get_str_of_analyzed_comments(False)
-            result = "???"
-        else:
-            execution = self.dynamic_condition.get_str_of_analyzed_comments()
-            result = f"so, the condition is {'True' if self.result else 'False'}" if self.is_english else f"ゆえに、{'真' if self.result else '偽'}です"
-
-        return AnalyzedComments(type = "do_while", line = self.line, comments = [ExecutionAndResult(execution = execution, result = result)])
-
-    def get_next_action_hint(self):
-        hint = NextActionHint(kind = "execution", type = "do_while", line = self.line)
-        if self.result is not None:
-            hint["result"] = self.result
-        return hint
+class DoWhileStatusHandler(ConditionLoopStatusHandler):
+    loop_type = "do_while"
 
 
 class ForStatusHandler(DynamicNonVarStatusHandler):
@@ -1878,20 +1818,12 @@ class ForStatusHandler(DynamicNonVarStatusHandler):
                 if (dynamic_comment_handler.set_expr_comments(frame)):
                     return
 
-                for value in self.initializer["dynamic_expr"].side_effect_values.values():
-                    value["current_value_str"] = value["result_value_str"]
-                    value["result_value_str"] = None
+                self.commit_side_effect_values(dynamic_comment_handler)
             elif not self.analyze_var_initializer(frame):
                 return
 
-            if (dynamic_comment_handler := self.condition["dynamic_expr"]):
-                if dynamic_comment_handler.set_expr_comments(frame):
-                    return
-
-                self.condition["result"] = dynamic_comment_handler.get_result_in_bool(frame)
-            # (else) 条件がない = 常に条件がTrue → 解析しない
-            else:
-                self.condition["result"] = True
+            if not self.analyze_condition(frame):
+                return
 
             self.is_first_arrival = False
         else:
@@ -1907,19 +1839,30 @@ class ForStatusHandler(DynamicNonVarStatusHandler):
                 if dynamic_comment_handler.set_expr_comments(frame):
                     return
 
-                for value in dynamic_comment_handler.side_effect_values.values():
-                    value["current_value_str"] = value["result_value_str"]
-                    value["result_value_str"] = None
+                self.commit_side_effect_values(dynamic_comment_handler)
 
                 self.record_declared_var_change_results(frame)
 
-            if (dynamic_comment_handler := self.condition["dynamic_expr"]):
-                if dynamic_comment_handler.set_expr_comments(frame):
-                    return
+            self.analyze_condition(frame)
 
-                self.condition["result"] = dynamic_comment_handler.get_result_in_bool(frame)
-            else:
-                self.condition["result"] = True
+    # 条件式を解析する (関数の解析待ちで中断した場合はFalse)
+    def analyze_condition(self, frame: lldb.SBFrame) -> bool:
+        if (dynamic_comment_handler := self.condition["dynamic_expr"]):
+            if dynamic_comment_handler.set_expr_comments(frame):
+                return False
+
+            self.condition["result"] = dynamic_comment_handler.get_result_in_bool(frame)
+        # (else) 条件がない = 常に条件がTrue → 解析しない
+        else:
+            self.condition["result"] = True
+        return True
+
+    # 計算式の副作用で変わった値を確定する
+    @staticmethod
+    def commit_side_effect_values(dynamic_comment_handler: DynamicCommentHandler):
+        for value in dynamic_comment_handler.side_effect_values.values():
+            value["current_value_str"] = value["result_value_str"]
+            value["result_value_str"] = None
 
     # 初期化式で宣言される変数の初期値を解析し、その値を条件式の解析に引き継ぐ (関数の解析待ちで中断した場合はFalse)
     # 最初の到達時は初期化前に止まっていて変数は不定値を持つので、初期値を副作用値として登録しないと条件式を不定値で解析してしまう
@@ -2373,7 +2316,6 @@ class ControlFlowStatusHandler(DynamicNonVarStatusHandler):
 class ExpressionStatusHandler(DynamicNonVarStatusHandler):
     def __init__(self, line: int, expr: list[Comment], is_english: bool):
         super().__init__(line, is_english)
-        self.expr = expr
         self.dynamic_expr = DynamicCommentHandler(comments = expr)
 
     def analyze_comment(self, frame: lldb.SBFrame):
@@ -2432,7 +2374,6 @@ class ReturnStatusHandler(DynamicNonVarStatusHandler):
 
     def __init__(self, line: int, expr: list[Comment], thread: lldb.SBThread, is_english: bool, is_void: bool = False):
         super().__init__(line, is_english)
-        self.expr = expr
         self.dynamic_expr = DynamicCommentHandler(comments = expr)
         self.result: str | None = None
         self.thread = thread
@@ -2765,6 +2706,22 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
         def is_declared_in_current_frame(self, var_name: tuple[str, int]) -> bool:
             return len(self.vars_declared) != 0 and var_name in self.vars_declared[-1]
 
+        # 値が変わらなかった変数を数え、現在の関数で宣言済みなら、そのうちの3つを等しい確率で選んで残す (変数クイズに使う)
+        def add_unchanged_var(self, var_key: tuple[str, int], path: tuple[str, ...]):
+            self.vars_unchanged_count += 1
+
+            if not self.is_declared_in_current_frame(var_key):
+                return
+
+            item = (var_key, path)
+            if len(self.vars_unchanged) < 3:
+                self.vars_unchanged.append(item)
+            else:
+                r = random.randint(0, self.vars_unchanged_count - 1)
+
+                if r < 3:
+                    self.vars_unchanged[r] = item
+
         def track_var(self, vars: list[lldb.SBValue] | lldb.SBValueList, var_previous_values: dict[tuple[str, int], VarPreviousValue], is_local: bool = True):
             crnt_vars: list[tuple[str, int]] = []
 
@@ -2782,18 +2739,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                     self.vars_changed[(name,line)] = [()]
                 else:
                     print(f"{full_name} = {value}")
-                    self.vars_unchanged_count += 1
-
-                    if self.is_declared_in_current_frame((name, line)):
-                        item = ((name, line), tuple())
-
-                        if len(self.vars_unchanged) < 3:
-                            self.vars_unchanged.append(item)
-                        else:
-                            r = random.randint(0, self.vars_unchanged_count - 1)
-
-                            if r < 3:
-                                self.vars_unchanged[r] = item
+                    self.add_unchanged_var((name, line), tuple())
 
                 if is_local:
                     crnt_vars.append((name, line))
@@ -2916,18 +2862,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                         self.vars_changed[(vars_path[0], line)] = [(*vars_path[1:], name)]
                 else:
                     print(f"{indent}{full_name} = {value}")
-                    self.vars_unchanged_count += 1
-
-                    if self.is_declared_in_current_frame((vars_path[0], line)):
-                        item = ((vars_path[0], line), (*vars_path[1:], name))
-
-                        if len(self.vars_unchanged) < 3:
-                            self.vars_unchanged.append(item)
-                        else:
-                            r = random.randint(0, self.vars_unchanged_count - 1)
-
-                            if r < 3:
-                                self.vars_unchanged[r] = item
+                    self.add_unchanged_var((vars_path[0], line), (*vars_path[1:], name))
 
                 if name in var_previous_values:
                     var_previous_values[name].update_value(value, address)
@@ -3225,7 +3160,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             self.thread = thread
 
             if (next_state := self.get_next_state()):
-                self.state, self.frame, self.file_name, self.next_line_number, self.func_crnt_name, self.next_frame_num = next_state
+                self.frame, self.file_name, self.next_line_number, self.func_crnt_name, self.next_frame_num = next_state
 
                 with open(f"{DATA_DIR}/{self.file_name[:-2]}/{self.file_name[:-2]}_expression.json", 'r') as f:
                     expression_info: dict[str, dict | list] = json.load(f)
@@ -3361,7 +3296,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                         self.step_into_line()
                         if (next_state := self.get_next_state()) is None:
                             sys.exit(f"program ended before reaching matched case group of line {matched_line}")
-                        self.state, self.frame, self.file_name, self.next_line_number, self.func_crnt_name, self.next_frame_num = next_state
+                        self.frame, self.file_name, self.next_line_number, self.func_crnt_name, self.next_frame_num = next_state
                         if self.frame_num != self.next_frame_num:
                             sys.exit(f"frame changed before reaching matched case group of line {matched_line}")
                 self.switch_expr_status_handler = None
@@ -3379,7 +3314,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 self.line_number = self.next_line_number
                 self.func_name = self.func_crnt_name
                 self.frame_num = self.next_frame_num
-                self.state, self.frame, self.file_name, self.next_line_number, self.func_crnt_name, self.next_frame_num = next_state
+                self.frame, self.file_name, self.next_line_number, self.func_crnt_name, self.next_frame_num = next_state
 
                 self.vars_tracker.start_tracking(self.frame)
 
@@ -3446,9 +3381,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             return expr_status_handler
 
         # 次の処理情報を取得して移行するためのメソッド
-        def get_next_state(self) -> tuple[int, lldb.SBFrame, str, int, str, int] | None:
-            state = self.process.GetState()
-
+        def get_next_state(self) -> tuple[lldb.SBFrame, str, int, str, int] | None:
             frame: lldb.SBFrame = thread.GetFrameAtIndex(0)
 
             line_entry: lldb.SBLineEntry = frame.GetLineEntry()
@@ -3464,7 +3397,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
             print(f"{func_name} at {file_name}:{line_number}")
 
-            return state, frame, file_name, line_number, func_name, frame_num
+            return frame, file_name, line_number, func_name, frame_num
 
         def get_std_outputs(self):
             # 標準出力とfopenしたファイルは通常バッファリングを無効にしているので、無効にできなかった場合だけflushする
@@ -4135,8 +4068,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                                     self.remove_line_loop(current_expr_status_handler.line)
                                 self.pop_expr_status_handler(False)
                             elif result == "next_function":
-                                current_comment_w_index = current_expr_status_handler.get_next_function()
-                                current_comment_w_index[0].set_function_comment(self.analyze_next_function_in_skip())
+                                self.analyze_next_function_of_handler_in_skip(current_expr_status_handler)
                     finally:
                         self.is_skipping = was_skipping
 
@@ -4244,8 +4176,12 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
                         self.pop_expr_status_handler(False)
                     elif result == "next_function":
-                        current_comment_handler, index = current_expr_status_handler.get_next_function()
-                        current_comment_handler.set_function_comment(self.analyze_next_function_in_skip())
+                        self.analyze_next_function_of_handler_in_skip(current_expr_status_handler)
+
+        # スキップ中に、構文・計算式の次の関数呼び出しを実行し、その戻り値を計算式の解析に設定する
+        def analyze_next_function_of_handler_in_skip(self, status_handler: DynamicNonVarStatusHandler):
+            comment_handler, _ = status_handler.get_next_function()
+            comment_handler.set_function_comment(self.analyze_next_function_in_skip())
 
         # 呼び出し先の関数のreturnの後(LLDBは呼び出し元までStepOut済み)に、呼び出し行を完遂待ちの行にする
         def back_to_call_line(self, call_line: int, call_frame_num: int):
@@ -4275,23 +4211,14 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                     # 次も同じ行の処理(残りのアイテムの取得か条件式の確認)なので進めない
                     # (関数の解析待ちの場合は、ここで進めると関数の中に入ってしまう)
                     return PROGRESS
-                elif (execution_info := event.get("execution_info")) is not None:
-                    # ここで何が返されるかによって次のアクションに向かうか、今のアクションを解析するか、間違ったアクションをしたのかを解析する
-                    if current_expr_status_handler.line != execution_info["line"] or (result := self.check_expr_status(current_expr_status_handler, execution_info)) == "incorrect":
-                        self.event_sender(
-                            Debugger2GameEvent(
-                                message = ("You did a different action !!" if self.is_english else "異なる処理に対するアクションをしました!!"),
-                                status = "ng",
-                                analyzed_comments = current_expr_status_handler.get_analyzed_comments()
-                            )
-                        )
-                        return CONTINUE
-                    elif result == "after_loop_skip":
-                        return CONTINUE
-                    elif result == "after_function":
-                        # 関数から戻った後は呼び出し行で止まり、その行の完遂(または同じ行の次の関数呼び出し)をプレイヤーが行うまで進めない
-                        return PROGRESS
-                else:
+
+                # ここで何が返されるかによって次のアクションに向かうか、今のアクションを解析するか、間違ったアクションをしたのかを解析する
+                execution_info = event.get("execution_info")
+                if (
+                    execution_info is None
+                    or current_expr_status_handler.line != execution_info["line"]
+                    or (result := self.check_expr_status(current_expr_status_handler, execution_info)) == "incorrect"
+                ):
                     self.event_sender(
                         Debugger2GameEvent(
                             message = ("You did a different action !!" if self.is_english else "異なる処理に対するアクションをしました!!"),
@@ -4300,6 +4227,11 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                         )
                     )
                     return CONTINUE
+                elif result == "after_loop_skip":
+                    return CONTINUE
+                elif result == "after_function":
+                    # 関数から戻った後は呼び出し行で止まり、その行の完遂(または同じ行の次の関数呼び出し)をプレイヤーが行うまで進めない
+                    return PROGRESS
 
                 # 呼び出し先の関数を抜けたら、呼び出し行に戻る
                 if (
@@ -4690,8 +4622,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                                 self.remove_line_loop(line_expr_status_handler.line)
                             self.pop_expr_status_handler(False)
                         elif line_result == "next_function":
-                            line_comment_w_index = line_expr_status_handler.get_next_function()
-                            line_comment_w_index[0].set_function_comment(self.analyze_next_function_in_skip())
+                            self.analyze_next_function_of_handler_in_skip(line_expr_status_handler)
 
                     if self.line_data.get(self.func_name, None) and self.line_number in self.line_data[self.func_name]["lines"]:
                         if (result := current_expr_status_handler.check_expr_automatically()) == "end":
@@ -4713,8 +4644,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
                             self.pop_expr_status_handler(False)
                         elif result == "next_function":
-                            current_comment_w_index = current_expr_status_handler.get_next_function()
-                            current_comment_w_index[0].set_function_comment(self.analyze_next_function_in_skip())
+                            self.analyze_next_function_of_handler_in_skip(current_expr_status_handler)
             finally:
                 self.is_skipping = was_skipping
 

@@ -403,6 +403,16 @@ class AST2Flowchart:
             set_sys_exit_error_msg("type of cursor extent start has to be ci.SourceLocation")
         return extent.start
 
+    # 二項の演算子 (+ や += など) の文字列を返す。前項の位置を最初に超えたtokenが演算子になる
+    def get_operator_spelling(self, cursor: ci.Cursor, left_cursor: ci.Cursor, operator_kind: str) -> str:
+        left_expr_end_offset = self.get_cursor_extent_end(left_cursor).offset
+        for token in cursor.get_tokens():
+            if left_expr_end_offset <= token.location.offset:
+                return self.get_token_spelling(token)
+
+        set_sys_exit_error_msg(f"{operator_kind} is not found")
+        return ""
+
     def get_cursor_extent_end(self, cursor: ci.Cursor) -> ci.SourceLocation:
         extent = self.get_cursor_extent(cursor)
         if not isinstance(extent.end, ci.SourceLocation):
@@ -791,6 +801,15 @@ class AST2Flowchart:
         return PointerTypeInfo(kind = "pointer", type = spelling, children = self.get_var_type_info(elem_type))
 
     # 変数の型情報を取得する
+    # 構造体・共用体のメンバ名 -> 型情報
+    def get_field_type_infos(self, field_cursor_list: list[ci.Cursor]) -> dict[str, TypeInfo]:
+        return {
+            self.get_cursor_spelling(field_cursor) :
+            self.get_var_type_info(self.get_cursor_type(field_cursor))
+            for field_cursor in field_cursor_list
+            if field_cursor.kind == ci.CursorKind.FIELD_DECL
+        }
+
     def get_var_type_info(self, var_type: ci.Type) -> TypeInfo:
         """
         ci.Type を再帰的に解析し、
@@ -842,23 +861,13 @@ class AST2Flowchart:
 
                 field_cursor_list = self.get_child_cursor_list(decl_cursor, (1, None))
 
-                children = {
-                    self.get_cursor_spelling(field_cursor) :
-                    self.get_var_type_info(self.get_cursor_type(field_cursor))
-                    for field_cursor in field_cursor_list
-                    if field_cursor.kind == ci.CursorKind.FIELD_DECL
-                }
+                children = self.get_field_type_infos(field_cursor_list)
 
                 return StructTypeInfo(kind = "struct", type = self.get_type_spelling(var_type), children = children)
             elif decl_cursor.kind == ci.CursorKind.UNION_DECL:
                 field_cursor_list = self.get_child_cursor_list(decl_cursor)
 
-                children = {
-                    self.get_cursor_spelling(field_cursor) :
-                    self.get_var_type_info(self.get_cursor_type(field_cursor))
-                    for field_cursor in field_cursor_list
-                    if field_cursor.kind == ci.CursorKind.FIELD_DECL
-                }
+                children = self.get_field_type_infos(field_cursor_list)
 
                 return UnionTypeInfo(kind = "union", type = self.get_type_spelling(var_type), children = children)
             else:
@@ -1070,7 +1079,7 @@ class AST2Flowchart:
                 set_sys_exit_error_msg("error in number of children cursor")
                 return var_nodeID
 
-            for index_cursor, size in index_cursor_w_size_list:
+            for _, size in index_cursor_w_size_list:
                 index_expr_info.append_expr_description(
                     description=[
                         TextPart(
@@ -1563,16 +1572,7 @@ class AST2Flowchart:
         elif cursor.kind == ci.CursorKind.BINARY_OPERATOR:
             expr_crs: list[ci.Cursor] = self.get_child_cursor_list(cursor, 2)
 
-            left_expr_end_offset = self.get_cursor_extent_end(expr_crs[0]).offset
-            operator_spell: str = ""
-            for token in cursor.get_tokens():
-                # 前項の位置を最初に超えたtokenが演算子(+や-など)になる
-                if left_expr_end_offset <= token.location.offset:
-                    operator_spell = self.get_token_spelling(token)
-                    break
-
-            if operator_spell == "":
-                set_sys_exit_error_msg("binary operator is not found")
+            operator_spell = self.get_operator_spelling(cursor, expr_crs[0], "binary operator")
 
             if expr_info.has_standard_func_reference:
                 set_sys_exit_error_msg("this game does not allow that a standard function is mixed with binary operator expression", "本ゲームでは、二項演算子の式の中で標準関数を使うことはできません")
@@ -1636,15 +1636,7 @@ class AST2Flowchart:
         # 複合代入演算子 (a += b など)
         elif cursor.kind == ci.CursorKind.COMPOUND_ASSIGNMENT_OPERATOR:
             expr_crs = self.get_child_cursor_list(cursor, 2)
-            left_expr_end_offset = self.get_cursor_extent_end(expr_crs[0]).offset
-            operator_spell: str = ""
-            for token in cursor.get_tokens():
-                if left_expr_end_offset <= token.location.offset:
-                    operator_spell = self.get_token_spelling(token)
-                    break
-
-            if operator_spell == "":
-                set_sys_exit_error_msg("compound assignment operator is not found")
+            operator_spell = self.get_operator_spelling(cursor, expr_crs[0], "compound assignment operator")
 
             left_expr = self.parse_expr_to_id(expr_crs[0], expr_info, execution_condition)
 

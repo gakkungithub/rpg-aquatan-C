@@ -3,8 +3,10 @@ from typing import TYPE_CHECKING, TypedDict, Literal
 # Python 3.9 で動く LLDB サーバからも読み込むため、NotRequired は型チェック時だけ読み込む (expr_descriptions.py を参照)
 if TYPE_CHECKING:
     from typing import NotRequired
-from rpg_aquatan_utils.types.expr_descriptions import *
-from rpg_aquatan_utils.types.execution_info import *
+# このモジュールを import * するファイルに、型の別名 ExecutionInfo が execution_info.py からと二重に入ると、
+# pyright が別名を変数とみなして注釈で使えなくなる。そのため import * をせず、別名は _ を付けて読み込み、外に出さない
+from rpg_aquatan_utils.types.expr_descriptions import ExprDescription, VarInfo
+from rpg_aquatan_utils.types.execution_info import ExecutionInfo as _ExecutionInfo
 
 class CommentWindowInfo(TypedDict):
     detail: list[list[str]]
@@ -59,7 +61,7 @@ class MoveEventData(TypedDict):
     dest_x: int
     dest_y: int
     dest_map: str
-    execution_info: ExecutionInfo | None
+    execution_info: _ExecutionInfo | None
     detail: CommentWindowInfo | None
     mapchip: int
 
@@ -71,7 +73,7 @@ class CharaReturnData(TypedDict):
     dir: int
     movetype: int
     message: str
-    execution_info: ExecutionInfo
+    execution_info: _ExecutionInfo
     detail: CommentWindowInfo
     func: str
 
@@ -85,12 +87,12 @@ class CharaCheckConditionData(TypedDict):
     movetype: int
     message: str
     func: str
-    execution_info: ExecutionInfo
+    execution_info: _ExecutionInfo
     detail: CommentWindowInfo
 
 class ExpressionDetail(TypedDict):
     expr: CommentWindowInfo
-    execution_info: ExecutionInfo
+    execution_info: _ExecutionInfo
 
 class CharaExpressionData(TypedDict):
     type: Literal["CHARAEXPRESSION"]
@@ -271,7 +273,7 @@ class Game2DebuggerEvent(TypedDict):
     end: NotRequired[int]
     skip: NotRequired[bool]
     func_warp: NotRequired[FuncWarp]
-    execution_info: NotRequired[ExecutionInfo]
+    execution_info: NotRequired[_ExecutionInfo]
     rollback_request: NotRequired[Literal[True]]
     rollback: NotRequired[bool]
     index: NotRequired[int]

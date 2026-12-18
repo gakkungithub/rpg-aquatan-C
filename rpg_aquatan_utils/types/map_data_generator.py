@@ -1,7 +1,9 @@
 from __future__ import annotations
-from rpg_aquatan_utils.types.expr_descriptions import *
 import sys
 import unicodedata
+from typing import TypedDict
+# 使う名前だけを読み込む (理由は json_data_type.py を参照)
+from rpg_aquatan_utils.types.expr_descriptions import VarInfo
 
 # エラーメッセージの言語と内部エラーの見出し。マップ生成部・デバッグシステムの起動時に set_error_msg_language() で一度だけ設定する
 _is_english = False

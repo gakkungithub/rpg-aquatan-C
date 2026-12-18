@@ -344,7 +344,6 @@ class MapInfo:
         self.move_events: list[MoveEvent] = []
         self.treasures: list[Treasure] = []
         self.func_warps: dict[str, FuncWarpBase] = {}
-        self.chara_moveItems: list[tuple[tuple[int, int], str, list[list[str]], str, list[str]]] = []
         self.chara_returns: list[CharaReturn] = []
         self.doors: list[Door] = []
         self.chara_checkConditions: list[CharaCheckCondition] = []
@@ -1064,7 +1063,7 @@ class BitMapGenerator:
             line = func_info.start
         )
 
-        for to_nodeID, edgeLabel in self.pop_next_node_info(nodeID):
+        for to_nodeID, _ in self.pop_next_node_info(nodeID):
             self.track_function_body(nodeID, to_nodeID)
 
         for labelName, goto_room in self.goto_room_list[self.func_name].items():
@@ -1240,7 +1239,7 @@ class BitMapGenerator:
                     func = expr_node_info["funcs"]
                 ) if len(expr_node_info["funcs"]) else None
 
-                for to_nodeID, edgeLabel in to_nodeID_info:
+                for to_nodeID, _ in to_nodeID_info:
                     self.create_room(to_nodeID, crnt_room_nodeID)
 
                     is_true = self.get_node_shape(to_nodeID) == "circle"
@@ -1536,7 +1535,7 @@ class BitMapGenerator:
                 self.map_info.execution_comment_handler.register_for_comment(expr_node_info["line"], "condition", expr_node_info["comments"])
 
             # エッジの順番がランダムで想定通りに解析されない可能性があるので入れ替える
-            for to_nodeID, edgeLabel in to_nodeID_info:
+            for to_nodeID, _ in to_nodeID_info:
                 self.create_room(to_nodeID, nodeID)
 
                 shape = self.get_node_shape(to_nodeID)
@@ -1789,7 +1788,7 @@ class BitMapGenerator:
             if len(next_nodeID_info) != 1:
                 set_sys_exit_error_msg("only one node has to be connected from a hexagon node")
 
-            next_nodeID, edgeLabel = next_nodeID_info[0]
+            next_nodeID, _ = next_nodeID_info[0]
 
             # continue文の場合
             if self.get_node_label(nodeID) == "continue":
@@ -1986,7 +1985,7 @@ class BitMapGenerator:
             self.track_function_body(crnt_room_nodeID, next_nodeID_info[0][0], previous_line = expr_line)
         # ○または◎ノードが来る。previous_lineをnext_lineに繋げるために、pop_next_node_infoしない
         else:
-            for to_nodeID, edgeLabel in self.nextNodeInfo.get(nodeID, []):
+            for to_nodeID, _ in self.nextNodeInfo.get(nodeID, []):
                 ### previous_lineをそのまま渡す
                 self.track_function_body(crnt_room_nodeID, to_nodeID, previous_line = previous_line)
 
