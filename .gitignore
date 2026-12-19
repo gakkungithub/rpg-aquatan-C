@@ -19,3 +19,13 @@ achievement.json.tmp
 foot_print.csv
 build/
 dist/
+# 秘密情報 (API キー、認証情報、秘密鍵) を含むファイル
+.env
+.env.*
+*.pem
+*.key
+*.p12
+id_rsa*
+.claude/settings.local.json
+# この Mac 専用のスクリプト (署名の設定など)
+*.local.sh
