@@ -52,12 +52,12 @@ You can check the syntax with the following commands.
 APP_VERSION=0.1.0 ./scripts/build_app.sh
 ```
 
-`scripts/build_app.sh` does the following and creates `dist/CProgrammingDungeon-<version>-macos-arm64.zip` (run it on a Mac with Apple Silicon).
+`scripts/build_app.sh` does the following and creates `dist/AquaDungeonC-<version>-macos-arm64.zip` (run it on a Mac with Apple Silicon).
 
 1. Installs `requirements-build.txt` (PyInstaller) into `.venv`
 2. With `scripts/prebuild_maps.py`, formats and parses the C source of each stage on the stage select screen (`code_names` in `simple.py`) in both Japanese and English, and saves the formatted C source, `<stage>.dot` and the parse result `<stage>_parsed.pickle` in `build/prebuilt_mapdata/<ja|en>/` (`c-flowchart.py --parse-only`; the tutorial's generated map data is copied to `fixed/`)
 3. Shrinks `data/app_icon.png` (a 1024×1024 PNG) to each size with `sips`, and creates the app icon `build/AppIcon.icns` with `iconutil`. To change the icon, replace this PNG (it is also used for the game window and the Dock while the game runs)
-4. Creates `dist/C Programming Dungeon.app` with `packaging/CProgrammingDungeon.spec` (ad-hoc signed). The layout stage of the map generator (`generate_bit_map.py`, numpy, pydot, python-astar) is included, while the parsing stage (`parse.py`, libclang, graphviz), matplotlib and `debugger-C/lldb/` are not
+4. Creates `dist/AquaDungeon C.app` with `packaging/CProgrammingDungeon.spec` (ad-hoc signed). The layout stage of the map generator (`generate_bit_map.py`, numpy, pydot, python-astar) is included, while the parsing stage (`parse.py`, libclang, graphviz), matplotlib and `debugger-C/lldb/` are not
 
 The app differs from development in the following points (see `app_paths.py` and `simple.py`).
 

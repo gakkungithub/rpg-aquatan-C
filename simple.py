@@ -282,6 +282,11 @@ def quit_game(server: subprocess.Popen, mapname: str):
     stop_server(server)
     sys.exit()
 
+def update_window_caption():
+    """ウィンドウ名をゲーム名と、選択中の言語の副題にする"""
+    pygame.display.set_caption("AquaDungeon C - Explore C Programs with Aquatan" if ISENGLISH
+                               else "AquaDungeon C ― あくあたんと C プログラムのダンジョン")
+
 def show_tutorial_help():
     """チュートリアルで現在の行に対応する説明を表示する"""
     linenum = PLAYER.sender.programCodeWindow.linenum
@@ -325,6 +330,7 @@ def main():
     game_level = MIN_LEVEL  # ステージ選択画面で選んだレベル
     while True:
         screen = pygame.display.set_mode((SBW_WIDTH, SBW_HEIGHT), DOUBLEBUF | HWSURFACE)
+        update_window_caption()
         # 文字の入力はキーの番号から作り (CommandWindow.read_input)、SDL の文字入力 (TEXTINPUT) を使わない。
         # 有効のままだと macOS の入力メソッドとつながり、処理で止まっている間に連絡に失敗したログ (IMKCFRunLoopWakeUpReliable) が出るので止める
         pygame.key.stop_text_input()
@@ -404,6 +410,7 @@ def main():
                                 if SBWND.is_clicked(event.pos) == "switch_language":
                                     SMANAGER.play_se("button_io")
                                     ISENGLISH = not ISENGLISH
+                                    update_window_caption()
                                     SBWND.load_sb()
                             elif button_name == "tutorial":
                                 if SBWND.is_clicked(event.pos) == "tutorial":

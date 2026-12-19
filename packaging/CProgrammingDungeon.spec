@@ -1,5 +1,6 @@
 # -*- mode: python ; coding: utf-8 -*-
-# 配布版の macOS アプリ (C Programming Dungeon.app) を作る PyInstaller の設定。
+# 配布版の macOS アプリ (AquaDungeon C.app) を作る PyInstaller の設定。
+# 内部の名前 (このファイル名、EXE・COLLECT の name、bundle_identifier) は旧名のまま残す (bundle_identifier を変えると macOS が別のアプリとして扱うため)。
 # scripts/build_app.sh から実行する (先に scripts/prebuild_maps.py で build/prebuilt_mapdata を作っておく)。
 import os
 
@@ -51,10 +52,12 @@ exe = EXE(
 coll = COLLECT(exe, a.binaries, a.datas, name="CProgrammingDungeon")
 app = BUNDLE(
     coll,
-    name="C Programming Dungeon.app",
+    name="AquaDungeon C.app",
     icon=ICON,
     bundle_identifier="io.github.gakkungithub.c-programming-dungeon",
     info_plist={
+        "CFBundleName": "AquaDungeon C",
+        "CFBundleDisplayName": "AquaDungeon C",
         "CFBundleShortVersionString": os.environ.get("APP_VERSION", "0.1.0"),
         "LSMinimumSystemVersion": "12.0",
         "NSHighResolutionCapable": True,

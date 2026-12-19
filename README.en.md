@@ -1,4 +1,4 @@
-# C Programming Dungeon (C言語プログラムダンジョン)
+# AquaDungeon C - Explore C Programs with Aquatan
 
 [日本語](README.md) | English
 
@@ -19,7 +19,7 @@ Each action of the player is checked against the state of the program running on
 
 ## How to play (download version)
 
-Download the latest `CProgrammingDungeon-<version>-macos-arm64.zip` from the [Releases page](https://github.com/gakkungithub/rpg-aquatan-C/releases/latest).
+Download the latest `AquaDungeonC-<version>-macos-arm64.zip` from the [Releases page](https://github.com/gakkungithub/rpg-aquatan-C/releases/latest).
 
 | Item | Details |
 |---|---|
@@ -27,7 +27,7 @@ Download the latest `CProgrammingDungeon-<version>-macos-arm64.zip` from the [Re
 | Requirement | Xcode Command Line Tools (run `xcode-select --install` once in Terminal) |
 | Records and game data | `~/Library/Application Support/CProgrammingDungeon/` |
 
-1. Unzip it and open "C Programming Dungeon.app".
+1. Unzip it and open "AquaDungeon C.app".
 2. The app is not signed, so macOS blocks it the first time.\
    Open "System Settings > Privacy & Security" and click "Open Anyway".
 3. When you enter a stage for the first time, macOS may ask for permission to debug (developer tools).
@@ -212,7 +212,7 @@ The system just before the expression analysis was organized into classes.
 | Developing a feature | Create a working branch from `main`, review it in a pull request, then merge it into `main` |
 | History | Do not use `git push --force` or `git reset --hard` on published branches |
 | Recording a milestone | Create an annotated tag with `git tag -a <tag> -m "<description>"` and push it with `git push origin <tag>` (`git tag -n` lists the descriptions) |
-| Releasing the app | Build the zip with `APP_VERSION=<version> ./scripts/build_app.sh` and publish it with `gh release create v<version> dist/CProgrammingDungeon-<version>-macos-arm64.zip` |
+| Releasing the app | Build the zip with `APP_VERSION=<version> ./scripts/build_app.sh` and publish it with `gh release create v<version> dist/AquaDungeonC-<version>-macos-arm64.zip` |
 
 ## Acknowledgment
 

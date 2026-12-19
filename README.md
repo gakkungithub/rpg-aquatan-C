@@ -1,4 +1,4 @@
-# C言語プログラムダンジョン (C Programming Dungeon)
+# AquaDungeon C ― あくあたんと C プログラムのダンジョン
 
 日本語 | [English](README.en.md)
 
@@ -19,7 +19,7 @@ C 言語のプログラムをダンジョンのマップに変換し、そのプ
 
 ## 遊び方 (配布版)
 
-[Releases のページ](https://github.com/gakkungithub/rpg-aquatan-C/releases/latest) から、最新版の `CProgrammingDungeon-<版>-macos-arm64.zip` をダウンロードしてください。
+[Releases のページ](https://github.com/gakkungithub/rpg-aquatan-C/releases/latest) から、最新版の `AquaDungeonC-<版>-macos-arm64.zip` をダウンロードしてください。
 
 | 項目 | 内容 |
 |---|---|
@@ -27,7 +27,7 @@ C 言語のプログラムをダンジョンのマップに変換し、そのプ
 | 必要なもの | Xcode Command Line Tools (ターミナルで `xcode-select --install` を一度だけ実行) |
 | 記録とゲームのデータ | `~/Library/Application Support/CProgrammingDungeon/` |
 
-1. zip を展開し、「C Programming Dungeon.app」を開きます。
+1. zip を展開し、「AquaDungeon C.app」を開きます。
 2. アプリは署名していないため、初回は macOS に止められます。\
    「システム設定 > プライバシーとセキュリティ」で「このまま開く」を押してください。
 3. 初めてステージに入ったとき、macOS がデバッグ (開発者ツール) の許可を求めることがあります。
@@ -212,7 +212,7 @@ HP が 0 になるとゲームオーバーです。
 | 機能の開発 | `main` から作業用のブランチを切り、プルリクエストで確認してから `main` にマージする |
 | 履歴の扱い | 公開済みのブランチで `git push --force` や `git reset --hard` を使わない |
 | 節目の記録 | `git tag -a <タグ名> -m "<説明>"` で説明付きのタグを作り、`git push origin <タグ名>` で送る (`git tag -n` で説明を一覧できる) |
-| 配布版のリリース | `APP_VERSION=<版> ./scripts/build_app.sh` で zip を作り、`gh release create v<版> dist/CProgrammingDungeon-<版>-macos-arm64.zip` で公開する |
+| 配布版のリリース | `APP_VERSION=<版> ./scripts/build_app.sh` で zip を作り、`gh release create v<版> dist/AquaDungeonC-<版>-macos-arm64.zip` で公開する |
 
 ## 謝辞
 

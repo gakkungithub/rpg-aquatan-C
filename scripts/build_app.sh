@@ -2,8 +2,8 @@
 # 配布版の macOS アプリを作る。先に scripts/setup_mac.sh で開発環境を整えておくこと。
 #   1. build/prebuilt_mapdata にマップデータを事前生成する
 #   2. data/app_icon.png からアプリのアイコン build/AppIcon.icns を作る
-#   3. PyInstaller で dist/C Programming Dungeon.app を作る (簡易署名)
-#   4. 配布用の zip (dist/CProgrammingDungeon-<版>-macos-arm64.zip) を作る
+#   3. PyInstaller で dist/AquaDungeon C.app を作る (簡易署名)
+#   4. 配布用の zip (dist/AquaDungeonC-<版>-macos-arm64.zip) を作る
 # 使い方: APP_VERSION=0.1.0 ./scripts/build_app.sh
 set -euo pipefail
 
@@ -42,11 +42,11 @@ info "アプリを作ります"
     --distpath dist --workpath build/pyinstaller \
     packaging/CProgrammingDungeon.spec
 
-APP="dist/C Programming Dungeon.app"
+APP="dist/AquaDungeon C.app"
 [[ -d "$APP" ]] || fail "$APP が作られませんでした"
 codesign --verify --deep "$APP" || fail "アプリの署名の検証に失敗しました"
 
-ZIP="dist/CProgrammingDungeon-${APP_VERSION}-macos-arm64.zip"
+ZIP="dist/AquaDungeonC-${APP_VERSION}-macos-arm64.zip"
 rm -f "$ZIP"
 # ditto はアプリの署名や拡張属性を保ったまま zip にする
 ditto -c -k --keepParent "$APP" "$ZIP"

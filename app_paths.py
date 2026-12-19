@@ -7,6 +7,7 @@ PyInstaller で作ったアプリでは、素材はアプリ内の展開先か�
 import os
 import sys
 
+# データの保存先のフォルダ名。ゲーム名を AquaDungeon C に変えた後も、以前のクリア記録を引き継ぐため旧名のまま残す
 APP_NAME = "CProgrammingDungeon"
 IS_FROZEN = bool(getattr(sys, "frozen", False))
 

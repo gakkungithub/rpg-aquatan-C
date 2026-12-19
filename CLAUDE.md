@@ -4,7 +4,7 @@
 
 ## 概要
 
-「C言語プログラムダンジョン」(C Programming Dungeon): C プログラムをダンジョンマップに変換し、プレイヤーがその実際の実行をステップ実行していく pygame 製 RPG。関数は部屋、条件文・ループ・return・計算式は話しかける NPC、変数はアイテムとして表現され、プレイヤーの各アクションがコンパイル済み C プログラムを対象とした LLDB セッションを進める。「RPG風あくあたん」の pygame エンジンからのフォーク(旧エンジン由来のイベント種別のうち、現在使われているのは `TREASURE`、`SDOOR`、`MOVE` のみ)。
+「AquaDungeon C」(副題「あくあたんと C プログラムのダンジョン」、英語では「Explore C Programs with Aquatan」。旧名「C言語プログラムダンジョン」): C プログラムをダンジョンマップに変換し、プレイヤーがその実際の実行をステップ実行していく pygame 製 RPG。関数は部屋、条件文・ループ・return・計算式は話しかける NPC、変数はアイテムとして表現され、プレイヤーの各アクションがコンパイル済み C プログラムを対象とした LLDB セッションを進める。「RPG風あくあたん」の pygame エンジンからのフォーク(旧エンジン由来のイベント種別のうち、現在使われているのは `TREASURE`、`SDOOR`、`MOVE` のみ)。
 
 ## 実行方法
 
@@ -18,7 +18,7 @@
 - **LLDB サーバ (`c-backdoor.py`) と共有型定義は Python 3.9 で動く書き方を保つこと。** 配布版のアプリは Xcode Command Line Tools の LLDB (`xcrun lldb -P`) と `/usr/bin/python3` (3.9) でサーバを動かすため。f-string の中で外側と同じ引用符を使わない、`type` 文・`match` 文を使わない、`X | Y` は `from __future__ import annotations` のある注釈内だけ、`NotRequired` は `TYPE_CHECKING` の中で読み込む。ゲーム本体とマップ生成部は 3.13 のままでよい。
 - 実行時に呼び出される外部ツール: `clang-format`、`gcc`、`dot`(graphviz)。
 - Python の依存パッケージは `requirements.txt` で固定している。import 時の `import_lib.ensure_package(...)` による自動インストールも残っている。
-- 配布版の macOS アプリは `scripts/build_app.sh` で作る (`scripts/prebuild_maps.py` で C の解析だけを事前に行い、`packaging/CProgrammingDungeon.spec` で PyInstaller を実行)。詳細は INSTALL.md。アプリのアイコンは `data/app_icon.png` から `build_app.sh` が `build/AppIcon.icns` を作り、ゲームも起動時に同じ PNG を `pygame.display.set_icon` で設定する。
+- 配布版の macOS アプリは `scripts/build_app.sh` で作る (`scripts/prebuild_maps.py` で C の解析だけを事前に行い、`packaging/CProgrammingDungeon.spec` で PyInstaller を実行)。詳細は INSTALL.md。アプリの名前は `AquaDungeon C.app`、配布用の zip は `AquaDungeonC-<版>-macos-arm64.zip`。以前のクリア記録を引き継ぐため、データの保存先のフォルダ名(`app_paths.APP_NAME`)、bundle identifier、spec のファイル名と内部名は旧名 `CProgrammingDungeon` のまま残す。ウィンドウ名は `update_window_caption` が選択中の言語の副題付きで設定する。アプリのアイコンは `data/app_icon.png` から `build_app.sh` が `build/AppIcon.icns` を作り、ゲームも起動時に同じ PNG を `pygame.display.set_icon` で設定する。
 - ファイルの場所は `app_paths.py` で決める。素材は `resource_path()`(アプリでは展開先)、書き込むデータ(`DATA_DIR` = `mapdata/`、`achievement.json`、`foot_print.csv`、デバッグ対象の作業フォルダ `DEBUGGEE_WORK_DIR`)は開発時はリポジトリ直下と `debugger-C/`、アプリでは `~/Library/Application Support/CProgrammingDungeon/`。起動フォルダからの相対パスでファイルを読み書きしないこと。サーバとマップ生成部はマップデータの場所を環境変数 `RPG_DATA_DIR` で受け取る。
 - `resource_path("prebuilt_mapdata")` があるとき(アプリ)は、同梱の解析結果(`<stage>.dot`、`<stage>_parsed.pickle`)をコピーし、部屋の配置だけをゲームのプロセス内で生成する(`prepare_prebuilt_mapdata` → `generate_map_layout`。アプリの `sys.executable` はアプリ本体なので c-flowchart.py を別プロセスで動かせない)。マップ生成部の `sys.exit` は `MapPreparationError` に変換してステージ選択画面に表示する。アプリでは確認用画像 `fc_*.png` / `bm_*.png` を作らない。
 - マップ生成部は scipy を使わない(畳み込みと膨張処理は `generate_bit_map.py` の numpy 実装)。matplotlib は開発時の `bm_*.png` の出力にだけ使い、必要になったときに import する。

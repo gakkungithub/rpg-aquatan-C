@@ -47,12 +47,12 @@ cd rpg-aquatan-C
 APP_VERSION=0.1.0 ./scripts/build_app.sh
 ```
 
-`scripts/build_app.sh` は次の処理を行い、`dist/CProgrammingDungeon-<版>-macos-arm64.zip` を作ります (Apple Silicon の Mac で実行すること)。
+`scripts/build_app.sh` は次の処理を行い、`dist/AquaDungeonC-<版>-macos-arm64.zip` を作ります (Apple Silicon の Mac で実行すること)。
 
 1. `requirements-build.txt` (PyInstaller) を `.venv` に導入する
 2. `scripts/prebuild_maps.py` で、ステージ選択画面のステージ (`simple.py` の `code_names`) ごとに日本語/英語の 2 通りで C ソースを整形・解析し、整形済みの C ソース・`<stage>.dot`・解析結果 `<stage>_parsed.pickle` を `build/prebuilt_mapdata/<ja|en>/` に保存する (`c-flowchart.py --parse-only`。チュートリアルは生成済みのマップデータを `fixed/` にコピー)
 3. `data/app_icon.png` (1024×1024 の PNG) を `sips` で各サイズに縮め、`iconutil` でアプリのアイコン `build/AppIcon.icns` を作る。アイコンを変えるときは、この PNG を置き換える (ゲームの起動中のウィンドウと Dock のアイコンにも使う)
-4. `packaging/CProgrammingDungeon.spec` で `dist/C Programming Dungeon.app` を作る (簡易署名)。マップ生成部のうち配置の段階 (`generate_bit_map.py`、numpy、pydot、python-astar) は含め、解析の段階 (`parse.py`、libclang、graphviz)、matplotlib、`debugger-C/lldb/` は含めない
+4. `packaging/CProgrammingDungeon.spec` で `dist/AquaDungeon C.app` を作る (簡易署名)。マップ生成部のうち配置の段階 (`generate_bit_map.py`、numpy、pydot、python-astar) は含め、解析の段階 (`parse.py`、libclang、graphviz)、matplotlib、`debugger-C/lldb/` は含めない
 
 アプリの動作は開発時と次の点が異なります (`app_paths.py`、`simple.py` を参照)。
 
