@@ -8,7 +8,7 @@ ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))
 PREBUILT = os.path.join(ROOT, "build", "prebuilt_mapdata")
 if not os.path.isdir(PREBUILT):
     raise SystemExit("build/prebuilt_mapdata がありません。先に scripts/prebuild_maps.py を実行してください")
-# アプリのアイコン。scripts/build_app.sh が data/app_icon.png から作る
+# アプリのアイコン。scripts/build_app.sh が data/app_icon.png に macOS のアイコンの余白を付けて作る
 ICON = os.path.join(ROOT, "build", "AppIcon.icns")
 if not os.path.isfile(ICON):
     raise SystemExit("build/AppIcon.icns がありません。scripts/build_app.sh からビルドしてください")

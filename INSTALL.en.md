@@ -56,7 +56,9 @@ APP_VERSION=0.1.0 ./scripts/build_app.sh
 
 1. Installs `requirements-build.txt` (PyInstaller) into `.venv`
 2. With `scripts/prebuild_maps.py`, formats and parses the C source of each stage on the stage select screen (`code_names` in `simple.py`) in both Japanese and English, and saves the formatted C source, `<stage>.dot` and the parse result `<stage>_parsed.pickle` in `build/prebuilt_mapdata/<ja|en>/` (`c-flowchart.py --parse-only`; the tutorial's generated map data is copied to `fixed/`)
-3. Shrinks `data/app_icon.png` (a 1024×1024 PNG) to each size with `sips`, and creates the app icon `build/AppIcon.icns` with `iconutil`. To change the icon, replace this PNG (it is also used for the game window and the Dock while the game runs)
+3. Adds the margin of macOS icons to `data/app_icon.png` (a square PNG of 1024×1024 or larger) with `app_icon.py`, shrinks it to each size with `sips`, and creates the app icon `build/AppIcon.icns` with `iconutil`. To change the icon, replace this PNG (it is also used, processed in the same way, for the game window and the Dock while the game runs). The PNG is one of the following
+   - Art with a transparent background: the corners are not rounded, and the non-transparent part is fitted inside the margin keeping its aspect ratio. In the built app, macOS 26 may show an icon that is not a rounded square inside a gray frame
+   - An opaque square drawn to the corners: the corners are rounded. Do not round the corners yourself, and keep important parts such as characters out of about 100px (for 1024px) from each corner, since the rounded corners cut them
 4. Creates `dist/AquaDungeon C.app` with `packaging/CProgrammingDungeon.spec` (ad-hoc signed). The layout stage of the map generator (`generate_bit_map.py`, numpy, pydot, python-astar) is included, while the parsing stage (`parse.py`, libclang, graphviz), matplotlib and `debugger-C/lldb/` are not
 
 The app differs from development in the following points (see `app_paths.py` and `simple.py`).

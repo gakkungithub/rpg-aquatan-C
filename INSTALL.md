@@ -51,7 +51,9 @@ APP_VERSION=0.1.0 ./scripts/build_app.sh
 
 1. `requirements-build.txt` (PyInstaller) を `.venv` に導入する
 2. `scripts/prebuild_maps.py` で、ステージ選択画面のステージ (`simple.py` の `code_names`) ごとに日本語/英語の 2 通りで C ソースを整形・解析し、整形済みの C ソース・`<stage>.dot`・解析結果 `<stage>_parsed.pickle` を `build/prebuilt_mapdata/<ja|en>/` に保存する (`c-flowchart.py --parse-only`。チュートリアルは生成済みのマップデータを `fixed/` にコピー)
-3. `data/app_icon.png` (1024×1024 の PNG) を `sips` で各サイズに縮め、`iconutil` でアプリのアイコン `build/AppIcon.icns` を作る。アイコンを変えるときは、この PNG を置き換える (ゲームの起動中のウィンドウと Dock のアイコンにも使う)
+3. `data/app_icon.png` (1024×1024 以上の正方形の PNG) に `app_icon.py` で macOS のアイコンの余白を付け、`sips` で各サイズに縮め、`iconutil` でアプリのアイコン `build/AppIcon.icns` を作る。アイコンを変えるときは、この PNG を置き換える (ゲームの起動中のウィンドウと Dock のアイコンにも、同じ処理をして使う)。PNG は次のどちらかにする
+   - 背景を透明にした絵: 角は丸めず、透明でない部分を余白の内側に縦横比を保って収める。作ったアプリでは、macOS 26 が角丸の正方形でないアイコンを灰色の枠に入れて表示することがある
+   - 四隅まで描いた不透明な正方形: 角を丸める。角は丸めずに描き、四隅の頂点から縦横約 100px (1024px のとき) の範囲にはキャラなどの大事な部分を置かない (角丸で欠けるため)
 4. `packaging/CProgrammingDungeon.spec` で `dist/AquaDungeon C.app` を作る (簡易署名)。マップ生成部のうち配置の段階 (`generate_bit_map.py`、numpy、pydot、python-astar) は含め、解析の段階 (`parse.py`、libclang、graphviz)、matplotlib、`debugger-C/lldb/` は含めない
 
 アプリの動作は開発時と次の点が異なります (`app_paths.py`、`simple.py` を参照)。

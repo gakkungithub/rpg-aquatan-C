@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 配布版の macOS アプリを作る。先に scripts/setup_mac.sh で開発環境を整えておくこと。
 #   1. build/prebuilt_mapdata にマップデータを事前生成する
-#   2. data/app_icon.png からアプリのアイコン build/AppIcon.icns を作る
+#   2. data/app_icon.png に macOS のアイコンの余白を付け (app_icon.py。不透明な正方形の絵なら角も丸める)、アプリのアイコン build/AppIcon.icns を作る
 #   3. PyInstaller で dist/AquaDungeon C.app を作る (簡易署名)
 #   4. 配布用の zip (dist/AquaDungeonC-<版>-macos-arm64.zip) を作る
 # 使い方: APP_VERSION=0.1.0 ./scripts/build_app.sh
@@ -25,9 +25,11 @@ info "マップデータを事前生成します"
 "$PYTHON" scripts/prebuild_maps.py build/prebuilt_mapdata
 
 info "アプリのアイコンを作ります"
-# data/app_icon.png (1024x1024) を macOS のアイコンの各サイズに縮めて .icns にまとめる
-ICON_SRC=data/app_icon.png
-[[ -f "$ICON_SRC" ]] || fail "$ICON_SRC がありません"
+# data/app_icon.png に macOS のアイコンの余白を付け (不透明な正方形の絵なら角も丸める)、各サイズに縮めて .icns にまとめる
+[[ -f data/app_icon.png ]] || fail "data/app_icon.png がありません"
+mkdir -p build
+ICON_SRC=build/app_icon_macos.png
+"$PYTHON" app_icon.py data/app_icon.png "$ICON_SRC"
 ICONSET=build/AppIcon.iconset
 rm -rf "$ICONSET"
 mkdir -p "$ICONSET"

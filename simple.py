@@ -28,6 +28,8 @@ import pygame.freetype
 import pygame.gfxdraw
 from pygame.locals import *
 
+import app_icon
+
 from rpg_aquatan_utils.types.expr_descriptions import *
 from rpg_aquatan_utils.types.execution_info import *
 from rpg_aquatan_utils.types.json_data_type import *
@@ -319,8 +321,9 @@ def main():
 
     app_paths.ensure_user_dirs()
     pygame.init()
-    # ウィンドウと Dock のアイコン (開発時に Python のアイコンが出ないようにする。アプリでは Info.plist のアイコンも使われる)
-    pygame.display.set_icon(pygame.image.load(resource_path(os.path.join("data", "app_icon.png"))))
+    # ウィンドウと Dock のアイコン (開発時に Python のアイコンが出ないようにする。アプリでは Info.plist のアイコンも使われる)。
+    # Dock は渡した画像をそのまま描くので、アプリのアイコンと同じく余白を付ける (四隅まで描いた不透明な絵なら角も丸める)
+    pygame.display.set_icon(app_icon.make_app_icon(resource_path(os.path.join("data", "app_icon.png"))))
     SMANAGER = SoundManager()
 
     error_message_list: list[str] = []
