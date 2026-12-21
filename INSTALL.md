@@ -65,6 +65,40 @@ APP_VERSION=0.1.0 ./scripts/build_app.sh
 
 配布するときは、zip を GitHub Releases などに置きます。署名していないため、プレイヤーは初回に「システム設定 > プライバシーとセキュリティ > このまま開く」を操作する必要があります。
 
+## Windows で動かす (Docker のコンテナで Linux 版を動かす)
+
+macOS 以外では、`docker/` の構成で、ゲーム本体・マップ生成部・LLDB サーバの3つを Linux (Debian 13) のコンテナの中で動かします。macOS ではこれまでどおり上の手順で動かし、Docker は使いません。
+
+前提: Docker Desktop (WSL2 バックエンド)。画面を普通のウィンドウとして出すには WSLg (Windows 10 21H2 以降 / Windows 11) が必要です。Docker Desktop は組織の規模によって有料のライセンスが必要になるので、利用条件を確認してください。
+
+```bat
+scripts\run_docker_windows.bat          :: WSLg で表示 (音も出る)
+scripts\run_docker_windows.bat novnc    :: ブラウザで http://localhost:6080/vnc.html を開いて表示 (音なし)
+```
+
+リポジトリのルートで直接実行する場合は次のとおりです (初回はイメージのビルドに数分かかり、イメージは約1.3GB)。
+
+```bash
+docker compose -f docker/compose.yaml run --rm --build wslg
+docker compose -f docker/compose.yaml run --rm --build --service-ports novnc
+```
+
+macOS でも、Windows の実機なしで同じコンテナ (Linux 版) の動作を確かめられます。次のコマンドでコンテナを起動し、準備ができたらブラウザで noVNC の画面を開きます (Docker Desktop の起動が必要。終了は Ctrl+C で、コンテナも止めて消す)。確かめられるのは ARM64 の Linux での動作で、Windows の WSLg による表示と音、x86_64 の LLDB は確かめられません。
+
+```bash
+.venv/bin/python simple.py --docker
+```
+
+- 画面: コンテナの中には画面がないので、`wslg` では Windows の WSLg の表示サーバ (X11/Wayland) と音声サーバ (PulseAudio) のソケットをコンテナに渡し、`novnc` では仮想の画面 (Xvfb、1024×768) をブラウザ (noVNC) で表示します。`novnc` は WSLg が使えない環境や、macOS での動作確認に使います。
+- データ: `mapdata/`、`achievement.json`、`foot_print.csv`、デバッグ対象の作業フォルダ `work/` は、環境変数 `CPD_USER_DATA_DIR` (`/data`) を通じて Docker のボリューム `c-programming-dungeon_cpd-data` に置き、コンテナを消しても残します。ステージのデータは、起動時に `mapdata_for_distribute/` からまだないステージだけをコピーします (`docker/entrypoint.sh`)。
+- 安全のための制限 (`docker/compose.yaml`): ソースは読み取り専用で、書き込めるのはボリュームと tmpfs だけです。root 以外のユーザで動かし、全ての capability を外し、メモリ・CPU・プロセス数に上限を設けています。`wslg` はネットワークを使いません (`novnc` はブラウザに表示するため、この PC の中からだけ開けるポートを出します)。
+- seccomp: Docker の既定の seccomp では、LLDB がアドレスのランダム化を無効にする `personality(ADDR_NO_RANDOMIZE)` が禁止され、プログラムを起動できません (`personality set failed: Operation not permitted`)。`docker/seccomp-lldb.json` は、Docker 27.4.0 の既定の設定 (moby の `profiles/seccomp/default.json`) に、この呼び出しだけを許可する規則を足したものです。
+- Linux 向けの処理 (macOS の動作は変わらない): `parse.py` は macOS の SDK を使わず、pip の libclang にない組み込みのヘッダの場所を `CPD_CLANG_BUILTIN_INCLUDE` で受け取ります。ゲームは gcc に `-fno-builtin` を付けます (付けないと `printf("...\n")` が `puts` に置き換わり、サーバが呼び出しを見つけられない)。サーバは標準出力を glibc の `stdout` として扱い、`scanf@plt` や `__isoc99_scanf` のような関数名もソース上の名前にそろえます。
+- 改行コード: Windows の Git は clone 時に改行を CRLF に変えることがある (`core.autocrlf=true`) ため、`.gitattributes` で `*.sh` と `docker/` を LF、`*.bat` と `*.ps1` を CRLF に固定しています (`entrypoint.sh` が CRLF だとコンテナの起動時に `/bin/sh` が失敗する)。
+- 終了: 終了のキーは Mac の Cmd+W (`KMOD_META`) なので、Windows では効かないことがあります。`wslg` ではウィンドウを閉じ、`novnc` (ウィンドウに閉じるボタンがない) では起動したターミナルで Ctrl+C を押して終了します。
+- macOS の Safari は矢印キーをテンキーの矢印 (`KP_Up` など) として送るので、`novnc` の x11vnc は `-remap` で普通の矢印に置き換えます (`docker/entrypoint.sh`)。置き換えないと、Safari では矢印キーで移動できません。
+- 移動は押し続けているキーで判定するため、操作を自動化するツールなどで一瞬だけキーを送ると、noVNC 越しでは移動しないことがあります (人が押す分には問題ない)。
+
 ## 注意
 
 - 初めてステージに入ったとき、macOS がデバッグ (開発者ツール) の許可を求めることがあります。

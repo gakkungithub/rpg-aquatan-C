@@ -300,11 +300,11 @@ class AST2Flowchart:
         self.line_info_dict: dict[str, LineInfo] = {}
         self.struct_info: dict[str, list[tuple[str, list[int]]]] = {}
         self.macro_pos: dict[tuple[str, int, int], str] = {}
+        # get_var_type_info でメンバを展開している途中の構造体・共用体 (自身へのポインタを持つ型で無限に展開しないため)
+        self.expanding_record_types: set[str] = set()
 
         index = ci.Index.create()
-        # macOS の標準ライブラリパス（CommandLineTools SDK使用時）
-        sdk_path = '/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk'
-        include_path = f'{sdk_path}/usr/include'
+        system_include_args = self.system_include_args()
 
         for c_file in c_files:
             if c_file == "":
@@ -313,8 +313,7 @@ class AST2Flowchart:
             tu = index.parse(
                 c_file,
                 args=[
-                    f'-I{include_path}',         # ヘッダ検索パス
-                    '-isysroot', sdk_path,      # SDKルート
+                    *system_include_args,        # 標準ライブラリのヘッダ検索パス
                     '-std=c11',                  # C11準拠で解析
                     '-ferror-limit=0',           # すべてのエラーを表示
                     '-fno-builtin',
@@ -463,6 +462,18 @@ class AST2Flowchart:
         if key in self.execution_info:
             set_sys_exit_error_msg(f"this nodeID {nodeID} is already registered")
         self.execution_info[key] = execution_info
+
+    @staticmethod
+    def system_include_args() -> list[str]:
+        """libclang に渡す、標準ライブラリのヘッダを探すための引数"""
+        if sys.platform == "darwin":
+            # macOS の標準ライブラリパス（CommandLineTools SDK使用時）
+            sdk_path = '/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk'
+            return [f'-I{sdk_path}/usr/include', '-isysroot', sdk_path]
+        # Linux では /usr/include を既定で探す。pip の libclang には stddef.h などのコンパイラ組み込みのヘッダが
+        # 含まれないので、その場所を環境変数で受け取る (Docker のイメージで設定する)
+        builtin_include = os.environ.get("CPD_CLANG_BUILTIN_INCLUDE")
+        return ['-isystem', builtin_include] if builtin_include else []
 
     def write_ast(self, tu: ci.TranslationUnit):
         for diag in tu.diagnostics:
@@ -853,26 +864,38 @@ class AST2Flowchart:
 
             self.check_cursor_error(decl_cursor)
 
-            # struct = 構造体である場合
-            if decl_cursor.kind == ci.CursorKind.STRUCT_DECL:
-                # 前方宣言のみの不完全型 (例: FILEのメンバのstruct __sFILEX *) はメンバが分からないので、メンバなしとして扱う
-                if decl_cursor.get_definition() is None:
-                    return StructTypeInfo(kind = "struct", type = self.get_type_spelling(var_type), children = {})
+            # 展開の途中で同じ型に戻ってきた場合 (例: Linux の FILE のメンバの struct _IO_FILE *_chain) は、
+            # 前方宣言のみの不完全型と同様にメンバなしとして扱う
+            record_key = self.get_type_spelling(var_type.get_canonical())
+            if record_key in self.expanding_record_types:
+                if decl_cursor.kind == ci.CursorKind.UNION_DECL:
+                    return UnionTypeInfo(kind = "union", type = self.get_type_spelling(var_type), children = {})
+                return StructTypeInfo(kind = "struct", type = self.get_type_spelling(var_type), children = {})
 
-                field_cursor_list = self.get_child_cursor_list(decl_cursor, (1, None))
+            self.expanding_record_types.add(record_key)
+            try:
+                # struct = 構造体である場合
+                if decl_cursor.kind == ci.CursorKind.STRUCT_DECL:
+                    # 前方宣言のみの不完全型 (例: FILEのメンバのstruct __sFILEX *) はメンバが分からないので、メンバなしとして扱う
+                    if decl_cursor.get_definition() is None:
+                        return StructTypeInfo(kind = "struct", type = self.get_type_spelling(var_type), children = {})
 
-                children = self.get_field_type_infos(field_cursor_list)
+                    field_cursor_list = self.get_child_cursor_list(decl_cursor, (1, None))
 
-                return StructTypeInfo(kind = "struct", type = self.get_type_spelling(var_type), children = children)
-            elif decl_cursor.kind == ci.CursorKind.UNION_DECL:
-                field_cursor_list = self.get_child_cursor_list(decl_cursor)
+                    children = self.get_field_type_infos(field_cursor_list)
 
-                children = self.get_field_type_infos(field_cursor_list)
+                    return StructTypeInfo(kind = "struct", type = self.get_type_spelling(var_type), children = children)
+                elif decl_cursor.kind == ci.CursorKind.UNION_DECL:
+                    field_cursor_list = self.get_child_cursor_list(decl_cursor)
 
-                return UnionTypeInfo(kind = "union", type = self.get_type_spelling(var_type), children = children)
-            else:
-                # 構造体・共用体以外のRECORD型について、本ゲームは受け付けない
-                raise NotImplementedError(f"Unsupported RECORD declaration: {self.get_type_spelling(var_type)}")
+                    children = self.get_field_type_infos(field_cursor_list)
+
+                    return UnionTypeInfo(kind = "union", type = self.get_type_spelling(var_type), children = children)
+                else:
+                    # 構造体・共用体以外のRECORD型について、本ゲームは受け付けない
+                    raise NotImplementedError(f"Unsupported RECORD declaration: {self.get_type_spelling(var_type)}")
+            finally:
+                self.expanding_record_types.discard(record_key)
         # enum
         elif var_type.kind == ci.TypeKind.ENUM:
             decl_cursor: ci.Cursor = var_type.get_declaration()

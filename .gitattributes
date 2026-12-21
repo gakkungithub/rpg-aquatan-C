@@ -1,0 +1,7 @@
+# Windows の Git (core.autocrlf=true) で clone しても改行コードが変わらないようにする
+# コンテナ (Linux) で動かすシェルスクリプトと Docker の構成は LF (CRLF だと /bin/sh が失敗する)
+*.sh text eol=lf
+docker/** text eol=lf
+# Windows で動かすスクリプトは CRLF
+*.bat text eol=crlf
+*.ps1 text eol=crlf

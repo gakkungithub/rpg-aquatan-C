@@ -71,9 +71,12 @@ def evaluate_expression_address(frame: lldb.SBFrame, expression: str) -> str:
     return str(hex(result))
 # endregion
 
+# 対象プログラムの標準出力のFILE* (macOSのlibcでは __stdoutp、Linuxのglibcでは stdout という名前の変数)
+STDOUT_STREAM_EXPRESSION = "(void*)__stdoutp" if sys.platform == "darwin" else "(void*)stdout"
+
 def disable_buffering(frame: lldb.SBFrame, stream: str) -> bool:
     """
-    対象プログラムのストリーム (macOSのFILE*) をsetvbufでバッファリングなしにし、出力が即座にファイルへ書かれるようにする
+    対象プログラムのストリーム (FILE*) をsetvbufでバッファリングなしにし、出力が即座にファイルへ書かれるようにする
     失敗した場合はFalseを返す (呼び出し側は毎ステップfflush(0)する方式に切り替える)
     """
     result = evaluate_expression_wrapper(frame, f"(int)setvbuf({stream}, (char*)0, 2, 0)")  # 2 = _IONBF
@@ -278,9 +281,11 @@ BASIC_TYPE_BY_NAME = {
 }
 
 # シンボル名を、ソースコード上の関数名と比較できる形にそろえる
-# (macOSでは "_fopen$DARWIN_EXTSN" や、FORTIFY_SOURCEによる "__strcpy_chk" のような名前で呼ばれることがある)
+# (macOSでは "_fopen$DARWIN_EXTSN" や、FORTIFY_SOURCEによる "__strcpy_chk" のような名前で呼ばれることがある。
+#  Linux (glibc) では "scanf@plt" のようなPLTのスタブや、"__isoc99_scanf" のような名前で呼ばれることがある)
 def normalize_function_symbol_name(symbol_name: str) -> str:
-    name = symbol_name.split("$")[0].lstrip("_")
+    name = symbol_name.split("$")[0].split("@")[0].lstrip("_")
+    name = re.sub(r"^isoc\d+_", "", name)
     return name.removesuffix("_chk")
 
 # 命令が、指定した関数の呼び出し命令かどうかを判定する
@@ -3181,7 +3186,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                     # main の呼び出し元 (start) のフレームも数えるので、1 に固定せず実際のフレーム数にする
                     self.frame_num: int = self.next_frame_num
                     # 毎ステップfflushを式評価で呼ぶと1回数十msかかるので、起動時に標準出力のバッファリングを無効にしておく
-                    if not disable_buffering(self.frame, "(void*)__stdoutp"):
+                    if not disable_buffering(self.frame, STDOUT_STREAM_EXPRESSION):
                         self.use_fflush_every_step()
                     self.get_std_outputs()
 

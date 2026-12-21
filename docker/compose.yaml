@@ -1,0 +1,58 @@
+# 使い方 (リポジトリのルートで実行):
+#   Windows (WSLg で普通のウィンドウとして表示): docker compose -f docker/compose.yaml run --rm --build wslg
+#   どの OS でも (ブラウザで表示):             docker compose -f docker/compose.yaml run --rm --build --service-ports novnc
+#                                              → http://localhost:6080/vnc.html を開く
+# Windows では scripts/run_docker_windows.bat から起動できる。
+name: c-programming-dungeon
+
+x-common: &common
+  build:
+    context: ..
+    dockerfile: docker/Dockerfile
+  image: c-programming-dungeon:latest
+  # 学習者の C プログラムを閉じ込めるための制限
+  read_only: true              # 書き込めるのはボリューム (/data) と tmpfs だけ
+  tmpfs:
+    - /tmp
+    - /home/player:uid=1000,gid=1000
+  cap_drop: [ALL]
+  security_opt:
+    - no-new-privileges:true
+    # Docker の既定の seccomp に、LLDB がアドレスのランダム化を無効にする personality(ADDR_NO_RANDOMIZE) だけを足したもの
+    - seccomp=./seccomp-lldb.json
+  mem_limit: 2g
+  cpus: 2
+  pids_limit: 256
+
+services:
+  # Windows の WSLg (Windows 10 21H2 以降 / Windows 11) の表示サーバと音声サーバを使う。
+  # パスは Docker Desktop (WSL2 バックエンド) のもの
+  wslg:
+    <<: *common
+    profiles: [wslg]
+    network_mode: none         # ゲームとサーバの通信はコンテナの中の localhost だけで足りる
+    environment:
+      DISPLAY: ":0"
+      WAYLAND_DISPLAY: wayland-0
+      XDG_RUNTIME_DIR: /mnt/wslg/runtime-dir
+      PULSE_SERVER: unix:/mnt/wslg/PulseServer
+    volumes:
+      - cpd-data:/data
+      - /run/desktop/mnt/host/wslg/.X11-unix:/tmp/.X11-unix
+      - /run/desktop/mnt/host/wslg:/mnt/wslg
+
+  # 仮想の画面に描いてブラウザで表示する (WSLg が使えない環境、macOS での動作確認用)。音は出さない
+  novnc:
+    <<: *common
+    profiles: [novnc]
+    environment:
+      CPD_DISPLAY_MODE: novnc
+      SDL_AUDIODRIVER: dummy
+    ports:
+      - "127.0.0.1:6080:6080"  # この PC の中からだけ開ける
+    volumes:
+      - cpd-data:/data
+
+volumes:
+  # ステージのデータ・クリア記録 (achievement.json)・foot_print.csv を残す
+  cpd-data:

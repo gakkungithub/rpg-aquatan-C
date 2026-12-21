@@ -1,0 +1,20 @@
+# docker/Dockerfile のビルドに含めないもの (実行時のデータ、macOS 専用のもの、ビルド成果物)
+.git
+.venv
+.vscode
+.mypy_cache
+**/__pycache__
+**/.DS_Store
+.local_env
+build
+dist
+mapdata
+mapdata_for_test
+rawmaps
+achievement.json
+achievement.json.tmp
+score.json
+no_mp_clear.json
+foot_print.csv
+# macOS (Homebrew の llvm) 用の同梱 LLDB。コンテナでは Debian の python3-lldb を使う
+debugger-C/lldb

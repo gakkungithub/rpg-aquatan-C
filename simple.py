@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """RPGあくあたん"""
 from __future__ import annotations
+import argparse
 import codecs
 import os
 import subprocess
@@ -489,10 +490,18 @@ def main():
                     cfcode.append("-u")
                 if ISENGLISH:
                     cfcode.append("-e")
-                result = subprocess.run(cfcode, cwd=resource_path("mapdata_generator"), check=True, capture_output=True, text=True)
+                # 書き込み先を app_paths に合わせる (CPD_USER_DATA_DIR でリポジトリの外に置く場合があるため)
+                generator_env = {**os.environ, "RPG_DATA_DIR": DATA_DIR}
+                result = subprocess.run(cfcode, cwd=resource_path("mapdata_generator"), env=generator_env,
+                                        check=True, capture_output=True, text=True)
                 print(result.stdout)
 
-            subprocess.run(["gcc", "-g", "-o", programpath, cfile])
+            # Linux の gcc は最適化なしでも printf("...\n") を puts に、fprintf(stderr, "...") を fwrite に置き換え、
+            # サーバがソースどおりの関数の呼び出し命令を見つけられなくなるので、組み込み関数として扱わせない
+            gcc_command = ["gcc", "-g", "-o", programpath, cfile]
+            if sys.platform != "darwin":
+                gcc_command.insert(2, "-fno-builtin")
+            subprocess.run(gcc_command)
         except subprocess.CalledProcessError as e:
             # ゲーム側が対応できないコードはステージ画面上に出力する
             error_message = e.stderr.removesuffix('\n')
@@ -7053,5 +7062,19 @@ class SoundManageWindow(Window):
             return "se slider"
         return None
 
+def parse_command_line() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="C Programming Dungeon")
+    parser.add_argument("--docker", action="store_true",
+                        help="run the game in the Linux container of docker/compose.yaml (the same setup as Windows) "
+                             "and show it in the browser (noVNC)")
+    # 配布版のアプリは macOS から認識できない引数を渡されることがあるので、知らない引数は無視する
+    args, _ = parser.parse_known_args()
+    return args
+
+
 if __name__ == "__main__":
+    if parse_command_line().docker and not app_paths.IS_FROZEN:
+        # Windows の実機がなくても Linux 版の動作を確かめられるよう、Docker のコンテナで起動する (このプロセスでは pygame を初期化しない)
+        import docker_launcher
+        sys.exit(docker_launcher.run_in_docker())
     main()
