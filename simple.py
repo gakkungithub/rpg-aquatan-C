@@ -7063,7 +7063,7 @@ class SoundManageWindow(Window):
         return None
 
 def parse_command_line() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="C Programming Dungeon")
+    parser = argparse.ArgumentParser(description="AquaDungeon C")
     parser.add_argument("--docker", action="store_true",
                         help="run the game in the Linux container of docker/compose.yaml (the same setup as Windows) "
                              "and show it in the browser (noVNC)")

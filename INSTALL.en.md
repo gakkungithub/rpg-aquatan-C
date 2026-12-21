@@ -71,6 +71,40 @@ The app differs from development in the following points (see `app_paths.py` and
 To distribute it, put the zip on GitHub Releases or a similar place.
 The app is not signed, so players have to choose "System Settings > Privacy & Security > Open Anyway" the first time.
 
+## Running on Windows (the Linux version in a Docker container)
+
+On systems other than macOS, the game itself, the map generator and the LLDB server all run inside a Linux (Debian 13) container defined in `docker/`. On macOS, run the game with the steps above as before, without Docker.
+
+Requirements: Docker Desktop (WSL2 backend). To show the game as a normal window, WSLg (Windows 10 21H2 or later / Windows 11) is needed. Docker Desktop may require a paid license depending on the size of your organization, so check its terms.
+
+```bat
+scripts\run_docker_windows.bat          :: shown with WSLg (with sound)
+scripts\run_docker_windows.bat novnc    :: shown in the browser at http://localhost:6080/vnc.html (no sound)
+```
+
+To run it directly from the repository root, use the following commands (the first run takes a few minutes to build the image, which is about 1.3GB).
+
+```bash
+docker compose -f docker/compose.yaml run --rm --build wslg
+docker compose -f docker/compose.yaml run --rm --build --service-ports novnc
+```
+
+On macOS, you can also check the same container (the Linux version) without a Windows machine. The following command starts the container and opens the noVNC page in the browser when it is ready (Docker Desktop must be running; press Ctrl+C to quit, which also stops and removes the container). This checks the behavior on ARM64 Linux; the display and sound through WSLg on Windows and LLDB on x86_64 cannot be checked this way.
+
+```bash
+.venv/bin/python simple.py --docker
+```
+
+- Display: the container has no screen of its own. `wslg` passes the sockets of the WSLg display server (X11/Wayland) and sound server (PulseAudio) of Windows into the container, and `novnc` shows a virtual screen (Xvfb, 1024×768) in the browser (noVNC). Use `novnc` where WSLg is not available or to check the game on macOS.
+- Data: `mapdata/`, `achievement.json`, `foot_print.csv` and the debuggee's working folder `work/` are placed in the Docker volume `c-programming-dungeon_cpd-data` through the environment variable `CPD_USER_DATA_DIR` (`/data`), so they remain after the container is removed. At startup, only the stages not yet in the volume are copied from `mapdata_for_distribute/` (`docker/entrypoint.sh`).
+- Restrictions for safety (`docker/compose.yaml`): the source is read-only, and only the volume and tmpfs are writable. The game runs as a non-root user with all capabilities dropped, and memory, CPU and the number of processes are limited. `wslg` uses no network (`novnc` publishes a port that can only be opened from this PC, to show the game in the browser).
+- seccomp: Docker's default seccomp profile forbids `personality(ADDR_NO_RANDOMIZE)`, which LLDB uses to disable address randomization, so programs cannot be launched (`personality set failed: Operation not permitted`). `docker/seccomp-lldb.json` is the default profile of Docker 27.4.0 (moby's `profiles/seccomp/default.json`) with one rule added that allows only this call.
+- Processing for Linux (the behavior on macOS does not change): `parse.py` does not use the macOS SDK and receives the location of the builtin headers, which pip's libclang lacks, from `CPD_CLANG_BUILTIN_INCLUDE`. The game passes `-fno-builtin` to gcc (without it, `printf("...\n")` is replaced with `puts` and the server cannot find the call). The server treats standard output as glibc's `stdout`, and normalizes function names such as `scanf@plt` and `__isoc99_scanf` to the names in the source.
+- Line endings: Git on Windows may convert line endings to CRLF when cloning (`core.autocrlf=true`), so `.gitattributes` fixes `*.sh` and `docker/` to LF and `*.bat` and `*.ps1` to CRLF (if `entrypoint.sh` has CRLF, `/bin/sh` fails when the container starts).
+- Quitting: the key to quit is Cmd+W on a Mac (`KMOD_META`), which may not work on Windows. With `wslg`, close the window; with `novnc` (whose window has no close button), press Ctrl+C in the terminal where you started it.
+- Safari on macOS sends the arrow keys as keypad arrows (`KP_Up` and so on), so x11vnc in `novnc` replaces them with normal arrows using `-remap` (`docker/entrypoint.sh`). Without this, the arrow keys do not move the player in Safari.
+- Movement is judged from the keys held down, so keys sent only for an instant, for example by automation tools, may not move the player through noVNC (keys pressed by a person work fine).
+
 ## Notes
 
 - When you enter a stage for the first time, macOS may ask for permission to debug (developer tools).
