@@ -1123,7 +1123,7 @@ class BitMapGenerator:
                 self.create_room(to_nodeID, crnt_room_nodeID)
 
                 func_reference_group = FuncReferenceGroup(
-                    name = f"{"condition" if self.is_english else "条件"}{self.map_info.execution_info[to_nodeID]["true_condition_index"] + 1}",
+                    name = f"{'condition' if self.is_english else '条件'}{self.map_info.execution_info[to_nodeID]['true_condition_index'] + 1}",
                     func = expr_node_info["funcs"]
                 ) if len(expr_node_info["funcs"]) else None
 
@@ -1203,9 +1203,9 @@ class BitMapGenerator:
                         to_nodeID,
                         condition_comment_window_info = self.create_comment_window_info(
                             detail = [
-                                [f"{self.get_node_label(nodeID)}", f"of line {expr_node_info["line"]} is false"]
+                                [f"{self.get_node_label(nodeID)}", f"of line {expr_node_info['line']} is false"]
                                 if self.is_english else
-                                [f"{expr_node_info["line"]}行目の{self.get_node_label(nodeID)}文の", "が偽"]
+                                [f"{expr_node_info['line']}行目の{self.get_node_label(nodeID)}文の", "が偽"]
                             ],
                             hover = [expr_node_info["comments"]],
                             func_reference_group=func_reference_group,
@@ -1235,7 +1235,7 @@ class BitMapGenerator:
                 crnt_room_nodeID = nodeID
 
                 func_reference_group = FuncReferenceGroup(
-                    name = f"do while condition line of {expr_node_info["line"]}" if self.is_english else f"{expr_node_info["line"]}行目のdo while条件",
+                    name = f"do while condition line of {expr_node_info['line']}" if self.is_english else f"{expr_node_info['line']}行目のdo while条件",
                     func = expr_node_info["funcs"]
                 ) if len(expr_node_info["funcs"]) else None
 
@@ -1255,9 +1255,9 @@ class BitMapGenerator:
                             to_nodeID,
                             self.create_comment_window_info(
                                 detail = [
-                                    ["do while", f"of line {expr_node_info["line"]} is true"]
+                                    ["do while", f"of line {expr_node_info['line']} is true"]
                                     if self.is_english else
-                                    [f"{expr_node_info["line"]}行目のdo while文の", "が真"]
+                                    [f"{expr_node_info['line']}行目のdo while文の", "が真"]
                                 ],
                                 hover = [expr_node_info["comments"]],
                                 func_reference_group = func_reference_group,
@@ -1270,9 +1270,9 @@ class BitMapGenerator:
                             to_nodeID,
                             self.create_comment_window_info(
                                 detail = [
-                                    ["do while", f"of line {expr_node_info["line"]} is false"]
+                                    ["do while", f"of line {expr_node_info['line']} is false"]
                                     if self.is_english else
-                                    [f"{expr_node_info["line"]}行目のdo while文の", "が偽"]
+                                    [f"{expr_node_info['line']}行目のdo while文の", "が偽"]
                                 ],
                                 hover = [expr_node_info["comments"]],
                                 func_reference_group = func_reference_group,
@@ -1305,7 +1305,7 @@ class BitMapGenerator:
                 )
 
                 func_reference_group = FuncReferenceGroup(
-                    name = f"switch condition line of {switch_expr_node_info["line"]}" if self.is_english else f"{switch_expr_node_info["line"]}行目のswitch条件",
+                    name = f"switch condition line of {switch_expr_node_info['line']}" if self.is_english else f"{switch_expr_node_info['line']}行目のswitch条件",
                     func = switch_expr_node_info["funcs"]
                 ) if len(switch_expr_node_info["funcs"]) else None
 
@@ -1371,18 +1371,18 @@ class BitMapGenerator:
                         set_sys_exit_error_msg("true case index does not match the order of case label groups")
 
                     condition_detail_list = [
-                        [f"switch condition of line {switch_expr_node_info["line"]}", "matches"]
+                        [f"switch condition of line {switch_expr_node_info['line']}", "matches"]
                         if self.is_english else
-                        [f"{switch_expr_node_info["line"]}行目のswitch文の", "が"]
+                        [f"{switch_expr_node_info['line']}行目のswitch文の", "が"]
                     ]
 
                     final_case_index = len(case_expr_node_info_list) - 1
 
                     for i, case_expr_node_info in enumerate(case_expr_node_info_list):
                         condition_detail = [
-                            f"case of line {case_expr_node_info["line"]}"
+                            f"case of line {case_expr_node_info['line']}"
                             if self.is_english else
-                            f"{case_expr_node_info["line"]}行のcase"
+                            f"{case_expr_node_info['line']}行のcase"
                         ]
                         condition_detail.append(
                             ("" if self.is_english else "に合致する")
@@ -1441,9 +1441,9 @@ class BitMapGenerator:
                         crnt_room_nodeID,
                         end_nodeID,
                         self.create_comment_window_info(
-                            detail = [["switch condition", f"of line {switch_expr_node_info["line"]} is not true for any cases"]]
+                            detail = [["switch condition", f"of line {switch_expr_node_info['line']} is not true for any cases"]]
                             if self.is_english else
-                            [[f"{switch_expr_node_info["line"]}行目のswitch文条件の", "がいずれのcaseにも該当しない"]],
+                            [[f"{switch_expr_node_info['line']}行目のswitch文条件の", "がいずれのcaseにも該当しない"]],
                             hover = [switch_expr_node_info["comments"]],
                             func_reference_group=func_reference_group,
                         ),
@@ -1525,7 +1525,7 @@ class BitMapGenerator:
                 set_sys_exit_error_msg(f"wrong number or type nodes are connected from a {condition_type} condition node")
 
             func_reference_group = FuncReferenceGroup(
-                name = f"{condition_type} condition line of {expr_node_info["line"]}" if self.is_english else f"{expr_node_info["line"]}行目の{condition_type}条件",
+                name = f"{condition_type} condition line of {expr_node_info['line']}" if self.is_english else f"{expr_node_info['line']}行目の{condition_type}条件",
                 func = expr_node_info["funcs"]
             ) if len(expr_node_info["funcs"]) else None
 
@@ -1546,9 +1546,9 @@ class BitMapGenerator:
                     nodeID,
                     to_nodeID,
                     self.create_comment_window_info(
-                        detail = [[condition_type, f"of line {expr_node_info["line"]} is {"true" if is_true else "false"}"]]
+                        detail = [[condition_type, f"of line {expr_node_info['line']} is {'true' if is_true else 'false'}"]]
                         if self.is_english else
-                        [[f"{expr_node_info["line"]}行目の{condition_type}文の", f"が{"真" if is_true else "偽"}"]],
+                        [[f"{expr_node_info['line']}行目の{condition_type}文の", f"が{'真' if is_true else '偽'}"]],
                         hover = [expr_node_info["comments"]],
                         func_reference_group = func_reference_group,
                     )
@@ -1588,7 +1588,7 @@ class BitMapGenerator:
                     [[f"{loop_back_line}行目の", "を実行して"]],
                     hover = [change_expr_node_info["comments"]],
                     func_reference_group = FuncReferenceGroup(
-                        name = f"update expression of for statement line of {change_expr_node_info["line"]}" if self.is_english else f"{change_expr_node_info["line"]}行目のfor文の更新式",
+                        name = f"update expression of for statement line of {change_expr_node_info['line']}" if self.is_english else f"{change_expr_node_info['line']}行目のfor文の更新式",
                         func = change_expr_node_info["funcs"]
                     ) if len(change_expr_node_info["funcs"]) else None
                 )
@@ -1628,20 +1628,20 @@ class BitMapGenerator:
                 nodeID,
                 self.create_comment_window_info(
                     detail = [
-                        [f"end function {self.func_name} at line {expr_node_info["line"]} and go back to the caller"]
+                        [f"end function {self.func_name} at line {expr_node_info['line']} and go back to the caller"]
                         if self.is_english else
-                        [f"{expr_node_info["line"]}行目で関数{self.func_name}を終了し、呼び出し元に戻ります"]
+                        [f"{expr_node_info['line']}行目で関数{self.func_name}を終了し、呼び出し元に戻ります"]
                     ]
                 ) if is_void else
                 self.create_comment_window_info(
                     detail = [
-                        ["get a return value of", f"line {expr_node_info["line"]}"]
+                        ["get a return value of", f"line {expr_node_info['line']}"]
                         if self.is_english else
-                        [f"{expr_node_info["line"]}行目の", "の値を戻り値として取得します"]
+                        [f"{expr_node_info['line']}行目の", "の値を戻り値として取得します"]
                     ],
                     hover = [expr_node_info["comments"]],
                     func_reference_group = FuncReferenceGroup(
-                        name = f"return statement line of {expr_node_info["line"]}" if self.is_english else f"{expr_node_info["line"]}行目のreturn文",
+                        name = f"return statement line of {expr_node_info['line']}" if self.is_english else f"{expr_node_info['line']}行目のreturn文",
                         func = expr_node_info["funcs"]
                     ) if len(expr_node_info["funcs"]) else None
                 ),
@@ -1697,12 +1697,12 @@ class BitMapGenerator:
                 )
 
                 comment_window_info = self.create_comment_window_info(
-                    detail = [["if next is initializer of for statement", f"in line {initializer_expr_node_info["line"]}"]]
+                    detail = [["if next is initializer of for statement", f"in line {initializer_expr_node_info['line']}"]]
                     if self.is_english else
-                    [[f"次が{initializer_expr_node_info["line"]}行目のfor文の初期化処理", "なら"]],
+                    [[f"次が{initializer_expr_node_info['line']}行目のfor文の初期化処理", "なら"]],
                     hover = [initializer_expr_node_info["comments"]],
                     func_reference_group = FuncReferenceGroup(
-                        name = f"initializer for statement line of {initializer_expr_node_info["line"]}" if self.is_english else f"{initializer_expr_node_info["line"]}行目のfor文の初期化",
+                        name = f"initializer for statement line of {initializer_expr_node_info['line']}" if self.is_english else f"{initializer_expr_node_info['line']}行目のfor文の初期化",
                         func = initializer_expr_node_info["funcs"]
                     ) if len(initializer_expr_node_info["funcs"]) else None
                 )

@@ -2356,7 +2356,7 @@ class Player(Character):
                     self.remove_all_itemvalue_comment()
                     # 戻り値の計算式の副作用で値が変わった、呼び出し元の変数のコメントを登録し直す
                     self.set_itemvalue_comments(received_event.get("vars_w_value_changed", []))
-                    self.add_log(f"Came back to function \"{move["func"]}\" from function \"{chara.func}\"" if ISENGLISH else f"関数「{chara.func}」 から 関数「{move["func"]}」に帰還")
+                    self.add_log(f"Came back to function \"{move['func']}\" from function \"{chara.func}\"" if ISENGLISH else f"関数「{chara.func}」 から 関数「{move['func']}」に帰還")
 
                     self.update_item_values(received_event["items"])
 
@@ -3455,7 +3455,7 @@ class MessageWindow(Window):
         self.sender.send_event(Game2DebuggerEvent(skip = False, func_warp = PLAYER.checking_func[-1][1]))
         skip_result = self.sender.receive_json()
         next_func = skip_result["next_func"]
-        PLAYER.add_log(f"Moved to function \"{next_func["name"]}\"" if ISENGLISH else f"関数 「{next_func["name"]}」 に遷移")
+        PLAYER.add_log(f"Moved to function \"{next_func['name']}\"" if ISENGLISH else f"関数 「{next_func['name']}」 に遷移")
         PLAYER.add_local_item_layer(items_from(next_func["items"]))
         if message is None:
             self.set(skip_result['message'])
@@ -4601,10 +4601,10 @@ class CodeElementWindow(Window):
             for index_part in expr_part["indexes"]:
                 if "expr_id" in index_part:
                     # expr_id
-                    reference_str_base.append(f"[{expr_str_to_show_by_id[index_part["expr_id"]]}]")
+                    reference_str_base.append(f"[{expr_str_to_show_by_id[index_part['expr_id']]}]")
                 elif "text" in index_part:
                     # text
-                    reference_str_base.append(f"[{index_part["text"]}]")
+                    reference_str_base.append(f"[{index_part['text']}]")
                 else:
                     # reference
                     reference_str_base.append(f"[{self.get_reference_hover_comment(index_part, expr_str_to_show_by_id)}]")
@@ -4627,9 +4627,9 @@ class CodeElementWindow(Window):
             for index_part in expr_part["indexes"]:
                 if "expr_id" in index_part:
                     # expr_id
-                    reference_index_base_list.append(f"[{hover_comment_list[index_part["expr_id"]]["expr"]}]")
+                    reference_index_base_list.append(f"[{hover_comment_list[index_part['expr_id']]['expr']}]")
                 else:
-                    reference_index_base_list.append(f"[{index_part["text"]}]")
+                    reference_index_base_list.append(f"[{index_part['text']}]")
 
             reference_top = self.get_reference_expr_comments(expr_part["parent"], hover_comment_list)
             reference = ''.join([reference_top, *reference_index_base_list])
@@ -4646,9 +4646,9 @@ class CodeElementWindow(Window):
             for line, condition in comment["execution_condition"].items():
                 condition_str = hover_comment_list[int(line)]["expr"]
                 condition_description_list.append(
-                    f"{condition_str} is {"True" if condition else "False"}"
+                    f"{condition_str} is {'True' if condition else 'False'}"
                     if ISENGLISH else
-                    f"{condition_str}が{"真" if condition else "偽"}"
+                    f"{condition_str}が{'真' if condition else '偽'}"
                 )
 
             if "func_name" in expr_description:
@@ -4660,7 +4660,7 @@ class CodeElementWindow(Window):
                     for arg_expr_part in expr_description["expr"]
                 ]
 
-                expr_str = f"{expr_description["func_name"]}({", ".join(arg_list)})"
+                expr_str = f"{expr_description['func_name']}({', '.join(arg_list)})"
 
                 if expr_description["is_custom"]:
                     description_str = expr_str
@@ -4685,13 +4685,13 @@ class CodeElementWindow(Window):
                     elif "operator" in expr_part:
                         if "is_front_operator" in expr_part:
                             if expr_part["is_front_operator"]:
-                                str_to_show_list.append(f"{expr_part["operator"]}{hover_comment_list[expr_part["operand_id"]]["expr"]}")
+                                str_to_show_list.append(f"{expr_part['operator']}{hover_comment_list[expr_part['operand_id']]['expr']}")
                             else:
-                                str_to_show_list.append(f"{hover_comment_list[expr_part["operand_id"]]["expr"]}{expr_part["operator"]}")
+                                str_to_show_list.append(f"{hover_comment_list[expr_part['operand_id']]['expr']}{expr_part['operator']}")
                         else:
-                            str_to_show_list.append(f"{hover_comment_list[expr_part["left_operand_id"]]["expr"]} {expr_part["operator"]} {hover_comment_list[expr_part["right_operand_id"]]["expr"]}")
+                            str_to_show_list.append(f"{hover_comment_list[expr_part['left_operand_id']]['expr']} {expr_part['operator']} {hover_comment_list[expr_part['right_operand_id']]['expr']}")
                     elif "addr_operator" in expr_part:
-                        str_to_show_list.append(f"{expr_part["addr_operator"]}{hover_comment_list[expr_part["operand_id"]]["expr"]}")
+                        str_to_show_list.append(f"{expr_part['addr_operator']}{hover_comment_list[expr_part['operand_id']]['expr']}")
                     else: # expr_id
                         str_to_show_list.append(hover_comment_list[expr_part["expr_id"]]["expr"])
 
@@ -4726,9 +4726,9 @@ class CodeElementWindow(Window):
 
             expr = expr_str
             description_explanation_part = (
-                f"if {", ".join(condition_description_list)}, this part is executed"
+                f"if {', '.join(condition_description_list)}, this part is executed"
                 if ISENGLISH else
-                f"もし、{", ".join(condition_description_list)}ならこの部分は実行されます"
+                f"もし、{', '.join(condition_description_list)}ならこの部分は実行されます"
             ) if len(condition_description_list) else description_str
 
             if description_explanation_part == expr:

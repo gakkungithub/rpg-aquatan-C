@@ -1068,9 +1068,9 @@ class AST2Flowchart:
                             TextPart
                             (
                                 text =
-                                f"Dim. 1 index (number of elements) was automatically set {type_info_for_array["size"]}"
+                                f"Dim. 1 index (number of elements) was automatically set {type_info_for_array['size']}"
                                 if self.is_english else
-                                f"第1次元の添字 (要素数 )は {type_info_for_array["size"]} に自動的に設定されました"
+                                f"第1次元の添字 (要素数 )は {type_info_for_array['size']} に自動的に設定されました"
                             )
                         ],
                         expr = [],
@@ -1802,9 +1802,9 @@ class AST2Flowchart:
                     func_name = func_name,
                     is_custom = False,
                     description =
-                        [TextPart(text = f"input awaited... format is {var_info_for_func["format"]}")]
+                        [TextPart(text = f"input awaited... format is {var_info_for_func['format']}")]
                         if self.is_english else
-                        [TextPart(text = f"入力待ちです、、、 フォーマットは {var_info_for_func["format"]} です")],
+                        [TextPart(text = f"入力待ちです、、、 フォーマットは {var_info_for_func['format']} です")],
                     expr = arg_expr_description_list
                 )
 
@@ -1819,9 +1819,9 @@ class AST2Flowchart:
                     func_name=func_name,
                     is_custom=False,
                     description =
-                        [TextPart(text = f"open file \"{var_info_for_func["filename"]}\"")]
+                        [TextPart(text = f"open file \"{var_info_for_func['filename']}\"")]
                         if self.is_english else
-                        [TextPart(text = f"ファイル「{var_info_for_func["filename"]}」を開きます")],
+                        [TextPart(text = f"ファイル「{var_info_for_func['filename']}」を開きます")],
                     expr = arg_expr_description_list
                 )
             elif func_name == "fclose":
@@ -1848,9 +1848,9 @@ class AST2Flowchart:
                     func_name=func_name,
                     is_custom=False,
                     description =
-                        [TextPart(text = f"reserve memory in size of {var_info_for_func["size"]}")]
+                        [TextPart(text = f"reserve memory in size of {var_info_for_func['size']}")]
                         if self.is_english else
-                        [TextPart(text = f"{var_info_for_func["size"]}が示すサイズ分のメモリを確保します")],
+                        [TextPart(text = f"{var_info_for_func['size']}が示すサイズ分のメモリを確保します")],
                     expr = arg_expr_description_list
                 )
             elif func_name == "realloc":
@@ -1865,9 +1865,9 @@ class AST2Flowchart:
                     func_name=func_name,
                     is_custom=False,
                     description =
-                        [TextPart(text = f"reserve size {var_info_for_func["size"]} memory began with address"), var_info_for_func["source_address"]]
+                        [TextPart(text = f"reserve size {var_info_for_func['size']} memory began with address"), var_info_for_func["source_address"]]
                         if self.is_english else
-                        [var_info_for_func["source_address"], TextPart(text = f"のアドレスを先頭にもつ、{var_info_for_func["size"]}が示すメモリを確保します")],
+                        [var_info_for_func["source_address"], TextPart(text = f"のアドレスを先頭にもつ、{var_info_for_func['size']}が示すメモリを確保します")],
                     expr = arg_expr_description_list
                 )
             elif func_name == "free":
