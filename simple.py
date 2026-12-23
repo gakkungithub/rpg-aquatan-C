@@ -315,6 +315,24 @@ def wheel_scroll_amount(event: pygame.event.Event) -> tuple[int, int]:
     return round(-event.precise_x * WHEEL_SCROLL_PIXELS), round(event.precise_y * WHEEL_SCROLL_PIXELS)
 
 
+def ensure_mixer():
+    """音声の出力先につながらないときは、警告を出して音なしで続ける
+
+    pygame.init() は音声の初期化に失敗しても例外を出さず、後の pygame.mixer.Sound で落ちるため
+    (Windows の WSLg では、2回目以降の起動で音声サーバにつながらないことがある)。
+    """
+    if pygame.mixer.get_init() is not None:
+        return
+    try:
+        pygame.mixer.init()
+        return
+    except pygame.error as e:
+        print(f"音声を使えないため、音なしで続けます: {e}")
+        print(f"Audio is not available. Continuing without sound: {e}", flush=True)
+    os.environ["SDL_AUDIODRIVER"] = "dummy"
+    pygame.mixer.init()
+
+
 def main():
     """Main"""
     global MSGWND, PLAYER, DIMWND, STATUSWND, ITEMWND, ISENGLISH, SMANAGER, cmd, INPUT_MODE, GAME_LEVEL
@@ -322,6 +340,7 @@ def main():
 
     app_paths.ensure_user_dirs()
     pygame.init()
+    ensure_mixer()
     # ウィンドウと Dock のアイコン (開発時に Python のアイコンが出ないようにする。アプリでは Info.plist のアイコンも使われる)。
     # Dock は渡した画像をそのまま描くので、アプリのアイコンと同じく余白を付ける (四隅まで描いた不透明な絵なら角も丸める)
     pygame.display.set_icon(app_icon.make_app_icon(resource_path(os.path.join("data", "app_icon.png"))))
@@ -2810,6 +2829,28 @@ class Player(Character):
             self.damage_label = ""
 
 
+class CachedFont(pygame.freetype.Font):
+    """同じ文字列・色・大きさの描画結果を使い回すフォント (ウィンドウは毎フレーム同じ文字を描き直すため)
+
+    返す Surface は共有しているので、呼び出し側で書き換えないこと。
+    """
+    MAX_CACHE_SIZE = 2000  # 超えたら全て捨てて作り直す
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.render_cache: dict[tuple, tuple[pygame.Surface, pygame.Rect]] = {}
+
+    def render(self, text: str, fgcolor: pygame.Color | tuple[int, ...], size: float = 0) -> tuple[pygame.Surface, pygame.Rect]:
+        # pygame.Color は辞書のキーにできないので tuple にする
+        key = (text, tuple(fgcolor), size or self.size)
+        if (cached := self.render_cache.get(key)) is None:
+            if len(self.render_cache) >= self.MAX_CACHE_SIZE:
+                self.render_cache.clear()
+            cached = self.render_cache[key] = super().render(text, fgcolor, size=size)
+        surface, rect = cached
+        return surface, rect.copy()
+
+
 class Window:
     """ウィンドウの基本クラス"""
     EDGE_WIDTH = 4  # 白枠の幅
@@ -2821,7 +2862,7 @@ class Window:
         self.x = rect[0]
         self.y = rect[1]
 
-        self.font = pygame.freetype.Font(resource_path(FONT_DIR + FONT_NAME), font_size)
+        self.font = CachedFont(resource_path(FONT_DIR + FONT_NAME), font_size)
         self.font_size = font_size
 
         self.surface = pygame.Surface((self.width, self.height), pygame.SRCALPHA)
@@ -6449,6 +6490,10 @@ class MiniMapWindow(Window, Map):
 
         self.tile_num = max(self.row, self.col) if self.row <= 60 and self.col <= 60 else 60
         self.tile_size = MIN_MAP_SIZE / self.tile_num
+        # 床の1マスの画像。毎フレーム、マスごとに縮小すると重いので、先に1度だけ作る
+        scaled_size = int(self.tile_size) + 1  # 1px拡大
+        self.floor_image = pygame.transform.smoothscale(self.images[426], (scaled_size, scaled_size))
+        self.floor_image.set_alpha(128)
         self.offset_x = min(self.x - PLAYER.x * MIN_MAP_SIZE // self.tile_num + MIN_MAP_SIZE // 2, self.x)
         self.offset_y = min(self.y - PLAYER.y * MIN_MAP_SIZE // self.tile_num + MIN_MAP_SIZE // 2, self.y)
         self.radius = MIN_MAP_SIZE // (self.tile_num+1)
@@ -6481,10 +6526,7 @@ class MiniMapWindow(Window, Map):
                 tile = self.map[y][x]
                 if tile not in [390, 43, 402, 31]:
                     continue
-                scaled_size = int(self.tile_size) + 1  # 1px拡大
-                image = pygame.transform.smoothscale(self.images[426], (scaled_size, scaled_size))
-                image.set_alpha(128)
-                screen.blit(image, (int(x * self.tile_size + self.offset_x), int(y * self.tile_size + self.offset_y)))
+                screen.blit(self.floor_image, (int(x * self.tile_size + self.offset_x), int(y * self.tile_size + self.offset_y)))
 
         # ヒントの輪と矢印は、隣接したときにプレイヤーなどの点を隠さないように点より先に描く
         if (hint_target := PLAYER.nearest_hint_target()) is not None:
