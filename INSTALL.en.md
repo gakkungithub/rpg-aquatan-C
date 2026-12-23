@@ -1,14 +1,17 @@
-# Setting up the development environment (macOS)
+# Setup (macOS / Windows)
 
 [日本語](INSTALL.md) | English
 
-## Requirements
+- macOS: "Requirements (macOS)" and "Steps (macOS)" below
+- Windows: [Running on Windows (Docker)](#running-on-windows-docker)
+
+## Requirements (macOS)
 
 - A Mac with Apple Silicon
 - Xcode Command Line Tools: `xcode-select --install` (needed to compile C programs and for LLDB's debugserver)
 - [Homebrew](https://brew.sh/)
 
-## Steps
+## Steps (macOS)
 
 ```bash
 git clone git@github.com:gakkungithub/rpg-aquatan-C.git
@@ -71,39 +74,99 @@ The app differs from development in the following points (see `app_paths.py` and
 To distribute it, put the zip on GitHub Releases or a similar place.
 The app is not signed, so players have to choose "System Settings > Privacy & Security > Open Anyway" the first time.
 
-## Running on Windows (the Linux version in a Docker container)
+## Running on Windows (Docker)
 
-On systems other than macOS, the game itself, the map generator and the LLDB server all run inside a Linux (Debian 13) container defined in `docker/`. On macOS, run the game with the steps above as before, without Docker.
+On Windows, the game itself, the map generator and the LLDB server all run inside a Linux (Debian 13) Docker container. You do not need to install Python, gcc and so on in Windows. Running `python simple.py` directly on Windows does not work.
 
-Requirements: Docker Desktop (WSL2 backend). To show the game as a normal window, WSLg (Windows 10 21H2 or later / Windows 11) is needed. Docker Desktop may require a paid license depending on the size of your organization, so check its terms.
+Starting the game, including the second and later starts, has been checked on Windows 11 23H2 (x86_64).
 
-```bat
-scripts\run_docker_windows.bat          :: shown with WSLg (with sound)
-scripts\run_docker_windows.bat novnc    :: shown in the browser at http://localhost:6080/vnc.html (no sound)
+### Requirements
+
+- Windows 11, or Windows 10 21H2 or later (needed for WSLg, which shows the game as a normal window)
+- WSL2: if it is not installed, run `wsl --install --no-distribution` in PowerShell opened as administrator, and restart
+- [Docker Desktop](https://www.docker.com/products/docker-desktop/) (WSL2 backend): it may require a paid license depending on the size of your organization, so check its terms
+- [Git for Windows](https://git-scm.com/)
+- Free disk space: the image alone is about 1.3GB. The build cache also takes space, so leave some room
+
+### First run
+
+1. Start Docker Desktop and wait until the bottom left shows "Engine running".
+2. In PowerShell, clone the repository and start the game at its root. The first run takes several minutes or more to build the image.
+
+```powershell
+git clone https://github.com/gakkungithub/rpg-aquatan-C.git
+cd rpg-aquatan-C
+.\scripts\run_docker_windows.bat
 ```
 
-To run it directly from the repository root, use the following commands (the first run takes a few minutes to build the image, which is about 1.3GB).
+### Starting, updating and quitting
+
+| To do | How |
+|---|---|
+| Start (normal window, with sound) | `.\scripts\run_docker_windows.bat` (you can also double-click it in Explorer) |
+| Start (browser, no sound) | Run `.\scripts\run_docker_windows.bat novnc` and open http://localhost:6080/vnc.html. For when WSLg is not available |
+| Update | Run `git pull`, then start as usual (only the changed parts of the image are rebuilt) |
+| Quit the game | Close the window. For the browser version, press Ctrl+C in the PowerShell where you started it (the quit key Cmd+W is for Mac and may not work on Windows) |
+| Quit Docker (to free memory) | Right-click the whale icon at the bottom right of the taskbar, choose "Quit Docker Desktop", and run `wsl --shutdown` after the icon disappears |
+
+### Where records are kept
+
+Clear records (`achievement.json`), `foot_print.csv` and the stage data remain in the Docker volume `c-programming-dungeon_cpd-data`. **If you delete this volume, for example on the Volumes page of Docker Desktop, the records cannot be recovered.** The stage data is created again at the next start.
+
+### Troubleshooting
+
+| Symptom | Cause and what to do |
+|---|---|
+| An error at the line `docker info *> $null`, or `Internal Server Error for API route` | The Docker engine is not running. Start Docker Desktop, wait for "Engine running", and run it again |
+| Docker Desktop stays at "Starting the Docker Engine..." or "Engine stopped" | Restart Windows. If that does not help, update Docker Desktop and run `wsl --update`. It may not proceed while Windows Update is working, so wait for it to finish, or pause it and restart (be sure to resume it later) |
+| `Audio is not available` is shown and there is no sound | The game could not connect to the sound server and continues without sound. Quitting Docker Desktop, running `wsl --shutdown` and starting again may restore it |
+| `f-string: unmatched '['` | The game is being run directly with Python on Windows. Start it with `run_docker_windows.bat` |
+| The whole PC is slow, not only the game | See "When the whole PC is slow" below |
+| `VmmemWSL` remains or grows again after `wsl --shutdown` | Docker Desktop or another app has started WSL again. Quit Docker Desktop first. WSL stops by itself some time after nothing uses it. `wslservice.exe` is a waiting service, and it is normal that it remains |
+| `docker-scout` uses memory | It is a Docker feature that checks images for vulnerabilities, and this game does not need it. You can end it in Task Manager |
+
+#### When the whole PC is slow
+
+Even if the CPU usage looks normal, the CPU may be running at a reduced speed. Measure for about 20 to 30 seconds with the following command while doing something that feels slow (it only reads values and changes no settings).
+
+```powershell
+1..20 | ForEach-Object { $o = Get-CimInstance Win32_OperatingSystem; $d = Get-CimInstance Win32_PerfFormattedData_PerfDisk_PhysicalDisk -Filter "Name='_Total'"; $c = Get-CimInstance Win32_PerfFormattedData_Counters_ProcessorInformation -Filter "Name='_Total'"; [pscustomobject]@{ TotalGB = [math]::Round($o.TotalVisibleMemorySize/1MB,1); FreeGB = [math]::Round($o.FreePhysicalMemory/1MB,1); DiskBusy = 100 - $d.PercentIdleTime; CpuUse = $c.PercentProcessorTime; CpuSpeed = $c.PercentProcessorPerformance }; Start-Sleep 1 } | Format-Table
+```
+
+| Column | Suspicious value | Cause and what to do |
+|---|---|---|
+| `CpuSpeed` (100 is the base speed) | Stays below 50 while `CpuUse` is high | The CPU speed is being limited. Connect the genuine charger, and if that does not help, force a restart. If it keeps happening, have the battery and the PC checked |
+| `FreeGB` | Below 1 | Not enough memory. Close other apps |
+| `DiskBusy` | Stays near 100 | Waiting for the disk. Wait for Windows Update or the antivirus scan to finish |
+
+It is normal for `CpuSpeed` to vary between about 70 and 140. On a Surface that had not been used for about two years, it had dropped to 12 on average, and both the game and Windows were very slow. A forced restart (shut down, disconnect the charger, and hold the power button for about 20 seconds until the logo appears) brought it back to around 80, and the game became light too. How to force a restart depends on the model.
+
+### How it works (for developers)
+
+`scripts/run_docker_windows.bat` calls `run_docker_windows.ps1`, which starts the service `wslg` or `novnc` of `docker/compose.yaml`. To run it directly from the repository root, use the following commands.
 
 ```bash
 docker compose -f docker/compose.yaml run --rm --build wslg
 docker compose -f docker/compose.yaml run --rm --build --service-ports novnc
 ```
 
-On macOS, you can also check the same container (the Linux version) without a Windows machine. The following command starts the container and opens the noVNC page in the browser when it is ready (Docker Desktop must be running; press Ctrl+C to quit, which also stops and removes the container). This checks the behavior on ARM64 Linux; the display and sound through WSLg on Windows and LLDB on x86_64 cannot be checked this way.
-
-```bash
-.venv/bin/python simple.py --docker
-```
-
 - Display: the container has no screen of its own. `wslg` passes the sockets of the WSLg display server (X11/Wayland) and sound server (PulseAudio) of Windows into the container, and `novnc` shows a virtual screen (Xvfb, 1024×768) in the browser (noVNC). Use `novnc` where WSLg is not available or to check the game on macOS.
 - Data: `mapdata/`, `achievement.json`, `foot_print.csv` and the debuggee's working folder `work/` are placed in the Docker volume `c-programming-dungeon_cpd-data` through the environment variable `CPD_USER_DATA_DIR` (`/data`), so they remain after the container is removed. At startup, only the stages not yet in the volume are copied from `mapdata_for_distribute/` (`docker/entrypoint.sh`).
+- Sound: when the game cannot connect to the sound server, it shows a warning and continues without sound (`ensure_mixer` in `simple.py`). With WSLg, the connection sometimes failed from the second start (the cause is unknown).
 - Restrictions for safety (`docker/compose.yaml`): the source is read-only, and only the volume and tmpfs are writable. The game runs as a non-root user with all capabilities dropped, and memory, CPU and the number of processes are limited. `wslg` uses no network (`novnc` publishes a port that can only be opened from this PC, to show the game in the browser).
 - seccomp: Docker's default seccomp profile forbids `personality(ADDR_NO_RANDOMIZE)`, which LLDB uses to disable address randomization, so programs cannot be launched (`personality set failed: Operation not permitted`). `docker/seccomp-lldb.json` is the default profile of Docker 27.4.0 (moby's `profiles/seccomp/default.json`) with one rule added that allows only this call.
 - Processing for Linux (the behavior on macOS does not change): `parse.py` does not use the macOS SDK and receives the location of the builtin headers, which pip's libclang lacks, from `CPD_CLANG_BUILTIN_INCLUDE`. The game passes `-fno-builtin` to gcc (without it, `printf("...\n")` is replaced with `puts` and the server cannot find the call). The server treats standard output as glibc's `stdout`, and normalizes function names such as `scanf@plt` and `__isoc99_scanf` to the names in the source.
 - Line endings: Git on Windows may convert line endings to CRLF when cloning (`core.autocrlf=true`), so `.gitattributes` fixes `*.sh` and `docker/` to LF and `*.bat` and `*.ps1` to CRLF (if `entrypoint.sh` has CRLF, `/bin/sh` fails when the container starts).
-- Quitting: the key to quit is Cmd+W on a Mac (`KMOD_META`), which may not work on Windows. With `wslg`, close the window; with `novnc` (whose window has no close button), press Ctrl+C in the terminal where you started it.
 - Safari on macOS sends the arrow keys as keypad arrows (`KP_Up` and so on), so x11vnc in `novnc` replaces them with normal arrows using `-remap` (`docker/entrypoint.sh`). Without this, the arrow keys do not move the player in Safari.
 - Movement is judged from the keys held down, so keys sent only for an instant, for example by automation tools, may not move the player through noVNC (keys pressed by a person work fine).
+
+### Checking the Linux version on macOS (for developers)
+
+You can check the same container on macOS without a Windows machine. The following command starts the container and opens the noVNC page in the browser when it is ready (Docker Desktop must be running; press Ctrl+C to quit, which also stops and removes the container). This checks the behavior on ARM64 Linux; the display and sound through WSLg on Windows and LLDB on x86_64 cannot be checked this way. For normal use on macOS, follow "Steps (macOS)" above without Docker.
+
+```bash
+.venv/bin/python simple.py --docker
+```
 
 ## Notes
 

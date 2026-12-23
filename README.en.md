@@ -45,6 +45,7 @@ See [INSTALL.en.md](INSTALL.en.md) for details.
 
 - `mapdata/` contains the C source code of each stage (the setup script copies it from `mapdata_for_distribute/`).
 - When you choose a stage, the system generates a map from its source code and draws the dungeon.
+- On Windows, use Docker Desktop and start the game with `.\scripts\run_docker_windows.bat`. See [INSTALL.en.md](INSTALL.en.md#running-on-windows-docker) for the steps and troubleshooting.
 
 ## How to play this game
 

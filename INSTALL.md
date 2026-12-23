@@ -1,14 +1,17 @@
-# 開発環境のセットアップ (macOS)
+# セットアップ (macOS / Windows)
 
 日本語 | [English](INSTALL.en.md)
 
-## 前提
+- macOS: 下の「前提 (macOS)」と「手順 (macOS)」
+- Windows: [Windows で動かす (Docker)](#windows-で動かす-docker)
+
+## 前提 (macOS)
 
 - Apple Silicon の Mac
 - Xcode Command Line Tools: `xcode-select --install` (C プログラムのコンパイルと、LLDB の debugserver に必要)
 - [Homebrew](https://brew.sh/)
 
-## 手順
+## 手順 (macOS)
 
 ```bash
 git clone git@github.com:gakkungithub/rpg-aquatan-C.git
@@ -65,39 +68,99 @@ APP_VERSION=0.1.0 ./scripts/build_app.sh
 
 配布するときは、zip を GitHub Releases などに置きます。署名していないため、プレイヤーは初回に「システム設定 > プライバシーとセキュリティ > このまま開く」を操作する必要があります。
 
-## Windows で動かす (Docker のコンテナで Linux 版を動かす)
+## Windows で動かす (Docker)
 
-macOS 以外では、`docker/` の構成で、ゲーム本体・マップ生成部・LLDB サーバの3つを Linux (Debian 13) のコンテナの中で動かします。macOS ではこれまでどおり上の手順で動かし、Docker は使いません。
+Windows では、ゲーム本体・マップ生成部・LLDB サーバの3つを、Docker の Linux (Debian 13) コンテナの中で動かします。Python や gcc などを Windows に入れる必要はありません。`python simple.py` を Windows で直接実行しても動きません。
 
-前提: Docker Desktop (WSL2 バックエンド)。画面を普通のウィンドウとして出すには WSLg (Windows 10 21H2 以降 / Windows 11) が必要です。Docker Desktop は組織の規模によって有料のライセンスが必要になるので、利用条件を確認してください。
+Windows 11 23H2 (x86_64) で、ゲームの起動と、2回目以降の起動ができることを確認しています。
 
-```bat
-scripts\run_docker_windows.bat          :: WSLg で表示 (音も出る)
-scripts\run_docker_windows.bat novnc    :: ブラウザで http://localhost:6080/vnc.html を開いて表示 (音なし)
+### 必要なもの
+
+- Windows 11、または Windows 10 21H2 以降 (ゲームを普通のウィンドウで表示する WSLg に必要)
+- WSL2: 入っていなければ、管理者として開いた PowerShell で `wsl --install --no-distribution` を実行し、再起動する
+- [Docker Desktop](https://www.docker.com/products/docker-desktop/) (WSL2 バックエンド): 組織の規模によって有料のライセンスが必要になるので、利用条件を確認してください
+- [Git for Windows](https://git-scm.com/)
+- ディスクの空き: イメージだけで約1.3GB。ビルドのキャッシュなども増えるので、余裕を持たせてください
+
+### 初回の手順
+
+1. Docker Desktop を起動し、左下が「Engine running」になるまで待ちます。
+2. PowerShell でリポジトリを clone し、ルートディレクトリで起動します。初回はイメージのビルドに数分以上かかります。
+
+```powershell
+git clone https://github.com/gakkungithub/rpg-aquatan-C.git
+cd rpg-aquatan-C
+.\scripts\run_docker_windows.bat
 ```
 
-リポジトリのルートで直接実行する場合は次のとおりです (初回はイメージのビルドに数分かかり、イメージは約1.3GB)。
+### 起動・更新・終了
+
+| すること | 方法 |
+|---|---|
+| 起動 (普通のウィンドウ、音あり) | `.\scripts\run_docker_windows.bat` (エクスプローラーでダブルクリックしてもよい) |
+| 起動 (ブラウザ、音なし) | `.\scripts\run_docker_windows.bat novnc` を実行し、http://localhost:6080/vnc.html を開く。WSLg が使えないとき用 |
+| 更新 | `git pull` の後に、いつもどおり起動する (変わった分だけイメージを作り直す) |
+| ゲームの終了 | ウィンドウを閉じる。ブラウザ版は、起動した PowerShell で Ctrl+C を押す (終了のキー Cmd+W は Mac 用なので、Windows では効かないことがある) |
+| Docker の終了 (メモリを空ける) | タスクバー右下のクジラのアイコンを右クリックして「Quit Docker Desktop」を選び、アイコンが消えてから `wsl --shutdown` を実行する |
+
+### 記録の保存場所
+
+クリア記録 (`achievement.json`)、`foot_print.csv`、ステージのデータは、Docker のボリューム `c-programming-dungeon_cpd-data` に残ります。**Docker Desktop の Volumes のページなどでこのボリュームを消すと、記録は元に戻せません。** 消した場合も、ステージのデータは次の起動時に作り直されます。
+
+### 困ったとき
+
+| 症状 | 原因と対処 |
+|---|---|
+| `docker info *> $null` の行のエラー、`Internal Server Error for API route` | Docker のエンジンが動いていない。Docker Desktop を起動し、「Engine running」になってから実行し直す |
+| Docker Desktop が「Starting the Docker Engine...」「Engine stopped」のまま | Windows を再起動する。直らなければ Docker Desktop を最新版にし、`wsl --update` を実行する。Windows Update の処理中は進まないことがあるので、終わるのを待つか、一時停止して再起動する (落ち着いたら必ず再開する) |
+| `Audio is not available` と出て音が出ない | 音声サーバにつながらず、音なしで続けている。Docker Desktop を終了し、`wsl --shutdown` を実行してから起動し直すと、つながる場合がある |
+| `f-string: unmatched '['` | Windows の Python で直接実行している。`run_docker_windows.bat` で起動する |
+| ゲームだけでなくパソコン全体が重い | 下の「パソコン全体が重いとき」を参照 |
+| `wsl --shutdown` の後も `VmmemWSL` が残る、また増える | Docker Desktop などが WSL を起動し直している。先に Docker Desktop を終了する。WSL は使われなくなると、しばらくして自動で止まる。`wslservice.exe` は待機中のサービスで、残っていて正常 |
+| `docker-scout` がメモリを使う | イメージの脆弱性を調べる Docker の付属機能で、このゲームには不要。タスクマネージャーで終了してよい |
+
+#### パソコン全体が重いとき
+
+CPU の使用率が正常に見えても、CPU の速度が落ちていることがあります。次のコマンドで約20〜30秒測り、その間に重くなる操作をしてください (値を読むだけで、設定は変えません)。
+
+```powershell
+1..20 | ForEach-Object { $o = Get-CimInstance Win32_OperatingSystem; $d = Get-CimInstance Win32_PerfFormattedData_PerfDisk_PhysicalDisk -Filter "Name='_Total'"; $c = Get-CimInstance Win32_PerfFormattedData_Counters_ProcessorInformation -Filter "Name='_Total'"; [pscustomobject]@{ TotalGB = [math]::Round($o.TotalVisibleMemorySize/1MB,1); FreeGB = [math]::Round($o.FreePhysicalMemory/1MB,1); DiskBusy = 100 - $d.PercentIdleTime; CpuUse = $c.PercentProcessorTime; CpuSpeed = $c.PercentProcessorPerformance }; Start-Sleep 1 } | Format-Table
+```
+
+| 列 | 疑わしい値 | 原因と対処 |
+|---|---|---|
+| `CpuSpeed` (基本速度が100) | `CpuUse` が高いのに50未満が続く | CPU の速度が制限されている。純正の充電器をつなぎ、直らなければ強制再起動する。繰り返すなら、バッテリーや本体を点検する |
+| `FreeGB` | 1未満 | メモリ不足。ほかのアプリを閉じる |
+| `DiskBusy` | 100近くが続く | ディスクの待ち。Windows Update やウイルス対策のスキャンが終わるのを待つ |
+
+`CpuSpeed` が70〜140程度の間で変わるのは正常です。約2年使っていなかった Surface で平均12まで落ち、ゲームも Windows も非常に重くなった例では、強制再起動 (シャットダウンして充電器を外し、電源ボタンを約20秒、ロゴが出るまで押す) で80前後に戻り、ゲームも軽くなりました。強制再起動の方法は機種によって違います。
+
+### 仕組み (開発者向け)
+
+`scripts/run_docker_windows.bat` は `run_docker_windows.ps1` を呼び、`docker/compose.yaml` のサービス `wslg` か `novnc` を起動します。リポジトリのルートで直接実行する場合は次のとおりです。
 
 ```bash
 docker compose -f docker/compose.yaml run --rm --build wslg
 docker compose -f docker/compose.yaml run --rm --build --service-ports novnc
 ```
 
-macOS でも、Windows の実機なしで同じコンテナ (Linux 版) の動作を確かめられます。次のコマンドでコンテナを起動し、準備ができたらブラウザで noVNC の画面を開きます (Docker Desktop の起動が必要。終了は Ctrl+C で、コンテナも止めて消す)。確かめられるのは ARM64 の Linux での動作で、Windows の WSLg による表示と音、x86_64 の LLDB は確かめられません。
-
-```bash
-.venv/bin/python simple.py --docker
-```
-
 - 画面: コンテナの中には画面がないので、`wslg` では Windows の WSLg の表示サーバ (X11/Wayland) と音声サーバ (PulseAudio) のソケットをコンテナに渡し、`novnc` では仮想の画面 (Xvfb、1024×768) をブラウザ (noVNC) で表示します。`novnc` は WSLg が使えない環境や、macOS での動作確認に使います。
 - データ: `mapdata/`、`achievement.json`、`foot_print.csv`、デバッグ対象の作業フォルダ `work/` は、環境変数 `CPD_USER_DATA_DIR` (`/data`) を通じて Docker のボリューム `c-programming-dungeon_cpd-data` に置き、コンテナを消しても残します。ステージのデータは、起動時に `mapdata_for_distribute/` からまだないステージだけをコピーします (`docker/entrypoint.sh`)。
+- 音: 音声サーバにつながらないとき、ゲームは警告を出して音なしで続けます (`simple.py` の `ensure_mixer`)。WSLg では、2回目以降の起動でつながらないことがありました (原因は未解明)。
 - 安全のための制限 (`docker/compose.yaml`): ソースは読み取り専用で、書き込めるのはボリュームと tmpfs だけです。root 以外のユーザで動かし、全ての capability を外し、メモリ・CPU・プロセス数に上限を設けています。`wslg` はネットワークを使いません (`novnc` はブラウザに表示するため、この PC の中からだけ開けるポートを出します)。
 - seccomp: Docker の既定の seccomp では、LLDB がアドレスのランダム化を無効にする `personality(ADDR_NO_RANDOMIZE)` が禁止され、プログラムを起動できません (`personality set failed: Operation not permitted`)。`docker/seccomp-lldb.json` は、Docker 27.4.0 の既定の設定 (moby の `profiles/seccomp/default.json`) に、この呼び出しだけを許可する規則を足したものです。
 - Linux 向けの処理 (macOS の動作は変わらない): `parse.py` は macOS の SDK を使わず、pip の libclang にない組み込みのヘッダの場所を `CPD_CLANG_BUILTIN_INCLUDE` で受け取ります。ゲームは gcc に `-fno-builtin` を付けます (付けないと `printf("...\n")` が `puts` に置き換わり、サーバが呼び出しを見つけられない)。サーバは標準出力を glibc の `stdout` として扱い、`scanf@plt` や `__isoc99_scanf` のような関数名もソース上の名前にそろえます。
 - 改行コード: Windows の Git は clone 時に改行を CRLF に変えることがある (`core.autocrlf=true`) ため、`.gitattributes` で `*.sh` と `docker/` を LF、`*.bat` と `*.ps1` を CRLF に固定しています (`entrypoint.sh` が CRLF だとコンテナの起動時に `/bin/sh` が失敗する)。
-- 終了: 終了のキーは Mac の Cmd+W (`KMOD_META`) なので、Windows では効かないことがあります。`wslg` ではウィンドウを閉じ、`novnc` (ウィンドウに閉じるボタンがない) では起動したターミナルで Ctrl+C を押して終了します。
 - macOS の Safari は矢印キーをテンキーの矢印 (`KP_Up` など) として送るので、`novnc` の x11vnc は `-remap` で普通の矢印に置き換えます (`docker/entrypoint.sh`)。置き換えないと、Safari では矢印キーで移動できません。
 - 移動は押し続けているキーで判定するため、操作を自動化するツールなどで一瞬だけキーを送ると、noVNC 越しでは移動しないことがあります (人が押す分には問題ない)。
+
+### macOS で Linux 版を確かめる (開発者向け)
+
+Windows の実機なしで、同じコンテナの動作を macOS で確かめられます。次のコマンドでコンテナを起動し、準備ができたらブラウザで noVNC の画面を開きます (Docker Desktop の起動が必要。終了は Ctrl+C で、コンテナも止めて消す)。確かめられるのは ARM64 の Linux での動作で、Windows の WSLg による表示と音、x86_64 の LLDB は確かめられません。macOS で普段動かすときは、Docker を使わず上の「手順 (macOS)」で動かします。
+
+```bash
+.venv/bin/python simple.py --docker
+```
 
 ## 注意
 

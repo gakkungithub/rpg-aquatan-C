@@ -45,6 +45,7 @@ C 言語のプログラムをダンジョンのマップに変換し、そのプ
 
 - `mapdata/` には各ステージの C のソースコードが入っています (セットアップスクリプトが `mapdata_for_distribute/` からコピーします)。
 - ステージを選ぶと、そのソースコードからマップを生成し、ダンジョンを描画します。
+- Windows では Docker Desktop を使い、`.\scripts\run_docker_windows.bat` で起動します。手順と困ったときの対処は [INSTALL.md](INSTALL.md#windows-で動かす-docker) を参照してください。
 
 ## ゲームの遊び方
 
