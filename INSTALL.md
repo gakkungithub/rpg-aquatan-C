@@ -111,7 +111,7 @@ cd rpg-aquatan-C
 
 | 症状 | 原因と対処 |
 |---|---|
-| `docker info *> $null` の行のエラー、`Internal Server Error for API route` | Docker のエンジンが動いていない。Docker Desktop を起動し、「Engine running」になってから実行し直す |
+| 「Docker が起動していません」、`Internal Server Error for API route` | Docker のエンジンが動いていない。Docker Desktop を起動し、「Engine running」になってから実行し直す |
 | Docker Desktop が「Starting the Docker Engine...」「Engine stopped」のまま | Windows を再起動する。直らなければ Docker Desktop を最新版にし、`wsl --update` を実行する。Windows Update の処理中は進まないことがあるので、終わるのを待つか、一時停止して再起動する (落ち着いたら必ず再開する) |
 | `Audio is not available` と出て音が出ない | 音声サーバにつながらず、音なしで続けている。Docker Desktop を終了し、`wsl --shutdown` を実行してから起動し直すと、つながる場合がある |
 | `f-string: unmatched '['` | Windows の Python で直接実行している。`run_docker_windows.bat` で起動する |

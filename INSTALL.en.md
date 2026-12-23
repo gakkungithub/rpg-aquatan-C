@@ -117,7 +117,7 @@ Clear records (`achievement.json`), `foot_print.csv` and the stage data remain i
 
 | Symptom | Cause and what to do |
 |---|---|
-| An error at the line `docker info *> $null`, or `Internal Server Error for API route` | The Docker engine is not running. Start Docker Desktop, wait for "Engine running", and run it again |
+| 「Docker が起動していません」 (Docker is not running) or `Internal Server Error for API route` | The Docker engine is not running. Start Docker Desktop, wait for "Engine running", and run it again |
 | Docker Desktop stays at "Starting the Docker Engine..." or "Engine stopped" | Restart Windows. If that does not help, update Docker Desktop and run `wsl --update`. It may not proceed while Windows Update is working, so wait for it to finish, or pause it and restart (be sure to resume it later) |
 | `Audio is not available` is shown and there is no sound | The game could not connect to the sound server and continues without sound. Quitting Docker Desktop, running `wsl --shutdown` and starting again may restore it |
 | `f-string: unmatched '['` | The game is being run directly with Python on Windows. Start it with `run_docker_windows.bat` |
