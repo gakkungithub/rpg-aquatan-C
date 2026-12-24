@@ -10,7 +10,8 @@ RUN apt-get update && apt-get upgrade -y \
     && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian trixie stable" \
         > /etc/apt/sources.list.d/docker.list \
     && apt-get update && apt-get install -y --no-install-recommends \
-        systemd systemd-sysv dbus iptables procps \
+        # libpam-systemd がないと、WSL の起動のたびに systemd のユーザーセッションの警告が出る
+        systemd systemd-sysv libpam-systemd dbus iptables procps \
         docker-ce docker-ce-cli containerd.io docker-compose-plugin \
     && rm -rf /var/lib/apt/lists/* \
     # WSL が管理するもの (ネットワーク、/tmp の WSLg のソケット) と競合するサービスを止める

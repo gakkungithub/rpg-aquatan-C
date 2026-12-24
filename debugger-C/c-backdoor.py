@@ -1212,14 +1212,16 @@ class DynamicCommentHandler:
             reference_w_result = join_struct_members(struct_base_w_result, expr_part)
         else: # array
             reference_index_to_show_list: list[str] = []
-            # 計算結果を含めていない、計算式の文字列
+            # LLDBでの評価に使う文字列
             reference_index_base_list: list[str] = []
             # indexごとにresultを取得する(arrayの結果自体はここで取得する必要がない)
             for index_part in expr_part["indexes"]:
                 if "expr_id" in index_part:
                     # expr_id
                     reference_index_to_show_list.append(f"[<{self.get_raw_operand_by_id(index_part['expr_id'])}>(={self.get_result_by_id(index_part['expr_id'])})]")
-                    reference_index_base_list.append(f"[{self.get_raw_operand_by_id(index_part['expr_id'])}]")
+                    # 評価用の文字列には、計算済みの添字の値を使う。for文の初期化式や更新式の副作用はLLDB上でまだ実行されていないので、
+                    # 添字の計算式のまま評価すると古い値の要素を読み、a[i++] では評価のたびにプログラムの値も変えてしまう
+                    reference_index_base_list.append(f"[{self.get_result_by_id(index_part['expr_id'])}]")
                 else:
                     # text
                     reference_index_to_show_list.append(f"[{index_part['text']}]")
@@ -2527,6 +2529,8 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             self.vars_declared: list[dict[tuple[str, int], VariableValueWComment]] = []
             self.vars_removed: set[tuple[str, int]] = set()
             self.frames: list[str] = ['start']
+            # ポインタの参照先としてたどっている途中の構造体 ((型名, アドレス))
+            self.records_being_tracked: set[tuple[str, int]] = set()
             self.declared_variables_by_line: dict[str, list[VarInfo]] = {}
             self.dynamic_variable_info_by_line: dict[str, list[DynamicVarInfo]] = {}
             # マップデータに登録されているグローバル変数の構造と型 ((変数名, 宣言行) → VarNode)
@@ -2793,12 +2797,8 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
                             print(f"→ Deref {full_name}")
 
-                            self.track_var_children(
-                                [deref.GetChildAtIndex(i) for i in range(deref.GetNumChildren())],
-                                var_previous_values[(name, line)].children,
-                                line,
-                                [name],
-                                full_name
+                            self.track_record_of_pointer(
+                                deref, (type_name, address), var_previous_values[(name, line)].children, line, [name], full_name
                             )
 
                             value = None
@@ -2844,6 +2844,26 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
                 self.vars_declared[-1].pop(var_removed)
                 var_previous_values.pop(var_removed, None)
+
+        def track_record_of_pointer(
+            self, record: lldb.SBValue, record_key: tuple[str, int], var_previous_values: dict[str, VarPreviousValue],
+            line: int, vars_path: list[str], prefix: str, depth: int = 1
+        ) -> None:
+            """ポインタの参照先の構造体のメンバを追跡する
+
+            たどっている途中の構造体に戻ったら、メンバを追跡しない (glibcのFILEのように互いを指す構造体を、際限なくたどらないようにする)
+            """
+            if record_key in self.records_being_tracked:
+                return
+
+            self.records_being_tracked.add(record_key)
+            try:
+                self.track_var_children(
+                    [record.GetChildAtIndex(i) for i in range(record.GetNumChildren())],
+                    var_previous_values, line, vars_path, prefix, depth
+                )
+            finally:
+                self.records_being_tracked.discard(record_key)
 
         def track_var_children(self, vars: list[lldb.SBValue], var_previous_values: dict[str, VarPreviousValue], line: int, vars_path: list[str], prefix: str, depth: int = 1) -> list[str]:
             indent = "    " * depth
@@ -2915,13 +2935,8 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
                             print(f"{indent}→ Deref {full_name}")
 
-                            self.track_var_children(
-                                [deref.GetChildAtIndex(i) for i in range(deref.GetNumChildren())],
-                                var_previous_values[name].children,
-                                line,
-                                [*vars_path, name],
-                                full_name,
-                                depth + 1
+                            self.track_record_of_pointer(
+                                deref, (type_name, address), var_previous_values[name].children, line, [*vars_path, name], full_name, depth + 1
                             )
                             value = None
 

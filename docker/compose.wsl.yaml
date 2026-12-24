@@ -4,6 +4,10 @@ services:
   wslg:
     image: aquadungeonc-windows:latest
     pull_policy: never         # 同梱のイメージだけを使う (見つからなくても取得やビルドをしない)
+    environment:
+      # 音をためておく長さ (ミリ秒)。指定しないと約0.01秒分しかなく、WSLg では Windows への転送が間に合わずに途切れる。
+      # 大きいほど途切れにくいが、効果音が遅れる
+      PULSE_LATENCY_MSEC: "100"
     volumes:
       # 書き出しや退避がしやすいように、ボリュームではなく専用 WSL 環境のフォルダに残す
       - /var/lib/aquadungeon/data:/data
