@@ -1,0 +1,12 @@
+# Windows の専用 WSL 環境 (docker/wsl/) で動かすときに、compose.yaml に重ねる設定。
+# 安全のための制限 (読み取り専用、権限の削除、CPU・メモリの上限など) は compose.yaml のものをそのまま使う。
+services:
+  wslg:
+    image: aquadungeonc-windows:latest
+    pull_policy: never         # 同梱のイメージだけを使う (見つからなくても取得やビルドをしない)
+    volumes:
+      # 書き出しや退避がしやすいように、ボリュームではなく専用 WSL 環境のフォルダに残す
+      - /var/lib/aquadungeon/data:/data
+      # Docker Desktop と違い、WSL の中から見た WSLg のパスをそのまま使える
+      - /mnt/wslg/.X11-unix:/tmp/.X11-unix
+      - /mnt/wslg:/mnt/wslg
