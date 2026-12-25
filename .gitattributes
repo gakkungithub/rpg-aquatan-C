@@ -5,3 +5,4 @@ docker/** text eol=lf
 # Windows で動かすスクリプトは CRLF
 *.bat text eol=crlf
 *.ps1 text eol=crlf
+packaging/windows/** text eol=crlf

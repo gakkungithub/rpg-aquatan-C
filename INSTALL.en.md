@@ -3,7 +3,8 @@
 [日本語](INSTALL.md) | English
 
 - macOS: "Requirements (macOS)" and "Steps (macOS)" below
-- Windows: [Running on Windows (Docker)](#running-on-windows-docker)
+- Playing on Windows: [The distributed version for Windows (dedicated WSL environment)](#the-distributed-version-for-windows-dedicated-wsl-environment)
+- Developing on Windows: [Running on Windows (Docker)](#running-on-windows-docker)
 
 ## Requirements (macOS)
 
@@ -74,7 +75,58 @@ The app differs from development in the following points (see `app_paths.py` and
 To distribute it, put the zip on GitHub Releases or a similar place.
 The app is not signed, so players have to choose "System Settings > Privacy & Security > Open Anyway" the first time.
 
+## The distributed version for Windows (dedicated WSL environment)
+
+This version only needs the distributed zip file. Docker Desktop, Git and Python are not needed. The game runs in a Docker container inside a dedicated WSL environment named `AquaDungeonC`.
+
+### What you need
+
+- Windows 11, or Windows 10 21H2 or later, on x64 (Intel / AMD)
+- 5GB or more of free disk space
+- WSL2 (if it is missing, you are guided through installing it at the first start; administrator permission, an internet connection and a restart are needed)
+
+### How to use it
+
+| To do | How |
+|---|---|
+| First start | Right-click the zip file, choose "Extract All", and double-click `AquaDungeonC.bat` in it. It takes several minutes |
+| Start | Double-click `AquaDungeonC.bat`. Keep the black window open while you play |
+| Update | Extract the new zip file, open `AquaDungeonC.bat` in it and answer "y". Your records are kept |
+| Export the records | Open `Manage.bat` and choose 1. `achievement.json` and `foot_print.csv` are exported to the `AquaDungeonC` folder in Documents |
+| Delete | Open `Manage.bat` and choose 2. The records are exported first, and then only the dedicated environment is deleted (WSL itself and other WSL environments are kept) |
+
+- The files are not signed, so "Windows protected your PC" may appear the first time. Make sure that the file is from the right source, then choose "More info > Run anyway".
+- Only the records are carried over by an update. The stage data is replaced with that of the new version.
+
+### If something goes wrong
+
+| Symptom | Cause and what to do |
+|---|---|
+| `Extract the whole zip file first` | The file was opened without extracting the zip file. Choose "Extract All" first |
+| The environment cannot be installed (virtualization is needed) | Enable CPU virtualization in the settings of the PC (BIOS / UEFI) |
+| `WSLg is not available` | Run `wsl --update` in PowerShell |
+| `Docker Engine did not start` | Quit Docker Desktop and other WSL environments that run Docker, then start again |
+| An update stopped halfway | Open the same `AquaDungeonC.bat` again. It continues and restores the records, which also remain in `%LOCALAPPDATA%\AquaDungeonC\backup` |
+| The game is frozen and cannot be closed | Run `wsl --terminate AquaDungeonC` in PowerShell (this stops only the environment of this game) |
+
+**Running `wsl --unregister AquaDungeonC` directly also deletes the records, and they cannot be recovered.** Use `Manage.bat` to delete the game.
+
+### Building the distributed files (for developers)
+
+Run this on a Mac or Linux machine where Docker is running. It creates `dist/AquaDungeonC-<version>-windows-x64.zip`.
+
+```bash
+APP_VERSION=0.3.0 ./scripts/build_windows.sh
+```
+
+- `docker/wsl/`: the contents of the dedicated WSL environment (Debian 13, Docker Engine and the compressed game image). The drives and programs of Windows are disabled in it (`wsl.conf`).
+- `docker/compose.wsl.yaml`: settings added on top of `docker/compose.yaml`. The safety restrictions are inherited as they are.
+- `packaging/windows/`: the launcher. The processing is in `launcher.ps1`, which must keep working with Windows PowerShell 5.1, which comes with Windows.
+- Updating and deleting remove the old environment only when the SHA256 of the exported records matches the originals. The location of the records saved by an update stays in `%LOCALAPPDATA%\AquaDungeonC\pending-restore.txt` until they are restored.
+
 ## Running on Windows (Docker)
+
+This is for developers and runs the game directly from the repository with Docker Desktop. If you only want to play, use the distributed version above.
 
 On Windows, the game itself, the map generator and the LLDB server all run inside a Linux (Debian 13) Docker container. You do not need to install Python, gcc and so on in Windows. Running `python simple.py` directly on Windows does not work.
 

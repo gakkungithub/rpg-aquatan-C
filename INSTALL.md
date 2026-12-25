@@ -3,7 +3,8 @@
 日本語 | [English](INSTALL.en.md)
 
 - macOS: 下の「前提 (macOS)」と「手順 (macOS)」
-- Windows: [Windows で動かす (Docker)](#windows-で動かす-docker)
+- Windows で遊ぶ: [Windows の配布版 (専用の WSL 環境)](#windows-の配布版-専用の-wsl-環境)
+- Windows で開発する: [Windows で動かす (Docker)](#windows-で動かす-docker)
 
 ## 前提 (macOS)
 
@@ -68,7 +69,58 @@ APP_VERSION=0.1.0 ./scripts/build_app.sh
 
 配布するときは、zip を GitHub Releases などに置きます。署名していないため、プレイヤーは初回に「システム設定 > プライバシーとセキュリティ > このまま開く」を操作する必要があります。
 
+## Windows の配布版 (専用の WSL 環境)
+
+配布用の zip だけで遊べる版です。Docker Desktop、Git、Python は要りません。ゲームは、専用の WSL 環境 `AquaDungeonC` の中の Docker コンテナで動きます。
+
+### 必要なもの
+
+- x64 (Intel / AMD) の Windows 11、または Windows 10 21H2 以降
+- ディスクの空き 5GB 以上
+- WSL2 (入っていなければ、初回に案内が出る。管理者の許可、インターネット接続、再起動が必要)
+
+### 使い方
+
+| すること | 方法 |
+|---|---|
+| 初回 | zip を右クリックして「すべて展開」を選び、中の `AquaDungeonC.bat` をダブルクリックする。準備に数分かかる |
+| 起動 | `AquaDungeonC.bat` をダブルクリックする。遊んでいる間は、一緒に開いた黒いウィンドウを閉じない |
+| 更新 | 新しい zip を展開し、その中の `AquaDungeonC.bat` を開いて「y」と答える。記録は引き継がれる |
+| 記録の書き出し | `Manage.bat` を開いて 1 を選ぶ。「ドキュメント」の `AquaDungeonC` フォルダに `achievement.json` と `foot_print.csv` が書き出される |
+| 削除 | `Manage.bat` を開いて 2 を選ぶ。記録を書き出してから、専用の環境だけを削除する (WSL 自体とほかの WSL 環境は残る) |
+
+- 署名していないため、初回に「Windows によって PC が保護されました」と出ることがあります。配布元が正しいことを確かめてから「詳細情報 > 実行」を選びます。
+- 更新で引き継ぐのは記録だけです。ステージのデータは新しい版のものに替わります。
+
+### 困ったとき
+
+| 症状 | 原因と対処 |
+|---|---|
+| `Extract the whole zip file first` | zip を展開せずに開いている。「すべて展開」してから開く |
+| 環境を入れられない (仮想化が必要という内容) | パソコンの設定 (BIOS / UEFI) で、CPU の仮想化を有効にする |
+| `WSLg (画面の表示) が使えません` | PowerShell で `wsl --update` を実行する |
+| `Docker Engine が起動しません` | Docker Desktop や、Docker の入ったほかの WSL 環境を終了してから起動し直す |
+| 更新が途中で止まった | 同じ `AquaDungeonC.bat` をもう一度開くと、続きから進み、記録も戻る。退避した記録は `%LOCALAPPDATA%\AquaDungeonC\backup` にも残る |
+| 固まって閉じられない | PowerShell で `wsl --terminate AquaDungeonC` を実行する (このゲームの環境だけが止まる) |
+
+**`wsl --unregister AquaDungeonC` を直接実行すると、記録も消えて元に戻せません。** 削除には `Manage.bat` を使ってください。
+
+### 配布物を作る (開発者向け)
+
+Docker が動いている Mac か Linux で実行します。`dist/AquaDungeonC-<版>-windows-x64.zip` ができます。
+
+```bash
+APP_VERSION=0.3.0 ./scripts/build_windows.sh
+```
+
+- `docker/wsl/`: 専用の WSL 環境 (Debian 13 + Docker Engine + 圧縮したゲームのイメージ) の中身。Windows のドライブとプログラムは使えないようにしています (`wsl.conf`)。
+- `docker/compose.wsl.yaml`: `docker/compose.yaml` に重ねる設定。安全のための制限はそのまま引き継ぎます。
+- `packaging/windows/`: ランチャー。処理は `launcher.ps1` にまとめ、Windows 標準の Windows PowerShell 5.1 で動く書き方を保ちます。
+- 更新と削除では、取り出した記録の SHA256 が元と一致したときだけ、古い環境を消します。更新で退避した記録の場所は、戻し終わるまで `%LOCALAPPDATA%\AquaDungeonC\pending-restore.txt` に残します。
+
 ## Windows で動かす (Docker)
+
+開発者向けに、Docker Desktop を使ってリポジトリから直接動かす方法です。遊ぶだけなら、上の配布版を使ってください。
 
 Windows では、ゲーム本体・マップ生成部・LLDB サーバの3つを、Docker の Linux (Debian 13) コンテナの中で動かします。Python や gcc などを Windows に入れる必要はありません。`python simple.py` を Windows で直接実行しても動きません。
 

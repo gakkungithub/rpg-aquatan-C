@@ -49,11 +49,31 @@ start_game() {
     exec docker compose -f "$APP_DIR/docker/compose.yaml" -f "$APP_DIR/docker/compose.wsl.yaml" run --rm wslg
 }
 
+# 標準入力から base64 で受け取った記録を保存する (更新後に、ランチャーが退避した記録を戻す)
+import_record() {
+    case "$1" in
+        achievement.json|foot_print.csv) ;;
+        *) fail "記録のファイル名ではありません (Not a record file): $1" ;;
+    esac
+    install -d -o 1000 -g 1000 "$DATA_DIR"
+    # 途中で失敗しても、今ある記録を壊さない
+    temp_file="$(mktemp "$DATA_DIR/.import.XXXXXX")"
+    # -i: PowerShell が先頭に付けることがある BOM などを読み飛ばす
+    if ! base64 -di > "$temp_file"; then
+        rm -f "$temp_file"
+        fail "記録を読み込めませんでした (Failed to read the record): $1"
+    fi
+    chown 1000:1000 "$temp_file"
+    chmod 644 "$temp_file"
+    mv "$temp_file" "$DATA_DIR/$1"
+}
+
 case "${1:-}" in
     start) start_game ;;
     version) cat "$APP_DIR/VERSION" ;;
+    import-record) import_record "${2:-}" ;;
     *)
-        echo "使い方 (Usage): aquadungeon start | version" >&2
+        echo "使い方 (Usage): aquadungeon start | version | import-record <name>" >&2
         exit 2
         ;;
 esac

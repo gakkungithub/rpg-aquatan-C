@@ -32,6 +32,8 @@ C 言語のプログラムをダンジョンのマップに変換し、そのプ
    「システム設定 > プライバシーとセキュリティ」で「このまま開く」を押してください。
 3. 初めてステージに入ったとき、macOS がデバッグ (開発者ツール) の許可を求めることがあります。
 
+Windows (x64) では、配布用の zip `AquaDungeonC-<版>-windows-x64.zip` を展開し、`AquaDungeonC.bat` を開きます。必要なもの、更新、記録の書き出し、削除の方法は [INSTALL.md](INSTALL.md#windows-の配布版-専用の-wsl-環境) を参照してください。
+
 ## 実行方法 (開発者向け)
 
 本システムは macOS (Apple Silicon) で動作し、[Homebrew](https://brew.sh/) と Xcode Command Line Tools (`xcode-select --install`) が必要です。\
@@ -45,7 +47,7 @@ C 言語のプログラムをダンジョンのマップに変換し、そのプ
 
 - `mapdata/` には各ステージの C のソースコードが入っています (セットアップスクリプトが `mapdata_for_distribute/` からコピーします)。
 - ステージを選ぶと、そのソースコードからマップを生成し、ダンジョンを描画します。
-- Windows では Docker Desktop を使い、`.\scripts\run_docker_windows.bat` で起動します。手順と困ったときの対処は [INSTALL.md](INSTALL.md#windows-で動かす-docker) を参照してください。
+- Windows でリポジトリから動かす場合は Docker Desktop を使い、`.\scripts\run_docker_windows.bat` で起動します。手順と困ったときの対処は [INSTALL.md](INSTALL.md#windows-で動かす-docker) を参照してください。
 
 ## ゲームの遊び方
 
