@@ -359,6 +359,9 @@ def main():
     ISENGLISH = False
     color_support = False
     game_level = MIN_LEVEL  # ステージ選択画面で選んだレベル
+    # 初めて遊ぶ人へのチュートリアルの案内は、起動中に1回だけ出す
+    # (途中でやめて戻ったときや、エラーでチュートリアルを始められないときに、何度も出して先に進めなくしないため)
+    is_first_guide_checked = False
     while True:
         screen = pygame.display.set_mode((SBW_WIDTH, SBW_HEIGHT), DOUBLEBUF | HWSURFACE)
         update_window_caption()
@@ -368,6 +371,11 @@ def main():
 
         SBWND = StageButtonWindow(error_message_list, is_debugger_error, color_support, game_level)
         SBWND.show()
+        # foot_print.csv はステージに入っただけで作られるので、何かをクリアした記録 (チュートリアルを含む) の有無で判定する
+        if not is_first_guide_checked:
+            is_first_guide_checked = True
+            if not SBWND.achievements:
+                SBWND.first_guide.show()
         SBWND.draw(screen)
         pygame.display.update()
 
@@ -397,6 +405,24 @@ def main():
                     # エラーダイアログ表示中はダイアログのみ操作可能にし、ステージ選択の入力は受け付けない
                     if SBWND.error_dialog.is_visible:
                         SBWND.error_dialog.handle_event(event)
+                        continue
+
+                    # 初めて遊ぶ人への案内の表示中も、案内の中の操作だけを受け付ける
+                    if SBWND.first_guide.is_visible:
+                        guide_action = SBWND.first_guide.handle_event(event)
+                        if guide_action in ("japanese", "english") and ISENGLISH != (guide_action == "english"):
+                            SMANAGER.play_se("button_io")
+                            ISENGLISH = guide_action == "english"
+                            update_window_caption()
+                            SBWND.load_sb()
+                        elif guide_action in ("keyboard", "touch") and guide_action != INPUT_MODE:
+                            SMANAGER.play_se("button_io")
+                            INPUT_MODE = guide_action
+                        elif guide_action == "start":
+                            stage_index = 0
+                            SBWND.hide()
+                            stage_name = "tutorial_en" if ISENGLISH else "tutorial"
+                            break
                         continue
 
                     # 操作方法の選択 (k: キーボード・マウス、t: タッチ)
@@ -641,7 +667,9 @@ def main():
 
             # コマンドの候補ウィンドウ。メッセージウィンドウと同じ場所 (左端と下端をそろえる) に出し、選んだ後のメッセージが同じ場所に続くようにする
             stage_achievement = get_achievement(SBWND.achievements, mapname, GAME_LEVEL)
-            is_secret_command_unlocked = stage_achievement["score"] == 5 and stage_achievement["no_mp_clear"]
+            # チュートリアルの記録は、初めて遊ぶ人かの判定のためだけに残す
+            is_secret_command_unlocked = (mapname not in ("tutorial", "tutorial_en")
+                                          and stage_achievement["score"] == 5 and stage_achievement["no_mp_clear"])
             CMDSELWND = CommandSelectWindow(MSGWND.x, MSGWND.y + MSGWND.height, is_secret_command_unlocked)
 
             # 操作説明ウィンドウ
@@ -1085,7 +1113,8 @@ def main():
 
                 pygame.display.flip()
 
-            if PLAYER.game_status == "goaled" and mapname not in ("tutorial", "tutorial_en"):
+            # チュートリアルも記録し、次の起動からは案内 (FirstGuideWindow) を出さない
+            if PLAYER.game_status == "goaled":
                 record_goal(SBWND.achievements, mapname, GAME_LEVEL, PLAYER.status["HP"], PLAYER.status["MP"])
         except (DebuggerError, ConnectionError, TimeoutError) as e:
             traceback.print_exc()
@@ -5415,6 +5444,101 @@ class ErrorDialogWindow(ScrollableWindow):
             self.close()
 
 
+def input_mode_labels() -> dict[str, str]:
+    """操作方法の選択ボタンのラベル (括弧内は選択に使うキー)"""
+    return ({"keyboard": "Keyboard & Mouse (K)", "touch": "Touch Panel (T)"} if ISENGLISH
+            else {"keyboard": "キーボード・マウス (K)", "touch": "タッチパネル (T)"})
+
+
+class FirstGuideWindow(Window):
+    """初めて遊ぶ人をチュートリアルへ案内するウィンドウ (ステージ選択画面の手前に出す)
+
+    言語と操作方法はステージ選択画面でしか選べないので、チュートリアルへ移る前にここで選んでもらう。
+    """
+    WIDTH = 560
+    HEIGHT = 340
+    FONT_SIZE = 16
+    TITLE_FONT_SIZE = 24
+    TITLE_COLOR = Color(100, 248, 248)
+    TEXT_COLOR = Color(255, 255, 255)
+    BG_COLOR = Color(20, 20, 20)
+    OVERLAY_COLOR = Color(0, 0, 0, 180)
+    START_BUTTON_COLOR = Color(0, 255, 0)
+    START_LABEL_COLOR = Color(0, 0, 0)
+    LABEL_LEFT = 30
+    BUTTON_LEFT = 130
+    BUTTON_SIZE = (190, 40)
+    BUTTON_GAP = 15
+
+    def __init__(self):
+        Window.__init__(self, pygame.Rect((SBW_WIDTH - self.WIDTH) // 2, (SBW_HEIGHT - self.HEIGHT) // 2, self.WIDTH, self.HEIGHT), self.FONT_SIZE)
+        self.title_font = CachedFont(resource_path(FONT_DIR + FONT_NAME), self.TITLE_FONT_SIZE)
+        self.overlay = pygame.Surface((SBW_WIDTH, SBW_HEIGHT), pygame.SRCALPHA)
+        self.overlay.fill(self.OVERLAY_COLOR)
+        right_button_left = self.BUTTON_LEFT + self.BUTTON_SIZE[0] + self.BUTTON_GAP
+        self.button_rects = {
+            "japanese": pygame.Rect((self.BUTTON_LEFT, 140), self.BUTTON_SIZE),
+            "english": pygame.Rect((right_button_left, 140), self.BUTTON_SIZE),
+            "keyboard": pygame.Rect((self.BUTTON_LEFT, 195), self.BUTTON_SIZE),
+            "touch": pygame.Rect((right_button_left, 195), self.BUTTON_SIZE),
+            "start": pygame.Rect((self.WIDTH - 300) // 2, 265, 300, 50),
+        }
+        self.pressed_button: str | None = None
+
+    def draw(self, screen: pygame.Surface):
+        if not self.is_visible:
+            return
+
+        screen.blit(self.overlay, (0, 0))
+        self.surface.fill(self.BG_COLOR)
+        pygame.draw.rect(self.surface, self.TEXT_COLOR, self.rect, self.EDGE_WIDTH)
+
+        title_surf, _ = self.title_font.render("Welcome to AquaDungeon C!" if ISENGLISH else "AquaDungeon C へようこそ!", self.TITLE_COLOR)
+        self.surface.blit(title_surf, title_surf.get_rect(centerx=self.WIDTH // 2, top=25))
+        lines = (("Let's learn how to play in the tutorial first.", "Choose your language and controls, then start.") if ISENGLISH
+                 else ("まずはチュートリアルで遊び方を覚えましょう。", "言語と操作方法を選んで、始めてください。"))
+        for i, line in enumerate(lines):
+            line_surf, _ = self.font.render(line, self.TEXT_COLOR)
+            self.surface.blit(line_surf, line_surf.get_rect(centerx=self.WIDTH // 2, top=70 + i * 26))
+
+        for row_label, button_name in (("Language" if ISENGLISH else "言語", "japanese"), ("Controls" if ISENGLISH else "操作方法", "keyboard")):
+            label_surf, _ = self.font.render(row_label, self.TEXT_COLOR)
+            self.surface.blit(label_surf, label_surf.get_rect(left=self.LABEL_LEFT, centery=self.button_rects[button_name].centery))
+
+        labels = {"japanese": "日本語", "english": "English", **input_mode_labels(),
+                  "start": "Start the tutorial" if ISENGLISH else "チュートリアルを始める"}
+        selected_buttons = ("english" if ISENGLISH else "japanese", INPUT_MODE)
+        for button_name, rect in self.button_rects.items():
+            if button_name == "start":
+                bg_color, label_color = self.START_BUTTON_COLOR, self.START_LABEL_COLOR
+            elif button_name in selected_buttons:
+                bg_color, label_color = StageButtonWindow.INPUT_MODE_SELECTED_COLORS
+            else:
+                bg_color, label_color = StageButtonWindow.INPUT_MODE_UNSELECTED_COLORS
+            pygame.draw.rect(self.surface, bg_color, rect, border_radius=6)
+            label_surf, _ = self.font.render(labels[button_name], label_color)
+            self.surface.blit(label_surf, label_surf.get_rect(center=rect.center))
+
+        self.blit(screen)
+
+    def _button_at(self, pos: tuple[int, int]) -> str | None:
+        local_pos = (pos[0] - self.x, pos[1] - self.y)
+        return next((name for name, rect in self.button_rects.items() if rect.collidepoint(local_pos)), None)
+
+    def handle_event(self, event: pygame.event.Event) -> str | None:
+        """選んだボタンの名前 (button_rects のキー) を返す。何も選んでいなければ None"""
+        if event.type == KEYDOWN:
+            return {K_k: "keyboard", K_t: "touch", K_RETURN: "start", K_SPACE: "start"}.get(event.key)
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            self.pressed_button = self._button_at(event.pos)
+        elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
+            # 押した位置と離した位置が同じボタンの上の場合のみ選ぶ
+            pressed_button, self.pressed_button = self.pressed_button, None
+            if pressed_button is not None and pressed_button == self._button_at(event.pos):
+                return pressed_button
+        return None
+
+
 class StageButtonWindow:
     """ステージセレクトボタンウィンドウ"""
     # 全20ステージ版の一覧 (切り替え用に残している)
@@ -5495,6 +5619,7 @@ class StageButtonWindow:
         self.error_dialog = ErrorDialogWindow(pygame.Rect(20, 40, SBW_WIDTH - 40, SBW_HEIGHT - 80), error_message_list, is_debugger_error)
         if error_message_list:
             self.error_dialog.show()
+        self.first_guide = FirstGuideWindow()
 
     def show(self):
         """ウィンドウを表示"""
@@ -5545,22 +5670,22 @@ class StageButtonWindow:
         screen.blit(english_mode_label_surf, english_mode_label_rect)
 
         # 操作方法の選択ボタン (括弧内は選択に使うキー)
-        input_mode_labels = ({"keyboard": "Keyboard & Mouse (K)", "touch": "Touch Panel (T)"} if ISENGLISH
-                             else {"keyboard": "キーボード・マウス (K)", "touch": "タッチパネル (T)"})
+        labels = input_mode_labels()
         for input_mode, rect in self.input_mode_button_rects.items():
             bg_color, label_color = self.INPUT_MODE_SELECTED_COLORS if input_mode == INPUT_MODE else self.INPUT_MODE_UNSELECTED_COLORS
             pygame.draw.rect(screen, bg_color, rect, border_radius=6)
             # ボタン幅に収まらない場合は収まるまで文字を小さくする
             self.mini_button_font.size = self.MINI_BUTTON_FONT_SIZE
-            while self.mini_button_font.size > 8 and self.mini_button_font.get_rect(input_mode_labels[input_mode]).width > rect.width - 8:
+            while self.mini_button_font.size > 8 and self.mini_button_font.get_rect(labels[input_mode]).width > rect.width - 8:
                 self.mini_button_font.size -= 1
-            label_surf, _ = self.mini_button_font.render(input_mode_labels[input_mode], label_color)
+            label_surf, _ = self.mini_button_font.render(labels[input_mode], label_color)
             screen.blit(label_surf, label_surf.get_rect(center=rect.center))
         self.mini_button_font.size = self.MINI_BUTTON_FONT_SIZE
 
         self.sm_window.draw(screen)
         self.level_window.draw(screen)
 
+        self.first_guide.draw(screen)
         # エラーダイアログは最前面に描画する
         self.error_dialog.draw(screen)
 
