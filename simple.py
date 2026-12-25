@@ -53,6 +53,12 @@ LOCAL_ENV_FILE = os.path.join(BASE_DIR, ".local_env")
 DEFAULT_LLDB_PYTHON = "/opt/homebrew/opt/python@3.13/bin/python3.13"
 # 文と閉じ波括弧が同じ行にあるとLLDBはその行で1回しか止まらず、void関数の終了を区別できないため、空の関数以外は1行にまとめない
 CLANG_FORMAT_STYLE = "--style={BasedOnStyle: LLVM, AllowShortFunctionsOnASingleLine: Empty}"
+# サーバは行情報を頼りに1行ずつ進めるので、Linux でも macOS の gcc (中身は Apple clang) と同じ行情報になるようにコンパイルする。
+# 本物の gcc は do の行や中身が空の if に命令を割り当てず、return f(); の残りの処理を次の } の行に割り当てるため、サーバが行を見失う。
+#   -fast-isel=false: x86_64 の clang が、次の行へ続くだけの分岐 (do の行など) を省かないようにする
+#   -fno-builtin: 標準ライブラリ関数の呼び出しを別の関数 (printf を puts など) に置き換えず、ソースどおりに残す
+C_COMPILE_COMMAND = (["gcc", "-g"] if sys.platform == "darwin"
+                     else ["clang", "-g", "-fno-builtin", "-mllvm", "-fast-isel=false"])
 
 FONT_DIR = "./font/"
 FONT_NAME = "PixelMplus12-Bold.ttf"
@@ -286,8 +292,9 @@ def quit_game(server: subprocess.Popen, mapname: str):
     sys.exit()
 
 def update_window_caption():
-    """ウィンドウ名をゲーム名と、選択中の言語の副題にする"""
-    pygame.display.set_caption("AquaDungeon C - Explore C Programs with Aquatan" if ISENGLISH
+    """ウィンドウ名をゲーム名と、選択中の言語の副題にする (Linux では常に英語の副題)"""
+    # Windows 版 (WSLg) のタイトルバーは WSLg 側のフォントで描かれ、日本語が文字化けするので、Linux では英語にする
+    pygame.display.set_caption("AquaDungeon C - Explore C Programs with Aquatan" if ISENGLISH or sys.platform == "linux"
                                else "AquaDungeon C ― あくあたんと C プログラムのダンジョン")
 
 def show_tutorial_help():
@@ -347,6 +354,7 @@ def main():
     SMANAGER = SoundManager()
 
     error_message_list: list[str] = []
+    is_debugger_error = False  # error_message_list がデバッグシステムのエラーか (False ならマップ生成のエラー)
     # ゲーム終了後にステージ選択画面へ戻っても、選択中の言語と色覚サポートの設定を維持する
     ISENGLISH = False
     color_support = False
@@ -358,7 +366,7 @@ def main():
         # 有効のままだと macOS の入力メソッドとつながり、処理で止まっている間に連絡に失敗したログ (IMKCFRunLoopWakeUpReliable) が出るので止める
         pygame.key.stop_text_input()
 
-        SBWND = StageButtonWindow(error_message_list, color_support, game_level)
+        SBWND = StageButtonWindow(error_message_list, is_debugger_error, color_support, game_level)
         SBWND.show()
         SBWND.draw(screen)
         pygame.display.update()
@@ -480,6 +488,7 @@ def main():
         GAME_LEVEL = MIN_LEVEL if stage_name in ("tutorial", "tutorial_en") else game_level
 
         # デバッグシステムを動かせるかを先に確かめる (Command Line Tools がないと gcc がインストールを促すダイアログを出すため)
+        is_debugger_error = True
         try:
             lldb_python, lldb_pythonpath = load_debugger_settings()
         except DebuggerSetupError as e:
@@ -493,6 +502,7 @@ def main():
             continue
 
         # region マップデータ生成
+        is_debugger_error = False
         programpath = f"{DATA_DIR}/{stage_name}/{stage_name}"
         cfile = f"{programpath}.c"
 
@@ -515,12 +525,7 @@ def main():
                                         check=True, capture_output=True, text=True)
                 print(result.stdout)
 
-            # Linux の gcc は最適化なしでも printf("...\n") を puts に、fprintf(stderr, "...") を fwrite に置き換え、
-            # サーバがソースどおりの関数の呼び出し命令を見つけられなくなるので、組み込み関数として扱わせない
-            gcc_command = ["gcc", "-g", "-o", programpath, cfile]
-            if sys.platform != "darwin":
-                gcc_command.insert(2, "-fno-builtin")
-            subprocess.run(gcc_command)
+            subprocess.run([*C_COMPILE_COMMAND, "-o", programpath, cfile])
         except subprocess.CalledProcessError as e:
             # ゲーム側が対応できないコードはステージ画面上に出力する
             error_message = e.stderr.removesuffix('\n')
@@ -1089,6 +1094,7 @@ def main():
             else:
                 error_message = str(e)
             error_message_list = error_message.split("\n")
+            is_debugger_error = True
         finally:
             SMANAGER.stop_se("hp_warning")
             SMANAGER.stop_bgm()
@@ -5308,7 +5314,7 @@ class ItemBag:
 
 
 class ErrorDialogWindow(ScrollableWindow):
-    """マップ生成エラーの全文をステージ選択画面の手前にスクロール可能な形で表示するダイアログ"""
+    """マップ生成・デバッグシステムのエラーの全文をステージ選択画面の手前にスクロール可能な形で表示するダイアログ"""
     FONT_SIZE = 16
     CLOSE_BUTTON_FONT_SIZE = 12
     OVERLAY_COLOR = Color(0, 0, 0, 180)
@@ -5317,8 +5323,9 @@ class ErrorDialogWindow(ScrollableWindow):
     WHEEL_SCROLL_LINES = 3
     SCROLL_X = False
 
-    def __init__(self, rect: pygame.Rect, message_lines: list[str]):
+    def __init__(self, rect: pygame.Rect, message_lines: list[str], is_debugger_error: bool):
         ScrollableWindow.__init__(self, rect, self.FONT_SIZE)
+        self.is_debugger_error = is_debugger_error
         self.close_button_font = pygame.freetype.Font(resource_path(FONT_DIR + FONT_NAME), self.CLOSE_BUTTON_FONT_SIZE)
         # 縦スクロールバーの余白と重ならないようにタイトル行の右端に置く
         self.close_button_rect = pygame.Rect(self.view_width - 80, 8, 70, 22)
@@ -5356,7 +5363,11 @@ class ErrorDialogWindow(ScrollableWindow):
             self.draw_string(0, y, line)
             y += self.font_size + 4
 
-        self.draw_base("Map Generation Error" if ISENGLISH else "マップ生成エラー")
+        if self.is_debugger_error:
+            title = "Debugging System Error" if ISENGLISH else "デバッグシステムのエラー"
+        else:
+            title = "Map Generation Error" if ISENGLISH else "マップ生成エラー"
+        self.draw_base(title)
 
         pygame.draw.rect(self.surface, self.CLOSE_BUTTON_COLOR, self.close_button_rect)
         label_surf, _ = self.close_button_font.render("Close" if ISENGLISH else "閉じる", self.CLOSE_BUTTON_LABEL_COLOR)
@@ -5435,7 +5446,7 @@ class StageButtonWindow:
     INPUT_MODE_UNSELECTED_COLORS = ((60, 60, 60), (150, 150, 150))
     LEVEL_WINDOW_GAP = 5  # レベル選択ウィンドウと、上の音量調整ウィンドウ・下のステージウィンドウとの間隔
 
-    def __init__(self, error_message_list: list[str], color_support: bool, level: int):
+    def __init__(self, error_message_list: list[str], is_debugger_error: bool, color_support: bool, level: int):
         self.font = pygame.freetype.Font(resource_path(FONT_DIR + FONT_NAME), self.FONT_SIZE)
 
         self.rect = pygame.Rect(0, 0, SBW_WIDTH , SBW_HEIGHT)
@@ -5481,7 +5492,7 @@ class StageButtonWindow:
         self.mini_button_font = pygame.freetype.Font(resource_path(FONT_DIR + FONT_NAME), self.MINI_BUTTON_FONT_SIZE)
         self.color_support = color_support
 
-        self.error_dialog = ErrorDialogWindow(pygame.Rect(20, 40, SBW_WIDTH - 40, SBW_HEIGHT - 80), error_message_list)
+        self.error_dialog = ErrorDialogWindow(pygame.Rect(20, 40, SBW_WIDTH - 40, SBW_HEIGHT - 80), error_message_list, is_debugger_error)
         if error_message_list:
             self.error_dialog.show()
 

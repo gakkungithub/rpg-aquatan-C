@@ -1,0 +1,79 @@
+#!/bin/sh
+# 専用 WSL 環境の中で、ゲームのコンテナを起動する (/usr/local/bin/aquadungeon に置く)。
+#   Windows から: wsl -d AquaDungeonC -- aquadungeon start
+set -eu
+
+APP_DIR=/opt/aquadungeon
+DATA_DIR=/var/lib/aquadungeon/data
+IMAGE=aquadungeonc-windows:latest
+IMAGE_ARCHIVE="$APP_DIR/game-image.tar.gz"
+DOCKER_WAIT_SEC=60
+
+fail() {
+    echo "エラー (Error): $*" >&2
+    exit 1
+}
+
+# WSL の起動直後は Docker Engine がまだ準備中のことがある
+wait_for_docker() {
+    waited=0
+    until docker info >/dev/null 2>&1; do
+        if [ "$waited" -ge "$DOCKER_WAIT_SEC" ]; then
+            # 原因を調べられるように、最後のエラーとサービスのログを出す
+            docker info >&2 || true
+            journalctl -u docker.service --no-pager -n 30 >&2 || true
+            fail "Docker Engine が起動しません (Docker Engine did not start)"
+        fi
+        sleep 1
+        waited=$((waited + 1))
+    done
+}
+
+# ゲームのイメージは圧縮して同梱し、初回だけ読み込む。読み込めたら、二重にディスクを使わないように圧縮ファイルを消す
+load_image() {
+    if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
+        [ -f "$IMAGE_ARCHIVE" ] || fail "ゲームのイメージがありません (The game image is missing): $IMAGE_ARCHIVE"
+        echo "初回の準備をしています。数分かかることがあります... (Preparing the game for the first time...)"
+        docker load -i "$IMAGE_ARCHIVE" || fail "ゲームのイメージを読み込めませんでした (Failed to load the game image)"
+        docker image inspect "$IMAGE" >/dev/null 2>&1 || fail "読み込んだイメージに $IMAGE がありません ($IMAGE is not in the archive)"
+    fi
+    rm -f "$IMAGE_ARCHIVE"
+}
+
+start_game() {
+    [ -d /mnt/wslg/.X11-unix ] || fail "WSLg (画面の表示) が使えません。Windows で wsl --update を実行してください (WSLg is not available)"
+    wait_for_docker
+    load_image
+    # コンテナの中のプレイヤー (uid 1000) が書き込めるようにする
+    install -d -o 1000 -g 1000 "$DATA_DIR"
+    exec docker compose -f "$APP_DIR/docker/compose.yaml" -f "$APP_DIR/docker/compose.wsl.yaml" run --rm wslg
+}
+
+# 標準入力から base64 で受け取った記録を保存する (更新後に、ランチャーが退避した記録を戻す)
+import_record() {
+    case "$1" in
+        achievement.json|foot_print.csv) ;;
+        *) fail "記録のファイル名ではありません (Not a record file): $1" ;;
+    esac
+    install -d -o 1000 -g 1000 "$DATA_DIR"
+    # 途中で失敗しても、今ある記録を壊さない
+    temp_file="$(mktemp "$DATA_DIR/.import.XXXXXX")"
+    # -i: PowerShell が先頭に付けることがある BOM などを読み飛ばす
+    if ! base64 -di > "$temp_file"; then
+        rm -f "$temp_file"
+        fail "記録を読み込めませんでした (Failed to read the record): $1"
+    fi
+    chown 1000:1000 "$temp_file"
+    chmod 644 "$temp_file"
+    mv "$temp_file" "$DATA_DIR/$1"
+}
+
+case "${1:-}" in
+    start) start_game ;;
+    version) cat "$APP_DIR/VERSION" ;;
+    import-record) import_record "${2:-}" ;;
+    *)
+        echo "使い方 (Usage): aquadungeon start | version | import-record <name>" >&2
+        exit 2
+        ;;
+esac

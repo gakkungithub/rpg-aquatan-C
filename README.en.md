@@ -32,6 +32,8 @@ Download the latest `AquaDungeonC-<version>-macos-arm64.zip` from the [Releases 
    Open "System Settings > Privacy & Security" and click "Open Anyway".
 3. When you enter a stage for the first time, macOS may ask for permission to debug (developer tools).
 
+On Windows (x64), extract the distributed zip file `AquaDungeonC-<version>-windows-x64.zip` and open `AquaDungeonC.bat`. See [INSTALL.en.md](INSTALL.en.md#the-distributed-version-for-windows-dedicated-wsl-environment) for the requirements and for how to update, export the records and delete the game.
+
 ## How to run this system (for developers)
 
 This system runs on macOS (Apple Silicon) with [Homebrew](https://brew.sh/) and Xcode Command Line Tools (`xcode-select --install`).\
@@ -45,7 +47,7 @@ See [INSTALL.en.md](INSTALL.en.md) for details.
 
 - `mapdata/` contains the C source code of each stage (the setup script copies it from `mapdata_for_distribute/`).
 - When you choose a stage, the system generates a map from its source code and draws the dungeon.
-- On Windows, use Docker Desktop and start the game with `.\scripts\run_docker_windows.bat`. See [INSTALL.en.md](INSTALL.en.md#running-on-windows-docker) for the steps and troubleshooting.
+- To run it from the repository on Windows, use Docker Desktop and start the game with `.\scripts\run_docker_windows.bat`. See [INSTALL.en.md](INSTALL.en.md#running-on-windows-docker) for the steps and troubleshooting.
 
 ## How to play this game
 

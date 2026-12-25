@@ -8,8 +8,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         # ゲーム本体・マップ生成部 (.venv) と LLDB サーバ。
         # `lldb-19 -P` のモジュールは liblldb.so へのリンクで、そのファイルは liblldb-19-dev にしか含まれない
         python3 python3-venv python3-lldb-19 lldb-19 liblldb-19-dev \
-        # ステージの開始時に使う外部ツール (gcc・clang-format・dot)
-        gcc libc6-dev clang-format graphviz \
+        # ステージの開始時に使う外部ツール (clang・clang-format・dot)。gcc は clang がリンクに使う
+        clang gcc libc6-dev clang-format graphviz \
         # pip の libclang にはない stddef.h などのコンパイラ組み込みのヘッダ
         libclang-common-19-dev \
         # pygame (SDL2) が実行時に読み込む画面・音のライブラリ
