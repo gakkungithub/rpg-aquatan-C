@@ -292,8 +292,9 @@ def quit_game(server: subprocess.Popen, mapname: str):
     sys.exit()
 
 def update_window_caption():
-    """ウィンドウ名をゲーム名と、選択中の言語の副題にする"""
-    pygame.display.set_caption("AquaDungeon C - Explore C Programs with Aquatan" if ISENGLISH
+    """ウィンドウ名をゲーム名と、選択中の言語の副題にする (Linux では常に英語の副題)"""
+    # Windows 版 (WSLg) のタイトルバーは WSLg 側のフォントで描かれ、日本語が文字化けするので、Linux では英語にする
+    pygame.display.set_caption("AquaDungeon C - Explore C Programs with Aquatan" if ISENGLISH or sys.platform == "linux"
                                else "AquaDungeon C ― あくあたんと C プログラムのダンジョン")
 
 def show_tutorial_help():
