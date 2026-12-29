@@ -2966,6 +2966,12 @@ class ScrollableWindow(Window):
     STRING_COLOR = Color(255, 255, 255, 255)
     TITLE_COLOR = Color(100, 248, 248, 255)
     TITLE_FONT_SIZE = 20
+    TITLE_HEIGHT = 20  # タイトルの行の高さ (内容はこの下に描く)
+    # タイトルの左にアイコンを描くウィンドウでは、アイコンが収まるようにタイトルの行を高くする
+    ICON_TITLE_HEIGHT = 28
+    TITLE_ICON_SIZE = 32  # アイコンの高さ (マップのキャラや宝箱と同じ大きさ)
+    TITLE_ICON_TOP = 6
+    TITLE_ICON_TO_LABEL_GAP = 6
     BG_COLOR = Color(0, 0, 0, 150)  # Window.draw の背景色と同じ
     SCROLLBAR_COLOR = Color(255, 255, 255, 255)
     SCROLLBAR_TRACK_COLOR = Color(255, 255, 255, 60)
@@ -2983,6 +2989,20 @@ class ScrollableWindow(Window):
         self.offset_y = 10
         self.local_right_edge_x = 0
         self.local_bottom_edge_y = 0
+        self.title_icon: pygame.Surface | None = None
+
+    def load_title_icon(self, file: str):
+        """タイトルの左に描く、リポジトリ直下のアイコンを読み込む (TITLE_HEIGHT は ICON_TITLE_HEIGHT にしておくこと)"""
+        image = load_image("", file)
+        image = image.subsurface(image.get_bounding_rect())
+        if image.get_height() != self.TITLE_ICON_SIZE:
+            image = pygame.transform.smoothscale(image, (round(image.get_width() * self.TITLE_ICON_SIZE / image.get_height()), self.TITLE_ICON_SIZE))
+        self.title_icon = image
+
+    @property
+    def content_y_start(self) -> int:
+        """内容の1行目の y 座標 (内容の中での座標。offset_y を足すとウィンドウ内の座標になる)"""
+        return self.TITLE_HEIGHT + 4
 
     @property
     def view_width(self) -> int:
@@ -2998,7 +3018,7 @@ class ScrollableWindow(Window):
     def draw_string(self, x: int, y: int, string: str, color: pygame.Color | None = None):
         """文字列出力"""
         surf, rect = self.font.render(string, color or self.STRING_COLOR)
-        if self.offset_y + y >= 10+self.TITLE_FONT_SIZE:
+        if self.offset_y + y >= 10 + self.TITLE_HEIGHT:
             y += (self.font_size + 4 - rect.height) // 2
             self.surface.blit(surf, (self.offset_x + x, self.offset_y + y))
         self.local_right_edge_x = max(self.local_right_edge_x, x + rect.width+4)
@@ -3010,7 +3030,12 @@ class ScrollableWindow(Window):
         if title:
             self.font.size = self.TITLE_FONT_SIZE
             surf, _ = self.font.render(title, self.TITLE_COLOR)
-            self.surface.blit(surf, (10, 10))
+            if self.title_icon is None:
+                self.surface.blit(surf, (10, 10))
+            else:
+                self.surface.blit(self.title_icon, (10, self.TITLE_ICON_TOP))
+                label_left = 10 + self.title_icon.get_width() + self.TITLE_ICON_TO_LABEL_GAP
+                self.surface.blit(surf, surf.get_rect(midleft=(label_left, self.TITLE_ICON_TOP + self.TITLE_ICON_SIZE // 2)))
             self.font.size = self.font_size
 
         # 内容がスクロールバーに重ならないよう、余白にはみ出た内容を背景色で塗り直してからバーを描く
@@ -4020,7 +4045,9 @@ class FileWindow(Window):
 
 
 class ItemWindow(ScrollableWindow):
-    """ステータスウィンドウ"""
+    """アイテムウィンドウ"""
+    TITLE_HEIGHT = ScrollableWindow.ICON_TITLE_HEIGHT
+    ROW_HEIGHT = 24
     WHITE = pygame.Color(255, 255, 255, 255)
     BLACK = pygame.Color(0, 0, 0, 255)
     RED = pygame.Color(255, 31, 31, 255)
@@ -4030,6 +4057,7 @@ class ItemWindow(ScrollableWindow):
 
     def __init__(self, rect, player, pointer_window_rect: pygame.Rect):
         ScrollableWindow.__init__(self, rect, 16)
+        self.load_title_icon("title_item.png")
         self.color = self.WHITE
 
         self.player = player
@@ -4048,12 +4076,16 @@ class ItemWindow(ScrollableWindow):
         self.is_in_action = True
         self.children_toggle_button_dict: dict[int, tuple[ItemValue, int]] = {}
 
+    def row_at(self, local_y: int) -> int:
+        """内容の中での y 座標 local_y にある行の番号 (スクロールしても変わらない)"""
+        return (local_y - self.content_y_start) // self.ROW_HEIGHT
+
     def draw_changed_itemvalue_rect(self, comment: str, local_y: int, is_declared_comment: bool):
         y = self.offset_y + local_y
-        if y < 34:
+        if y < 10 + self.content_y_start:
             return
 
-        line = y // 24
+        line = self.row_at(local_y)
         if not MSGWND.is_visible and self.check_comments_line[0] == line:
             if self.check_comments_line[1]:
                 self.check_comments_line = (-1, False)
@@ -4068,7 +4100,7 @@ class ItemWindow(ScrollableWindow):
         else:
             color = self.CYAN if is_declared_comment else self.WHITE
         # コードウィンドウの実行中の行と同じく、白枠に重ならないよう枠の内側だけを塗る
-        pygame.draw.rect(self.surface, color, pygame.Rect(5, y, self.rect.width - 10, 24))
+        pygame.draw.rect(self.surface, color, pygame.Rect(5, y, self.rect.width - 10, self.ROW_HEIGHT))
 
     def draw_itemValue(self, itemValue: ItemValue, x: int, y: int, color: pygame.Color):
         '''値 (item.itemvalue.value) を描画する'''
@@ -4093,13 +4125,13 @@ class ItemWindow(ScrollableWindow):
 
         self.draw_string(x, y, '▼' if itemValue.is_open else '▶', color)
         if self.is_in_action:
-            self.children_toggle_button_dict[y // 24] = (itemValue, x)
+            self.children_toggle_button_dict[self.row_at(y)] = (itemValue, x)
 
         return x + 20
 
     def draw_icon(self, icon, local_x, local_y):
         y = self.offset_y + local_y
-        if y < 34:
+        if y < 10 + self.content_y_start:
             return
 
         self.surface.blit(icon, (self.offset_x + local_x, y))
@@ -4127,7 +4159,7 @@ class ItemWindow(ScrollableWindow):
         if itemValue.pointer_comments is None:
             return
 
-        self.info_lines[(y + self.offset_y) // 24] = itemValue
+        self.info_lines[self.row_at(y)] = itemValue
         info_icon = self.itemChips.info_UI[self.pointer_window.is_showing(itemValue)]
         info_icon_y = y + (24 - info_icon.get_height()) // 2
         self.draw_icon(info_icon, self.info_icon_x_bounds[0], info_icon_y)
@@ -4141,7 +4173,7 @@ class ItemWindow(ScrollableWindow):
         ScrollableWindow.draw(self)
 
         x: int = 0
-        y: int = self.TITLE_FONT_SIZE + 4
+        y: int = self.content_y_start
 
         # グローバル変数
         for item in PLAYER.common_itembag.get_current_item_layer():
@@ -4181,7 +4213,7 @@ class ItemWindow(ScrollableWindow):
             # アイコンの右に名前と値を描画
             self.draw_string(text_x, y, f"{item.name:<8}", color)
 
-            if item.itemvalue.type == "FILE *" and item.itemvalue.value in PLAYER.address_to_fname and self.offset_y+y >= 34:
+            if item.itemvalue.type == "FILE *" and item.itemvalue.value in PLAYER.address_to_fname and self.offset_y + y >= 10 + self.content_y_start:
                 offset_name = self.font.get_rect(item.name).width + 30
                 file_button = pygame.Rect(text_x + offset_name, y + 2, 100, 20)
                 pygame.draw.rect(self.surface, (100, 100, 100), file_button)  # グレーのボタン
@@ -4272,7 +4304,8 @@ class ItemWindow(ScrollableWindow):
                     self.pointer_window.hide()
                 return None
 
-        y_line = (local_pos[1] - 10) // 24
+        # タイトルの行の上では、その下に隠れている行を操作しない (どの行とも一致しない -1 にする)
+        y_line = self.row_at(local_pos[1] - self.offset_y) if local_pos[1] >= 10 + self.content_y_start else -1
 
         # ▶︎ ▼ による開閉ボタンの操作
         children_toggle_button = self.children_toggle_button_dict.get(y_line)
@@ -6577,9 +6610,10 @@ class ControllerGuideWindow(ScrollableWindow):
     横にはスクロールしないので、アイコンと説明が view_width に収まる長さにすること
     """
     SCROLL_X = False
+    TITLE_HEIGHT = ScrollableWindow.ICON_TITLE_HEIGHT
     HEADING_COLOR = Color(100, 248, 248, 255)
     STDIN_HEADING_COLOR = Color(255, 90, 90, 255)
-    ROW_GAP = 5
+    ROW_GAP = 4
     ICON_GAP = 3
     ICON_TO_TEXT_GAP = 6
     BOTTOM_MARGIN = 10  # 一番下までスクロールしたときの、内容と白枠の間の余白
@@ -6616,6 +6650,7 @@ class ControllerGuideWindow(ScrollableWindow):
         self.shown_scene: str | None = None
 
         # 操作方法はステージ中に変わらないので、アイコンは一度だけ作る
+        self.load_title_icon("keyboard.png" if INPUT_MODE == "keyboard" else "touch_panel.png")
         pointer_files = ("mouse_click.png", "mouse_scroll.png") if INPUT_MODE == "keyboard" else ("touch_click_guide.png", "touch_scroll_guide.png")
         self.click_icon, self.scroll_icon = (pygame.transform.scale(load_image("", file), self.POINTER_ICON_SIZE) for file in pointer_files)
         self.arrow_button_icons = {button.name: button.button_image
@@ -6684,7 +6719,7 @@ class ControllerGuideWindow(ScrollableWindow):
     def draw_heading(self, text: tuple[str, str], color: Color | None = None):
         surf, _ = self.font.render(text[ISENGLISH], color or self.HEADING_COLOR)
         self.blit_content(surf, 0, self.content_y + 2)
-        self.content_y += self.font_size + 7
+        self.content_y += self.font_size + 5
 
     def draw_operation(self, icons: list[pygame.Surface | str], description: tuple[str, str], text_x: int = 0):
         """アイコン (文字列なら、キーの名前か、キーの間の「+」「/」) を並べ、その右に説明を縦の中央をそろえて書く"""
@@ -6721,9 +6756,9 @@ class ControllerGuideWindow(ScrollableWindow):
 
         ScrollableWindow.draw(self)
         # スクロールした内容を、タイトルと枠に重ならないところまで描く
-        content_top = 10 + self.TITLE_FONT_SIZE
+        content_top = 10 + self.TITLE_HEIGHT
         self.surface.set_clip(pygame.Rect(self.EDGE_WIDTH, content_top, self.view_width - self.EDGE_WIDTH, self.height - self.EDGE_WIDTH - content_top))
-        self.content_y = self.TITLE_FONT_SIZE + 4
+        self.content_y = self.content_y_start
         if scene == "command":
             self.draw_command_guide()
         elif scene == "command_select":
@@ -6807,6 +6842,7 @@ class ControllerGuideWindow(ScrollableWindow):
 
 
 class LogWindow(ScrollableWindow):
+    TITLE_HEIGHT = ScrollableWindow.ICON_TITLE_HEIGHT
     TEXT_COLOR = Color(255, 255, 255, 255)
     MISSION_LABEL_COLOR = Color(255, 0, 0, 255)
     MISSION_COLOR = Color(100, 248, 248, 255)
@@ -6817,6 +6853,7 @@ class LogWindow(ScrollableWindow):
 
     def __init__(self, rect: pygame.Rect):
         ScrollableWindow.__init__(self, rect, 12)
+        self.load_title_icon("title_log.png")
         # 巻き戻し先を選び直したときだけ、そのログが見えるようにスクロールするため、前に描いた巻き戻し先を覚えておく
         self.shown_rollback_index: int | None = None
 
@@ -6827,7 +6864,7 @@ class LogWindow(ScrollableWindow):
         Window.draw(self)
 
         x = 0
-        y = self.TITLE_FONT_SIZE + 4
+        y = self.content_y_start
 
         if is_tutorial and PLAYER.sender.programCodeWindow.linenum in PLAYER.help_dict:
             self.draw_string(x, y, "MISSION" if ISENGLISH else "ミッション", self.MISSION_LABEL_COLOR)
@@ -6868,7 +6905,7 @@ class LogWindow(ScrollableWindow):
 
     def fill_content_rect(self, y: int, height: int, color: Color):
         """内容の y から height の範囲を、タイトルの行に重ならないように塗る"""
-        content_top = 10 + self.TITLE_FONT_SIZE
+        content_top = 10 + self.TITLE_HEIGHT
         rect = pygame.Rect(5, self.offset_y + y, self.view_width - 10, height)
         rect = rect.clip(pygame.Rect(0, content_top, self.view_width, self.view_height - content_top))
         if rect.height > 0:
@@ -6876,7 +6913,7 @@ class LogWindow(ScrollableWindow):
 
     def scroll_into_view(self, top: int, bottom: int):
         """内容の top から bottom の範囲が表示範囲の外にあれば、見えるようにスクロールする (ウィンドウの端に接しないよう1行分空ける)"""
-        content_top = 10 + self.TITLE_FONT_SIZE
+        content_top = 10 + self.TITLE_HEIGHT
         margin = self.font_size + 4
         if self.offset_y + top < content_top:
             self.offset_y = content_top + margin - top
@@ -7066,6 +7103,7 @@ class ProgramHistory(TypedDict):
 
 class ProgramCodeWindow(ScrollableWindow):
     """プログラムコードウィンドウ"""
+    TITLE_HEIGHT = ScrollableWindow.ICON_TITLE_HEIGHT
     HIGHLIGHT_COLOR = (0, 0, 255)
     ROLLBACK_COLOR = Color(100, 248, 248, 255)
     TEXT_COLOR = (255, 255, 255, 255)
@@ -7074,9 +7112,10 @@ class ProgramCodeWindow(ScrollableWindow):
     def __init__(self, rect, name):
         ScrollableWindow.__init__(self, rect, 12)
 
+        self.load_title_icon("title_code.png")
         self.c_file_path = os.path.join(DATA_DIR, name.lower(), name.lower() + ".c")
         self.lines = self.load_code_lines()
-        self.maxY = len(self.lines) * (self.font_size + 4) + self.TITLE_FONT_SIZE + 4
+        self.maxY = len(self.lines) * (self.font_size + 4) + self.content_y_start
         self.linenum: int = 1
         self.is_auto_scroll = True
         self.history: list[ProgramHistory] = []
@@ -7105,14 +7144,14 @@ class ProgramCodeWindow(ScrollableWindow):
 
         ScrollableWindow.draw(self)
         x = 0
-        y = self.TITLE_FONT_SIZE + 4
+        y = self.content_y_start
 
         # コード表示の左端の行数の桁揃えのために、最終行の桁数を取得する
         # 最終行が120の場合、一度'120'に変換して、その文字数をカウントすることで桁数である3を取得できる
         digit_line = len(str(len(self.lines)))
 
         for i, line in enumerate(self.lines):
-            if self.offset_y + y < 34:
+            if self.offset_y + y < 10 + self.content_y_start:
                 y += self.font_size + 4
                 continue
 
