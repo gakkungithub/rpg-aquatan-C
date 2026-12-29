@@ -1,6 +1,6 @@
 // 05_loops_and_break.c
 int main() {
-  // // for文で1〜10まで出力（6でスキップ）
+  // // for文で1～10まで出力（6でスキップ）
   // int test;
   // int sum = 0;
   // for (int i = 1; i <= 10; i++) {
@@ -101,7 +101,7 @@ int main() {
 
 // // 05_loops_and_break.c
 // int main() {
-//   // for文で1〜10まで出力（6でスキップ）
+//   // for文で1～10まで出力（6でスキップ）
 //   // int test;
 //   // int sum = 0;
 //   // for (int i = 1; i <= 10; i++) {

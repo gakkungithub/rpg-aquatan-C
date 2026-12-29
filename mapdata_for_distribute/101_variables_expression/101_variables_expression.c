@@ -2,7 +2,7 @@
 int main(void) {
   int day = 3;               // 経過日数
   float base_temp = 15.0f;   // 基本気温(℃)
-  float humidity = 0.65f;    // 湿度(0〜1)
+  float humidity = 0.65f;    // 湿度(0～1)
   double pressure = 1013.25; // 気圧(hPa)
   char weather_code = 'S';   // S:晴れ, R:雨など
 
