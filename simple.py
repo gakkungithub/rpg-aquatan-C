@@ -5444,10 +5444,28 @@ class ErrorDialogWindow(ScrollableWindow):
             self.close()
 
 
-def input_mode_labels() -> dict[str, str]:
-    """操作方法の選択ボタンのラベル (括弧内は選択に使うキー)"""
-    return ({"keyboard": "Keyboard & Mouse (K)", "touch": "Touch Panel (T)"} if ISENGLISH
-            else {"keyboard": "キーボード・マウス (K)", "touch": "タッチパネル (T)"})
+BUTTON_ICON_PADDING = 2  # ボタンの枠とアイコンの間の余白
+UNSELECTED_ICON_ALPHA = 110  # 選択していない操作方法のアイコンの不透明度
+
+
+def load_button_icon(file: str, button_size: tuple[int, int]) -> pygame.Surface:
+    """リポジトリ直下のアイコンを、周りの透明な余白を除き、縦横比を保ってボタンに収まる大きさにして読み込む"""
+    image = load_image("", file)
+    image = image.subsurface(image.get_bounding_rect())
+    scale = min((button_length - BUTTON_ICON_PADDING * 2) / image_length
+                for button_length, image_length in zip(button_size, image.get_size()))
+    return pygame.transform.smoothscale(image, (round(image.get_width() * scale), round(image.get_height() * scale)))
+
+
+def load_input_mode_icons(button_size: tuple[int, int]) -> dict[str, pygame.Surface]:
+    """操作方法の選択ボタンのアイコン"""
+    return {"keyboard": load_button_icon("keyboard.png", button_size), "touch": load_button_icon("touch_panel.png", button_size)}
+
+
+def draw_input_mode_icon(surface: pygame.Surface, icon: pygame.Surface, button_rect: pygame.Rect, is_selected: bool):
+    """操作方法のアイコンをボタンの中央に描く (選択していない方は薄くする)"""
+    icon.set_alpha(255 if is_selected else UNSELECTED_ICON_ALPHA)
+    surface.blit(icon, icon.get_rect(center=button_rect.center))
 
 
 class FirstGuideWindow(Window):
@@ -5483,6 +5501,7 @@ class FirstGuideWindow(Window):
             "touch": pygame.Rect((right_button_left, 195), self.BUTTON_SIZE),
             "start": pygame.Rect((self.WIDTH - 300) // 2, 265, 300, 50),
         }
+        self.input_mode_icons = load_input_mode_icons(self.BUTTON_SIZE)
         self.pressed_button: str | None = None
 
     def draw(self, screen: pygame.Surface):
@@ -5505,7 +5524,7 @@ class FirstGuideWindow(Window):
             label_surf, _ = self.font.render(row_label, self.TEXT_COLOR)
             self.surface.blit(label_surf, label_surf.get_rect(left=self.LABEL_LEFT, centery=self.button_rects[button_name].centery))
 
-        labels = {"japanese": "日本語", "english": "English", **input_mode_labels(),
+        labels = {"japanese": "日本語", "english": "English",
                   "start": "Start the tutorial" if ISENGLISH else "チュートリアルを始める"}
         selected_buttons = ("english" if ISENGLISH else "japanese", INPUT_MODE)
         for button_name, rect in self.button_rects.items():
@@ -5516,6 +5535,9 @@ class FirstGuideWindow(Window):
             else:
                 bg_color, label_color = StageButtonWindow.INPUT_MODE_UNSELECTED_COLORS
             pygame.draw.rect(self.surface, bg_color, rect, border_radius=6)
+            if button_name in self.input_mode_icons:
+                draw_input_mode_icon(self.surface, self.input_mode_icons[button_name], rect, button_name == INPUT_MODE)
+                continue
             label_surf, _ = self.font.render(labels[button_name], label_color)
             self.surface.blit(label_surf, label_surf.get_rect(center=rect.center))
 
@@ -5562,7 +5584,7 @@ class StageButtonWindow:
     COLOR_SUPPORT_BG_COLOR = (170, 205, 235)
     COLOR_SUPPORT_FG_COLOR = (40, 40, 40)
     CHECKBOX_SIZE = 14
-    CHECKBOX_PADDING = 6  # ボタンの左端とチェックボックスの間、チェックボックスと文字の間の余白
+    CHECKBOX_PADDING = 6  # ボタンの左端とチェックボックスの間の余白
     INPUT_MODE_BUTTON_WIDTH = 140
     INPUT_MODE_BUTTON_HEIGHT = 40
     # 選択中の操作方法のボタンは明るく、選択していない方は暗く表示する
@@ -5589,6 +5611,9 @@ class StageButtonWindow:
             "touch": pygame.Rect(input_mode_button_x, self.sm_window.y + self.sm_window.height - self.INPUT_MODE_BUTTON_HEIGHT,
                                  self.INPUT_MODE_BUTTON_WIDTH, self.INPUT_MODE_BUTTON_HEIGHT),
         }
+        self.tutorial_icon = load_button_icon("tutorial_icon.png", self.tutorial_button_rect.size)
+        self.color_support_icon = load_button_icon("color_support.png", self.color_support_button_rect.size)
+        self.input_mode_icons = load_input_mode_icons((self.INPUT_MODE_BUTTON_WIDTH, self.INPUT_MODE_BUTTON_HEIGHT))
         # 見出しは操作方法の選択ボタンの真横だと窮屈なので、ボタンの下に置き、その下にステージウィンドウを置く
         self.header_top = self.input_mode_button_rects["touch"].bottom + self.INPUT_MODE_BUTTON_TO_HEADER_GAP
         # 言語を切り替えてもステージウィンドウの位置が変わらないよう、両言語のうち高い方の見出しの高さを使う
@@ -5653,12 +5678,10 @@ class StageButtonWindow:
 
         # チュートリアルボタン
         pygame.draw.rect(screen, (0, 255, 0), self.tutorial_button_rect)
-        tutorial_label_surf, _ = self.mini_button_font.render("Tutorial" if ISENGLISH else "チュートリアル", (0, 0, 0))
-        tutorial_label_rect = tutorial_label_surf.get_rect(center=self.tutorial_button_rect.center)
-        screen.blit(tutorial_label_surf, tutorial_label_rect)
+        screen.blit(self.tutorial_icon, self.tutorial_icon.get_rect(center=self.tutorial_button_rect.center))
 
         # 色覚サポートのチェックボックス
-        # 文字は項目名のまま変えず、オン/オフはチェックの有無で示す (文字が状態なのか押した後の状態なのかで迷わせないため)
+        # アイコンは変えず、オン/オフはチェックの有無で示す (アイコンが状態なのか押した後の状態なのかで迷わせないため)
         self._draw_color_support_checkbox(screen)
 
         # ゲームモード/デバッグモードのボタン
@@ -5669,18 +5692,12 @@ class StageButtonWindow:
         english_mode_label_rect = english_mode_label_surf.get_rect(center=self.english_mode_button_rect.center)
         screen.blit(english_mode_label_surf, english_mode_label_rect)
 
-        # 操作方法の選択ボタン (括弧内は選択に使うキー)
-        labels = input_mode_labels()
+        # 操作方法の選択ボタン
         for input_mode, rect in self.input_mode_button_rects.items():
-            bg_color, label_color = self.INPUT_MODE_SELECTED_COLORS if input_mode == INPUT_MODE else self.INPUT_MODE_UNSELECTED_COLORS
+            is_selected = input_mode == INPUT_MODE
+            bg_color, _ = self.INPUT_MODE_SELECTED_COLORS if is_selected else self.INPUT_MODE_UNSELECTED_COLORS
             pygame.draw.rect(screen, bg_color, rect, border_radius=6)
-            # ボタン幅に収まらない場合は収まるまで文字を小さくする
-            self.mini_button_font.size = self.MINI_BUTTON_FONT_SIZE
-            while self.mini_button_font.size > 8 and self.mini_button_font.get_rect(labels[input_mode]).width > rect.width - 8:
-                self.mini_button_font.size -= 1
-            label_surf, _ = self.mini_button_font.render(labels[input_mode], label_color)
-            screen.blit(label_surf, label_surf.get_rect(center=rect.center))
-        self.mini_button_font.size = self.MINI_BUTTON_FONT_SIZE
+            draw_input_mode_icon(screen, self.input_mode_icons[input_mode], rect, is_selected)
 
         self.sm_window.draw(screen)
         self.level_window.draw(screen)
@@ -5704,15 +5721,9 @@ class StageButtonWindow:
                 (box.right - 3, box.top + 3),
             ], 3)
 
-        label = "Color Support" if ISENGLISH else "色覚サポート"
-        label_left = box.right + self.CHECKBOX_PADDING
-        # ボタン幅に収まらない場合は収まるまで文字を小さくする
-        self.mini_button_font.size = self.MINI_BUTTON_FONT_SIZE
-        while self.mini_button_font.size > 8 and self.mini_button_font.get_rect(label).width > rect.right - label_left - 2:
-            self.mini_button_font.size -= 1
-        label_surf, _ = self.mini_button_font.render(label, self.COLOR_SUPPORT_FG_COLOR)
-        screen.blit(label_surf, label_surf.get_rect(midleft=(label_left, rect.centery)))
-        self.mini_button_font.size = self.MINI_BUTTON_FONT_SIZE
+        # アイコンはチェックボックスの右の空きの中央に置く
+        icon_area = pygame.Rect(box.right, rect.top, rect.right - box.right, rect.height)
+        screen.blit(self.color_support_icon, self.color_support_icon.get_rect(center=icon_area.center))
 
     def is_clicked(self, pos):
         # ステージの内容と説明を両方code_namesリストに格納したいので、ステージボタンはインデックスで取得する
@@ -7182,11 +7193,13 @@ class SoundManageWindow(Window):
     DRAW_BORDER = False
     KNOB_SIZE = 8
     SLIDER_RECT_SIZE = 2
-    FONT_COLOR = Color(255, 0, 0, 255)
+    FONT_SIZE = 20  # "BGM" が、左端まで動かしたノブに重ならない大きさ
+    FONT_COLOR = Color(255, 255, 255, 255)  # 黒い背景の赤は1型の色覚では暗く見えるので使わない
+    LABEL_LEFT = 8
     SLIDER_COVERED_COLOR = Color(255, 255, 0, 255)
 
     def __init__(self, rect: pygame.Rect):
-        Window.__init__(self, rect, 12)
+        Window.__init__(self, rect, self.FONT_SIZE)
 
         # 1/3 ~ 8/9の範囲で音量調整ノブを調整する
         self.knob_min_x = self.x + self.width * 1/3
@@ -7197,18 +7210,14 @@ class SoundManageWindow(Window):
         self.se_knob_y = float(self.y + self.height * 2/3)
         self.is_visible = True
 
-    def draw_string(self, x: int, y: int, string: str):
-        """文字列出力"""
-        surf, rect = self.font.render(string, self.FONT_COLOR)
-        self.surface.blit(surf, (x, y+(self.font_size)-rect[3]))
-
     def draw(self, screen: pygame.Surface):
         if not self.is_visible:
             return
 
         Window.draw(self)
-        for knob_x, knob_y, label in ((self.bgm_knob_x, self.bgm_knob_y, "BGM vol" if ISENGLISH else "BGM音量"), (self.se_knob_x, self.se_knob_y, "SE vol" if ISENGLISH else "SE音量")):
-            self.draw_string(10, knob_y - self.y - self.font_size // 2, label)
+        for knob_x, knob_y, label in ((self.bgm_knob_x, self.bgm_knob_y, "BGM"), (self.se_knob_x, self.se_knob_y, "SE")):
+            label_surf, _ = self.font.render(label, self.FONT_COLOR)
+            self.surface.blit(label_surf, label_surf.get_rect(midleft=(self.LABEL_LEFT, round(knob_y - self.y))))
             pygame.draw.rect(self.surface, self.SLIDER_COVERED_COLOR, pygame.Rect(self.knob_min_x - self.x, knob_y - self.y - self.SLIDER_RECT_SIZE, knob_x - self.knob_min_x, self.SLIDER_RECT_SIZE * 2))
             pygame.draw.circle(self.surface, self.SLIDER_COVERED_COLOR, (knob_x - self.x, knob_y - self.y), self.KNOB_SIZE)
         Window.blit(self, screen)
