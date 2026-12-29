@@ -504,6 +504,7 @@ def main():
                             sbw_scroll_mouse_pos = event.pos
 
                 SBWND.level_window.update()
+                SBWND.stage_select_guide.update()
                 SBWND.draw(screen)
                 pygame.display.update()
                 stage_select_clock.tick(MAX_FRAME_PER_SEC)
@@ -3688,6 +3689,7 @@ class PauseWindow(Window):
     GUIDE_TEXT_FONT_SIZE = 20  # 操作説明の文字の大きさ (一番長い行が右のページ切り替えボタンに重ならない大きさ)
     GUIDE_TEXT_LINE_GAP = 4  # 操作説明の行と行の間隔
     # 「Pause」ラベル、ゲーム/ステージ選択画面に戻るボタン、操作説明を、上から順に並べる
+    SOUND_WINDOW_TO_TITLE_GAP = 20  # 音量の設定の下端から「Pause」ラベルの上端までの間隔
     TITLE_FONT_SIZE = 40
     TITLE_TO_MENU_BUTTON_GAP = 20  # 「Pause」ラベルの下端からボタンの上端までの間隔
     # 一番長い「ステージ選択画面に戻る (Q)」が MENU_BUTTON_FONT_SIZE のまま収まる幅
@@ -3705,8 +3707,8 @@ class PauseWindow(Window):
         Window.__init__(self, rect, 16)
 
         self.sm_window = SoundManageWindow(pygame.Rect(self.rect.width * 4/5 - 10, 50, self.rect.width * 1/5, 90))
-        # 「Pause」ラベルは、ステージ選択画面の見出しと同じく、音量の設定の下端から間隔を空けて置く
-        self.title_y = self.sm_window.y + self.sm_window.height + StageButtonWindow.INPUT_MODE_BUTTON_TO_HEADER_GAP
+        # 「Pause」ラベルは、音量の設定の下端から間隔を空けて置く
+        self.title_y = self.sm_window.y + self.sm_window.height + self.SOUND_WINDOW_TO_TITLE_GAP
         button_width, button_height = self.MENU_BUTTON_SIZE
         button_y = self.title_y + self.font.get_rect("Pause", size=self.TITLE_FONT_SIZE).height + self.TITLE_TO_MENU_BUTTON_GAP
         self.button_toGame_rect = pygame.Rect(self.rect.width // 2 - self.MENU_BUTTON_GAP // 2 - button_width, button_y, button_width, button_height)
@@ -5561,6 +5563,52 @@ class FirstGuideWindow(Window):
         return None
 
 
+class StageSelectGuide:
+    """ステージ選択画面で、ゴールキャラが吹き出しで「ステージを選んでね!」と話しかける表示 (見出しの代わり)"""
+    CHARA_NAME = "15161"  # main 関数のゴールキャラ (マップ生成部が置くキャラと同じ)
+    CHARA_SIZE = GS * 2
+    FONT_SIZE = 24
+    TEXT_COLOR = (30, 30, 30)
+    BUBBLE_COLOR = (255, 255, 255)
+    BORDER_COLOR = (30, 30, 30)
+    BORDER_WIDTH = 3
+    BUBBLE_PADDING = (18, 13)  # 文字と吹き出しの縁の間の余白 (横、縦)
+    BUBBLE_RADIUS = 14
+    TAIL_SIZE = (16, 18)  # キャラに向けた三角の長さと幅
+    CHARA_TO_TAIL_GAP = 4
+    animcycle = Character.animcycle
+
+    def __init__(self, bottom: int):
+        """bottom: キャラの足元の高さ"""
+        self.font = CachedFont(resource_path(FONT_DIR + FONT_NAME), self.FONT_SIZE)
+        # ステージ選択画面ではまだ load_charachips() が呼ばれていないので、このキャラの画像だけを読み込む
+        images = split_image(load_image("charachip", f"{self.CHARA_NAME}.png", TRANS_COLOR))
+        # ドット絵なので、ぼかさずに2倍にする
+        self.images = [pygame.transform.scale(image, (self.CHARA_SIZE, self.CHARA_SIZE)) for image in images[DOWN * 4:DOWN * 4 + 4]]
+        self.chara_top = bottom - self.CHARA_SIZE
+        self.frame = 0
+
+    def update(self):
+        self.frame += 1
+
+    def draw(self, screen: pygame.Surface):
+        text_surf, _ = self.font.render("Pick a stage !" if ISENGLISH else "ステージを選んでね！", self.TEXT_COLOR)
+        # 吹き出しは文字の大きさに合わせて作るので、言語を変えても文字がはみ出さない。画面の左右中央に置き、キャラをその左に立たせる
+        bubble = text_surf.get_rect().inflate(self.BUBBLE_PADDING[0] * 2, self.BUBBLE_PADDING[1] * 2)
+        tail_length, tail_width = self.TAIL_SIZE
+        bubble.center = (SBW_WIDTH // 2, self.chara_top + self.CHARA_SIZE // 2)
+        chara_left = bubble.left - tail_length - self.CHARA_TO_TAIL_GAP - self.CHARA_SIZE
+        screen.blit(self.images[self.frame // self.animcycle % 4], (chara_left, self.chara_top))
+        pygame.draw.rect(screen, self.BUBBLE_COLOR, bubble, border_radius=self.BUBBLE_RADIUS)
+        pygame.draw.rect(screen, self.BORDER_COLOR, bubble, self.BORDER_WIDTH, border_radius=self.BUBBLE_RADIUS)
+        # 三角の付け根は縁の内側まで重ね、吹き出しとの境目の線を消す
+        tail = [(bubble.left + self.BORDER_WIDTH, bubble.centery - tail_width // 2), (bubble.left - tail_length, bubble.centery),
+                (bubble.left + self.BORDER_WIDTH, bubble.centery + tail_width // 2)]
+        pygame.draw.polygon(screen, self.BUBBLE_COLOR, tail)
+        pygame.draw.lines(screen, self.BORDER_COLOR, False, tail, self.BORDER_WIDTH)
+        screen.blit(text_surf, text_surf.get_rect(center=bubble.center))
+
+
 class StageButtonWindow:
     """ステージセレクトボタンウィンドウ"""
     # 全20ステージ版の一覧 (切り替え用に残している)
@@ -5574,11 +5622,9 @@ class StageButtonWindow:
     code_explanations = ["変数の宣言と計算", "条件文と関数", "繰り返し文", "配列と構造体", "ポインタ"]
     code_explanations_en = ["Variable", "Cond, Func", "Loops", "Array, Struct", "Pointer"]
 
-    FONT_SIZE = 24
     MINI_BUTTON_FONT_SIZE = 12
-    FONT_COLOR = (255, 255, 255)
-    HEADER_TO_STAGE_WINDOW_GAP = 25  # 見出しの下端からステージウィンドウの上端までの間隔
-    INPUT_MODE_BUTTON_TO_HEADER_GAP = 20  # 操作方法の選択ボタン(下側)の下端から見出しの上端までの間隔
+    GUIDE_TO_STAGE_WINDOW_GAP = 4  # ゴールキャラの足元とステージウィンドウの上端の間隔
+    INPUT_MODE_BUTTON_TO_STAGE_WINDOW_GAP = 70  # 操作方法の選択ボタン(下側)の下端からステージウィンドウの上端までの間隔 (ゴールキャラが立つ高さ)
     # 色覚サポートのボタンの色。暗い背景から浮き出し、1型・2型の色覚でも隣のボタン(緑、赤/青)と区別できる淡い水色にする
     # (3型の色覚ではチュートリアルのボタンにやや近い色に見えるが、強い色を避けて柔らかい色を優先した)
     COLOR_SUPPORT_BG_COLOR = (170, 205, 235)
@@ -5593,8 +5639,6 @@ class StageButtonWindow:
     LEVEL_WINDOW_GAP = 5  # レベル選択ウィンドウと、上の音量調整ウィンドウ・下のステージウィンドウとの間隔
 
     def __init__(self, error_message_list: list[str], is_debugger_error: bool, color_support: bool, level: int):
-        self.font = pygame.freetype.Font(resource_path(FONT_DIR + FONT_NAME), self.FONT_SIZE)
-
         self.rect = pygame.Rect(0, 0, SBW_WIDTH , SBW_HEIGHT)
         self.surface = pygame.Surface((self.rect[2], self.rect[3]))
         self.surface.fill((185, 148, 39))
@@ -5614,16 +5658,13 @@ class StageButtonWindow:
         self.tutorial_icon = load_button_icon("tutorial_icon.png", self.tutorial_button_rect.size)
         self.color_support_icon = load_button_icon("color_support.png", self.color_support_button_rect.size)
         self.input_mode_icons = load_input_mode_icons((self.INPUT_MODE_BUTTON_WIDTH, self.INPUT_MODE_BUTTON_HEIGHT))
-        # 見出しは操作方法の選択ボタンの真横だと窮屈なので、ボタンの下に置き、その下にステージウィンドウを置く
-        self.header_top = self.input_mode_button_rects["touch"].bottom + self.INPUT_MODE_BUTTON_TO_HEADER_GAP
-        # 言語を切り替えてもステージウィンドウの位置が変わらないよう、両言語のうち高い方の見出しの高さを使う
-        header_height = max(self.font.get_rect(text).height for text in ("Stage Select", "ステージ選択"))
-        self.header_bottom = self.header_top + header_height
         # 画面右端と音量調整ウィンドウの間の余白を、ステージウィンドウの左右にも空ける
         side_margin = SBW_WIDTH - (self.sm_window.x + self.sm_window.width)
-        self.stage_window = StageSelectWindow(side_margin, self.header_bottom + self.HEADER_TO_STAGE_WINDOW_GAP, SBW_WIDTH - side_margin * 2)
+        self.stage_window = StageSelectWindow(side_margin, self.input_mode_button_rects["touch"].bottom + self.INPUT_MODE_BUTTON_TO_STAGE_WINDOW_GAP,
+                                              SBW_WIDTH - side_margin * 2)
         self.stage_window.show()
-        # レベル選択は音量調整ウィンドウの下、見出しの右の空きに置く (見出しとステージウィンドウの位置は変えない)
+        self.stage_select_guide = StageSelectGuide(self.stage_window.y - self.GUIDE_TO_STAGE_WINDOW_GAP)
+        # レベル選択は音量調整ウィンドウの下、ゴールキャラの吹き出しの右の空きに置く (ステージウィンドウの位置は変えない)
         level_window_top = self.sm_window.y + self.sm_window.height + self.LEVEL_WINDOW_GAP
         self.level_window = LevelSelectWindow(
             pygame.Rect(self.sm_window.x, level_window_top, self.sm_window.width,
@@ -5672,9 +5713,8 @@ class StageButtonWindow:
 
         screen.blit(self.bg_image, (0, 0))
 
-        header_surf, _ = self.font.render("Stage Select" if ISENGLISH else "ステージ選択", self.FONT_COLOR)
-        screen.blit(header_surf, header_surf.get_rect(left=SBW_WIDTH // 2 - self.FONT_SIZE * 3, top=self.header_top))
         self.stage_window.draw(screen)
+        self.stage_select_guide.draw(screen)
 
         # チュートリアルボタン
         pygame.draw.rect(screen, (0, 255, 0), self.tutorial_button_rect)
