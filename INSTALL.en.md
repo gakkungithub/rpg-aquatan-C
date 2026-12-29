@@ -158,7 +158,7 @@ cd rpg-aquatan-C
 | Start (normal window, with sound) | `.\scripts\run_docker_windows.bat` (you can also double-click it in Explorer) |
 | Start (browser, no sound) | Run `.\scripts\run_docker_windows.bat novnc` and open http://localhost:6080/vnc.html. For when WSLg is not available |
 | Update | Run `git pull`, then start as usual (only the changed parts of the image are rebuilt) |
-| Quit the game | Close the window. For the browser version, press Ctrl+C in the PowerShell where you started it (the quit key Cmd+W is for Mac and may not work on Windows) |
+| Quit the game | In a stage, push the Quit game button on the pause screen. On the stage select screen, close the window (for the browser version, press Ctrl+C in the PowerShell where you started it). The quit key Cmd+W is for Mac |
 | Quit Docker (to free memory) | Right-click the whale icon at the bottom right of the taskbar, choose "Quit Docker Desktop", and run `wsl --shutdown` after the icon disappears |
 
 ### Where records are kept
