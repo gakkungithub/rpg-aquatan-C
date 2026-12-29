@@ -118,6 +118,21 @@ APP_VERSION=0.3.0 ./scripts/build_windows.sh
 - `packaging/windows/`: ランチャー。処理は `launcher.ps1` にまとめ、Windows 標準の Windows PowerShell 5.1 で動く書き方を保ちます。
 - 更新と削除では、取り出した記録の SHA256 が元と一致したときだけ、古い環境を消します。更新で退避した記録の場所は、戻し終わるまで `%LOCALAPPDATA%\AquaDungeonC\pending-restore.txt` に残します。
 
+#### 作った配布物を Mac で確かめる (開発者向け)
+
+`build_windows.sh` で zip を作った後に、Windows 版を Mac の中で確かめられます (約10分。Apple Silicon の Mac と、Docker が必要)。
+
+```bash
+APP_VERSION=0.3.0 ./scripts/check_windows.sh
+```
+
+- 時間がかかるので、ビルドのたびには実行しません。マップ生成部、LLDB サーバ、C のコンパイル、ステージの C プログラム、`docker/` を変えたときに使います。画面だけの変更では不要です。
+- WSL 環境を Mac の CPU 用に作り直してコンテナの中で起動し、ゲームの起動とコンテナの制限を確かめます。
+- 配布する x86_64 のゲームは、仮想マシン (QEMU) で動かします。Mac の Docker の x86_64 エミュレーションでは、LLDB がブレークポイントで止まれないためです。
+- どちらでも、全ステージをスキップあり・なしで最後まで自動で進め、行動の順番を macOS 版と比べます。結果とログは `build/windows_check/result/` に残ります。
+- 実行中はポート 9999 を使うので、ゲームを終了しておいてください。
+- ランチャー、WSL への取り込み、WSLg の画面と音、実際の速さは、Windows の実機でしか確かめられません。
+
 ## Windows で動かす (Docker)
 
 開発者向けに、Docker Desktop を使ってリポジトリから直接動かす方法です。遊ぶだけなら、上の配布版を使ってください。
