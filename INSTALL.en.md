@@ -124,6 +124,21 @@ APP_VERSION=0.3.0 ./scripts/build_windows.sh
 - `packaging/windows/`: the launcher. The processing is in `launcher.ps1`, which must keep working with Windows PowerShell 5.1, which comes with Windows.
 - Updating and deleting remove the old environment only when the SHA256 of the exported records matches the originals. The location of the records saved by an update stays in `%LOCALAPPDATA%\AquaDungeonC\pending-restore.txt` until they are restored.
 
+#### Checking the distributed files on a Mac (for developers)
+
+After creating the zip with `build_windows.sh`, you can check the Windows version on a Mac (about 10 minutes; needs a Mac with Apple Silicon and Docker).
+
+```bash
+APP_VERSION=0.3.0 ./scripts/check_windows.sh
+```
+
+- It takes time, so it is not run for every build. Use it after changing the map generator, the LLDB server, how C is compiled, the C programs of the stages or `docker/`. It is not needed for changes to the screens only.
+- The WSL environment is rebuilt for the CPU of the Mac and started in a container, to check that the game starts and that the container restrictions are applied.
+- The distributed x86_64 game runs in a virtual machine (QEMU), because LLDB cannot stop at breakpoints under the x86_64 emulation of Docker on a Mac.
+- In both, every stage is played automatically to the end, with and without skipping, and the order of the actions is compared with the macOS version. The results and logs remain in `build/windows_check/result/`.
+- It uses port 9999, so quit the game before running it.
+- The launcher, importing into WSL, the screen and sound of WSLg, and the actual speed can only be checked on a Windows PC.
+
 ## Running on Windows (Docker)
 
 This is for developers and runs the game directly from the repository with Docker Desktop. If you only want to play, use the distributed version above.

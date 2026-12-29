@@ -1,0 +1,16 @@
+# WSL 環境のコンテナの起動が済んでから wsl_env.sh を動かし、その終了コードでコンテナを終わらせる (scripts/check_windows.sh が使う)。
+# docker exec で始めると、起動中の systemd と競合し、ゲームのコンテナの制限に使う cgroup を用意できないことがある。
+[Unit]
+Description=Check the WSL environment of AquaDungeon C
+Wants=multi-user.target
+After=multi-user.target docker.service
+SuccessAction=exit
+FailureAction=exit
+
+[Service]
+Type=oneshot
+TimeoutStartSec=15min
+Environment=HOME=/root
+ExecStart=/bin/sh /check/wsl_env.sh
+StandardOutput=append:/result/wsl.log
+StandardError=append:/result/wsl.log
