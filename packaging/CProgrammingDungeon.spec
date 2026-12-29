@@ -18,6 +18,7 @@ RESOURCE_DIRS = ["font", "data", "mapchip", "charachip", "itemchip", "background
 ROOT_IMAGES = ["arrow.png", "color_support.png", "command.png", "comment.png", "foot.png", "forward.png", "info.png",
                "item_info_close.png", "item_info_open.png", "keyboard.png", "language.png", "mouse_click.png",
                "mouse_scroll.png", "pause.png", "reaction.png", "star.png",
+               "status_hp.png", "status_mp.png", "status_place.png", "status_rp.png",
                "title_code.png", "title_item.png", "title_log.png", "touch_click_guide.png",
                "touch_panel.png", "touch_scroll_guide.png", "tutorial_icon.png"]
 

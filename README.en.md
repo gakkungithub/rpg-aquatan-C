@@ -66,7 +66,7 @@ Each stage button shows your record at the selected level.
 
 - Number of ★: the ratio of HP left when you cleared the stage (0 to 5)
 - Gold medal: cleared with a full score
-- Shield with "MP" crossed out: cleared without using MP
+- Shield with a crossed-out shell (MP): cleared without using MP
 
 ### Goal
 
@@ -86,10 +86,10 @@ Press the **p key** (the Pause button on a touch panel) during the game to see t
 | Action to forward (open a door, talk to a character) | space / Enter / z key | Forward button |
 | Action on foot (open a treasure box, get into a warp zone) | f key | Foot button |
 | Show the commands | c key | Command button |
-| Hint | m key / Hint button | Hint button |
-| Rollback | r key / Rollback button | Rollback button |
+| Hint | m key / shell button in the status window | Shell button in the status window |
+| Rollback | r key / swirl button in the status window | Swirl button in the status window |
 | Pause | p key | Pause button |
-| Quit the game | Quit game button on the pause screen (Cmd+W also works on Mac) | Quit game button on the pause screen (Cmd+W also works on Mac) |
+| Quit the game | Quit game button on the pause screen / × button of the window | Quit game button on the pause screen / × button of the window |
 
 | | |
 |---|---|
@@ -121,7 +121,7 @@ Finishing a function or one iteration of a loop by yourself recovers your HP.
 
 | Window | Contents |
 |---|---|
-| Status (top left) | Stage, current location (function), HP, MP and RP, Hint and Rollback buttons |
+| Status (top left) | Stage, current function (pin), HP (heart), MP (shell, push it for a hint), RP (swirl, push it to roll back) |
 | Controls | Controls available now |
 | Log | Record of your actions |
 | Items (top right) | Variables you got and their values. For a pointer, you can also see the values it points to |
