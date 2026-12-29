@@ -73,7 +73,7 @@ Windows (x64) では、配布用の zip `AquaDungeonC-<版>-windows-x64.zip` を
 青い帽子のキャラを動かして、プログラムの処理の順にキャラに話しかけたり宝箱を開けたりしながら進み、ゴールのキャラにたどり着けばクリアです。\
 HP が 0 になるとゲームオーバーです。
 
-<img src="data/goal.png" alt="ゴールのキャラ" width="200">
+<img src="guide_imgs/goal.png" alt="ゴールのキャラ" width="200">
 
 ### 操作
 
@@ -93,7 +93,7 @@ HP が 0 になるとゲームオーバーです。
 
 | | |
 |---|---|
-| <img src="data/move.png" alt="移動" width="300"> | <img src="data/dash.png" alt="ダッシュ" width="300"> |
+| <img src="guide_imgs/move.png" alt="移動" width="300"> | <img src="guide_imgs/dash.png" alt="ダッシュ" width="300"> |
 
 ### プログラムとダンジョンの対応
 
@@ -108,8 +108,8 @@ HP が 0 になるとゲームオーバーです。
 
 | | |
 |---|---|
-| <img src="data/door.png" alt="ドアを開ける" width="300"> | <img src="data/characheckcondition.png" alt="条件のキャラ" width="300"> |
-| <img src="data/item_open.png" alt="宝箱を開ける" width="300"> | <img src="data/warp.png" alt="ワープゾーン" width="300"> |
+| <img src="guide_imgs/door.png" alt="ドアを開ける" width="300"> | <img src="guide_imgs/characheckcondition.png" alt="条件のキャラ" width="300"> |
+| <img src="guide_imgs/item_open.png" alt="宝箱を開ける" width="300"> | <img src="guide_imgs/warp.png" alt="ワープゾーン" width="300"> |
 
 関数やループに入るときは、スキップするかを聞かれます。\
 レベル2以上では、スキップに失敗する (ワープ装置が壊れる) ことがあり、そのときは自力で進めます。\
@@ -117,7 +117,7 @@ HP が 0 になるとゲームオーバーです。
 
 ### 画面
 
-<img src="data/status.png" alt="ゲーム画面" width="600">
+<img src="guide_imgs/status.png" alt="ゲーム画面" width="600">
 
 | ウィンドウ | 内容 |
 |---|---|
@@ -128,7 +128,7 @@ HP が 0 になるとゲームオーバーです。
 | ソースコード (右下) | プログラムと、今実行している行 |
 | ミニマップ | ダンジョンの全体と、ヒントの対象の方向 |
 
-ウィンドウの中はドラッグやホイール (タッチパネルでは指でなぞる) でスクロールでき、ボタンや「▷」を押すと詳しい情報を見られます。
+ウィンドウの中はドラッグやホイール (タッチパネルでは指でなぞる) でスクロールでき、ボタンや「▶」を押すと詳しい情報を見られます。
 
 ### ヒント・巻き戻し・コマンド
 
@@ -140,8 +140,8 @@ HP が 0 になるとゲームオーバーです。
 
 | | |
 |---|---|
-| <img src="data/hint_keyboard.png" alt="ヒント" width="400"> | <img src="data/rollback_keyboard.png" alt="巻き戻し" width="400"> |
-| <img src="data/command_window_on_keyboard.png" alt="コマンドの候補" width="400"> | <img src="data/stdin.png" alt="標準入力" width="400"> |
+| <img src="guide_imgs/hint_keyboard.png" alt="ヒント" width="400"> | <img src="guide_imgs/rollback_keyboard.png" alt="巻き戻し" width="400"> |
+| <img src="guide_imgs/command_window_on_keyboard.png" alt="コマンドの候補" width="400"> | <img src="guide_imgs/stdin.png" alt="標準入力" width="400"> |
 
 ## 開発履歴
 
@@ -187,6 +187,27 @@ HP が 0 になるとゲームオーバーです。
 - スクロールできるウィンドウにスクロールバーのつまみを付けました。
 - コマンドは候補から選ぶのではなく、コマンドウィンドウに `rollback`・`stdin`・`goto`・`jump`・`up` などのコマンドを直接打っていました。
 - ヒント (MP)、巻き戻しのポイント (RP)、レベル、タッチパネル、配布版のアプリは、この後に追加しました。
+
+### 2026年12月26日 (`v0.3.1`)
+
+11月1日のシステムから、遊びやすさと動く環境を大きく広げたバージョンです。画像は当時の画面です。
+
+| レベルと操作方法を選べるステージ選択画面 | 次の行動を教えるヒント |
+|---|---|
+| ![v0.3.1のステージ選択画面](README_imgs/v0.3.1_stage_select_ja.png) | ![v0.3.1のヒント](README_imgs/v0.3.1_hint_keyboard.png) |
+| **RP を使う巻き戻し** | **タッチパネルの操作とコマンドの候補** |
+| ![v0.3.1の巻き戻し](README_imgs/v0.3.1_rollback_keyboard.png) | ![v0.3.1のタッチパネルの操作](README_imgs/v0.3.1_command_window_on_touch.png) |
+
+| 分野 | 11月1日からの主な更新 |
+|---|---|
+| 解析 | 計算式の解析をクラスに整理し、`i++` などの副作用のある式、標準ライブラリ関数、`void` 関数、`for` 文の中の変数宣言に対応しました。 |
+| 助け | MP を使って次の行動を教わるヒントを追加しました。巻き戻しは RP を使う形に変え、戻るとミスで減った HP の半分が回復するようにしました。 |
+| 難しさ | レベル1〜3を追加しました。レベル2と3では、スキップが失敗することがあり、おとりの宝箱も出ます。関数やループを自力で進めると HP が回復します。 |
+| 操作 | キーボード・マウスとタッチパネルから選べるようにしました。WASD キー、長押しのダッシュ、ホイールでのスクロールも使えます。 |
+| 画面 | コマンドを候補から選べるようにし、ポインタの指す先の一覧と、初めて遊ぶ人をチュートリアルへ導く案内を追加しました。 |
+| 記録 | 満点のメダルと、MP を使わずにクリアした印を、レベルごとにステージ選択画面に表示します。 |
+| 環境 | ゲーム名を「AquaDungeon C」にし、macOS のアプリ (`v0.1.0` から) と Windows 版 (`v0.3.0` から) を配布できるようにしました。 |
+| 安定性 | C プログラムやデバッグシステムのエラーで止まらず、内容を表示してステージ選択画面に戻るようにしました。 |
 
 ## 開発のヒント
 

@@ -73,7 +73,7 @@ Each stage button shows your record at the selected level.
 Move the character with a blue hat, talk to characters and open treasure boxes in the order the program runs, and reach the goal character to clear the stage.\
 The game is over when your HP reaches 0.
 
-<img src="data/goal.png" alt="Goal character" width="200">
+<img src="guide_imgs/goal.png" alt="Goal character" width="200">
 
 ### Controls
 
@@ -93,7 +93,7 @@ Press the **p key** (the Pause button on a touch panel) during the game to see t
 
 | | |
 |---|---|
-| <img src="data/move.png" alt="Move" width="300"> | <img src="data/dash.png" alt="Dash" width="300"> |
+| <img src="guide_imgs/move.png" alt="Move" width="300"> | <img src="guide_imgs/dash.png" alt="Dash" width="300"> |
 
 ### Program and dungeon
 
@@ -108,8 +108,8 @@ Press the **p key** (the Pause button on a touch panel) during the game to see t
 
 | | |
 |---|---|
-| <img src="data/door.png" alt="Open a door" width="300"> | <img src="data/characheckcondition.png" alt="Condition character" width="300"> |
-| <img src="data/item_open.png" alt="Open a treasure box" width="300"> | <img src="data/warp.png" alt="Warp zone" width="300"> |
+| <img src="guide_imgs/door.png" alt="Open a door" width="300"> | <img src="guide_imgs/characheckcondition.png" alt="Condition character" width="300"> |
+| <img src="guide_imgs/item_open.png" alt="Open a treasure box" width="300"> | <img src="guide_imgs/warp.png" alt="Warp zone" width="300"> |
 
 When you enter a function or a loop, you are asked whether to skip it.\
 At level 2 or higher, a skip may fail (the warp device breaks), and then you go through it by yourself.\
@@ -117,7 +117,7 @@ Finishing a function or one iteration of a loop by yourself recovers your HP.
 
 ### Screen
 
-<img src="data/status.png" alt="Game screen" width="600">
+<img src="guide_imgs/status.png" alt="Game screen" width="600">
 
 | Window | Contents |
 |---|---|
@@ -128,7 +128,7 @@ Finishing a function or one iteration of a loop by yourself recovers your HP.
 | Source code (bottom right) | The program and the line running now |
 | Minimap | The whole dungeon and the direction of the hint target |
 
-You can scroll in windows by dragging or with the wheel (by sliding a finger on a touch panel), and click buttons or "▷" to see more details.
+You can scroll in windows by dragging or with the wheel (by sliding a finger on a touch panel), and click buttons or "▶" to see more details.
 
 ### Hint, rollback and commands
 
@@ -140,8 +140,8 @@ You can scroll in windows by dragging or with the wheel (by sliding a finger on 
 
 | | |
 |---|---|
-| <img src="data/hint_keyboard.png" alt="Hint" width="400"> | <img src="data/rollback_keyboard.png" alt="Rollback" width="400"> |
-| <img src="data/command_window_on_keyboard.png" alt="Commands" width="400"> | <img src="data/stdin.png" alt="Standard input" width="400"> |
+| <img src="guide_imgs/hint_keyboard.png" alt="Hint" width="400"> | <img src="guide_imgs/rollback_keyboard.png" alt="Rollback" width="400"> |
+| <img src="guide_imgs/command_window_on_keyboard.png" alt="Commands" width="400"> | <img src="guide_imgs/stdin.png" alt="Standard input" width="400"> |
 
 ## Development history
 
@@ -187,6 +187,27 @@ The system just before the expression analysis was organized into classes.
 - Scrollable windows got scroll bar knobs.
 - Commands were not chosen from a list but typed in the command window, such as `rollback`, `stdin`, `goto`, `jump` and `up`.
 - Hints (MP), rollback points (RP), levels, the touch panel mode and the distributed app were added after this.
+
+### December 26, 2026 (`v0.3.1`)
+
+This version made the November 1 system much easier to play and available on more platforms. The images show the screens at that time.
+
+| Stage select screen with levels and input modes | Hint that shows the next action |
+|---|---|
+| ![Stage select screen in v0.3.1](README_imgs/v0.3.1_stage_select_en.png) | ![Hint in v0.3.1](README_imgs/v0.3.1_hint_keyboard.png) |
+| **Rollback using RP** | **Touch panel controls and the command list** |
+| ![Rollback in v0.3.1](README_imgs/v0.3.1_rollback_keyboard.png) | ![Touch panel controls in v0.3.1](README_imgs/v0.3.1_command_window_on_touch.png) |
+
+| Area | Main updates since November 1 |
+|---|---|
+| Analysis | Organized the expression analysis into classes, and supported expressions with side effects such as `i++`, standard library functions, `void` functions and variable declarations in `for` statements. |
+| Help | Added hints, which use MP to show the next action. Rollbacks now use RP and restore half of the HP lost by mistakes. |
+| Difficulty | Added levels 1 to 3. At levels 2 and 3, skipping can fail and decoy treasure boxes appear. Going through a function or loop by yourself recovers HP. |
+| Controls | You can choose keyboard and mouse or touch panel. WASD keys, dashing by holding a key and scrolling with the wheel are also available. |
+| Screens | Commands are chosen from a list. Added a list of the values a pointer points to, and a guide that leads first-time players to the tutorial. |
+| Records | The stage select screen shows, for each level, a medal for a perfect score and a badge for clearing without MP. |
+| Platforms | Renamed the game to "AquaDungeon C", and made it available as a macOS app (from `v0.1.0`) and a Windows version (from `v0.3.0`). |
+| Stability | Errors in the C program or the debugging system no longer stop the game. It shows the error and returns to the stage select screen. |
 
 ## Tips for developing this system
 

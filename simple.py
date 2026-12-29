@@ -64,6 +64,8 @@ C_COMPILE_COMMAND = (["gcc", "-g"] if sys.platform == "darwin"
 
 FONT_DIR = "./font/"
 FONT_NAME = "PixelMplus12-Bold.ttf"
+ICON_DIR = "icons"  # ボタンやウィンドウに描く小さな画像
+GUIDE_IMAGE_DIR = "guide_imgs"  # ポーズ画面と README の説明画像
 
 # fpsはデフォルト
 MAX_FRAME_PER_SEC = 24
@@ -384,7 +386,7 @@ def main():
     ensure_mixer()
     # ウィンドウと Dock のアイコン (開発時に Python のアイコンが出ないようにする。アプリでは Info.plist のアイコンも使われる)。
     # Dock は渡した画像をそのまま描くので、アプリのアイコンと同じく余白を付ける (四隅まで描いた不透明な絵なら角も丸める)
-    pygame.display.set_icon(app_icon.make_app_icon(resource_path(os.path.join("data", "app_icon.png"))))
+    pygame.display.set_icon(app_icon.make_app_icon(resource_path(os.path.join("packaging", "app_icon.png"))))
     SMANAGER = SoundManager()
 
     error_message_list: list[str] = []
@@ -1203,26 +1205,26 @@ def draw_string(screen, x, y, string, color):
     screen.blit(surf, (x, y+(font_height-4)-rect[3]))
 
 
-def read_dat(file: str) -> list[list[str]]:
-    """data/*.datを読み、コメント行を除いた各行をカンマで分割して返す"""
-    with open(resource_path(os.path.join("data", file)), "r", encoding="utf-8") as fp:
+def read_chip_table(chip_dir: str) -> list[list[str]]:
+    """画像のフォルダにある、画像とidの対応表 (<フォルダ名>.dat) を読み、コメント行を除いた各行をカンマで分割して返す"""
+    with open(resource_path(os.path.join(chip_dir, f"{chip_dir}.dat")), "r", encoding="utf-8") as fp:
         return [line.rstrip().split(",") for line in fp if not line.startswith("#")]
 
 
 def load_charachips():
     """キャラクターチップをロードしてCharacter.imagesに格納"""
-    for data in read_dat("charachip.dat"):
+    for data in read_chip_table("charachip"):
         Character.images[data[1]] = split_image(load_image("charachip", f"{data[1]}.png", TRANS_COLOR))
 
 
 def load_mapchips():
     """マップチップをロードしてMap.imagesに格納 (画像のidの若い順に登録するので、idは配列の添字と一致する)"""
-    for _, name, movable, transparent, *_ in read_dat("mapchip.dat"):
+    for _, name, movable, transparent, *_ in read_chip_table("mapchip"):
         # transparent: 背景を透明にするか？
         Map.images.append(load_image("mapchip", f"{name}.png", -1 if int(transparent) == 0 else TRANS_COLOR))
         Map.movable_type.append(int(movable))
 
-    for data in read_dat("backgroundchip.dat"):
+    for data in read_chip_table("backgroundchip"):
         Map.bg_images.append(pygame.transform.smoothscale(load_image("backgroundchip", f"{data[1]}.png", -1).convert_alpha(), (32, 32)))
 
 class ItemChips():
@@ -1250,8 +1252,8 @@ class ItemChips():
         self.const_UI_map: dict[bool, pygame.Surface] = {True : pygame.transform.smoothscale(self.load_itemChip('shield.png'), (12,12)), False: None}
 
         self.info_UI: dict[bool, pygame.Surface] = {
-            True: pygame.image.load(resource_path("item_info_open.png")).convert_alpha(),
-            False: pygame.image.load(resource_path("item_info_close.png")).convert_alpha()
+            True: load_image(ICON_DIR, "item_info_open.png"),
+            False: load_image(ICON_DIR, "item_info_close.png")
         }
 
     def load_itemChip(self, name):
@@ -1440,17 +1442,17 @@ def load_ui_image(name: str) -> pygame.Surface:
     """毎フレーム描く UI 画像を、初めて使うときに一度だけ読み込んで使い回す
     (convert_alpha は画面の設定後でないと呼べないため、モジュールの読み込み時には読まない)"""
     if name not in _UI_IMAGE_CACHE:
-        _UI_IMAGE_CACHE[name] = pygame.image.load(resource_path(name)).convert_alpha()
+        _UI_IMAGE_CACHE[name] = load_image(ICON_DIR, name)
     return _UI_IMAGE_CACHE[name]
 
 
-# ステータスのアイコン (リポジトリ直下の画像)
+# ステータスのアイコン
 STATUS_ICON_FILES = {"place": "status_place.png", "HP": "status_hp.png", "MP": "status_mp.png", "RP": "status_rp.png"}
 
 
 def load_status_icon(name: Literal["place", "HP", "MP", "RP"], height: int) -> pygame.Surface:
     """ステータスのアイコンを、縦横比を保って height の高さで読み込む"""
-    image = load_image("", STATUS_ICON_FILES[name])
+    image = load_image(ICON_DIR, STATUS_ICON_FILES[name])
     return pygame.transform.smoothscale(image, (round(image.get_width() * height / image.get_height()), height))
 
 
@@ -3116,8 +3118,8 @@ class ScrollableWindow(Window):
         self.title_icon: pygame.Surface | None = None
 
     def load_title_icon(self, file: str):
-        """タイトルの左に描く、リポジトリ直下のアイコンを読み込む (TITLE_HEIGHT は ICON_TITLE_HEIGHT にしておくこと)"""
-        image = load_image("", file)
+        """タイトルの左に描くアイコンを読み込む (TITLE_HEIGHT は ICON_TITLE_HEIGHT にしておくこと)"""
+        image = load_image(ICON_DIR, file)
         image = image.subsurface(image.get_bounding_rect())
         if image.get_height() != self.TITLE_ICON_SIZE:
             image = pygame.transform.smoothscale(image, (round(image.get_width() * self.TITLE_ICON_SIZE / image.get_height()), self.TITLE_ICON_SIZE))
@@ -3337,7 +3339,7 @@ class MessageWindow(Window):
         self.next_flag = False
         self.hide_flag = False
 
-        self.cursor = load_image("data", "cursor.png", -1)
+        self.cursor = load_image(ICON_DIR, "cursor.png", -1)
         self.frame = 0
 
         # 1行の最大文字数
@@ -3914,7 +3916,7 @@ class PauseWindow(Window):
         # (タッチパネルではパソコンのキーボードを受け付けないので、キーの代わりに画面上のボタンで説明する)
         is_touch = INPUT_MODE == "touch"
         guide_image_names = [("move", "dash"), ("door", "characheckcondition"), ("expression",), ("item_open", "warp"), (f"command_window_on_{INPUT_MODE}", "stdin"), ("game_quit",), ("status", f"hint_{INPUT_MODE}"), (f"rollback_{INPUT_MODE}", "rollback_heal"), ("click", "scroll"), ("goal",)]
-        self.guide_images_list = [tuple(pygame.transform.smoothscale(load_image("data", f"{name}.png"), self.GUIDE_IMAGE_SIZE) for name in names) for names in guide_image_names]
+        self.guide_images_list = [tuple(pygame.transform.smoothscale(load_image(GUIDE_IMAGE_DIR, f"{name}.png"), self.GUIDE_IMAGE_SIZE) for name in names) for names in guide_image_names]
         self.guide_texts_list = [
             [["矢印ボタンで移動します" if is_touch else "矢印キーかWASDキーで移動します"], ["矢印ボタンを押し続けるとダッシュします" if is_touch else "矢印キーかWASDキーを押し続けるとダッシュします"]],
             [["Forwardボタンは前方へのアクションです" if is_touch else "space/Enterキーは前方へのアクションです", "条件文のキャラに向かうドアを開けます"], ["条件文のキャラに話しかけます", "条件が合致しないとダメージです"]],
@@ -3928,7 +3930,7 @@ class PauseWindow(Window):
             [["渦巻きのボタンか、Commandボタンの" if is_touch else "rキーか渦巻きのボタン、またはcキーの", "候補のrollbackで巻き戻す行を選びます",
               f"RP{ROLLBACK_RP_COST}を消費して、選んだ行の", "処理の直前に戻れます"],
              ["巻き戻すと、巻き戻し先からのミスで", "減ったHPの半分を回復します"]],
-            [["ウィンドウ内のボタンや「▷」は", "タップすると詳しい情報が見られます" if is_touch else "クリックすると詳しい情報が見られます"],
+            [["ウィンドウ内のボタンや「▶」は", "タップすると詳しい情報が見られます" if is_touch else "クリックすると詳しい情報が見られます"],
              ["ウィンドウの中は指でなぞると" if is_touch else "ウィンドウの中はドラッグや", "スクロールできます" if is_touch else "ホイールでスクロールできます"]],
             [["ダンジョンを進んでこの色の", "ゴールキャラを目指しましょう!!"]]
         ]
@@ -3945,7 +3947,7 @@ class PauseWindow(Window):
             [["push the swirl button, or choose" if is_touch else "press r key, the swirl button, or choose", "rollback with Command button," if is_touch else "rollback in the commands (c key),",
               f"then choose a line and spend {ROLLBACK_RP_COST} RP", "to go back to just before it"],
              ["rollback recovers half of the HP", "lost by mistakes since that line"]],
-            [["tap buttons or \"▷\" in windows" if is_touch else "click buttons or \"▷\" in windows", "to see more details"],
+            [["tap buttons or \"▶\" in windows" if is_touch else "click buttons or \"▶\" in windows", "to see more details"],
              ["slide a finger" if is_touch else "drag or use the wheel", "to scroll in windows"]],
             [["get deeper in a dungeon", "to a Goal character !!"]]
         ]
@@ -3981,11 +3983,11 @@ class PauseWindow(Window):
             (self.button_quit_rect, self.QUIT_BG_COLOR, "Quit game" if ISENGLISH else "ゲームを終了", None, self.QUIT_FONT_COLOR),
         ):
             face = draw_raised_button(self.surface, button_rect, bg_color, is_button_held(button_rect))
-            if is_keyboard and key_name is not None:
-                label = f"{label} ({key_name})"
+            if key_name is not None:
+                face = draw_button_key(self.surface, face, key_name, 2)
             # ボタン幅に収まらない場合は収まるまで文字を小さくする
             label_size = self.MENU_BUTTON_FONT_SIZE
-            while label_size > 8 and self.font.get_rect(label, size=label_size).width > button_rect.width - 12:
+            while label_size > 8 and self.font.get_rect(label, size=label_size).width > face.width - 20:
                 label_size -= 1
             label_surf, _ = self.font.render(label, font_color, size=label_size)
             self.surface.blit(label_surf, label_surf.get_rect(center=face.center))
@@ -4011,9 +4013,11 @@ class PauseWindow(Window):
         self.button_right.draw(self.surface)
         # キーボード・マウスを選んだときは、ページを切り替えるキーをボタンの下に添える
         if is_keyboard:
-            for button, key_label in ((self.button_left, "(←/a)"), (self.button_right, "(→/d)")):
-                label_surf, _ = self.font.render(key_label, self.TEXT_COLOR, size=self.GUIDE_PAGE_LABEL_FONT_SIZE)
-                self.surface.blit(label_surf, label_surf.get_rect(midtop=(button.rect.centerx, button.rect.bottom + self.GUIDE_PAGE_LABEL_GAP)))
+            for button, key_labels in ((self.button_left, "←A"), (self.button_right, "→D")):
+                for label, side in zip(key_labels, ("right", "left")):
+                    key = pygame.transform.scale_by(key_icon(label), 1.5)
+                    x = button.rect.centerx - 2 - key.get_width() if side == "right" else button.rect.centerx + 2
+                    self.surface.blit(key, (x, button.rect.bottom + self.GUIDE_PAGE_LABEL_GAP))
         # 今のページ番号 / 全ページ数 を、右下 (右のページ切り替えボタンの真下) に表示する
         page_surf, _ = self.font.render(f"{self.guide_images_index + 1} / {len(self.guide_images_list)}", self.TEXT_COLOR, size=self.GUIDE_PAGE_LABEL_FONT_SIZE)
         self.surface.blit(page_surf, page_surf.get_rect(midbottom=(self.button_right.rect.centerx, self.rect.height - self.EDGE_WIDTH - 10)))
@@ -4472,6 +4476,82 @@ class ItemWindow(ScrollableWindow):
         return None
 
 
+# region キーのアイコン
+# 白いキーに黒い文字。暗い背景では縁がなくても目立つが、ボタンの上では面の色に関係なく見えるよう縁取りを付ける
+KEY_ICON_SIZE = 18
+KEY_ICON_DEPTH = 3  # 下の縁 (キーの厚み) の高さ
+KEY_ICON_FACE_COLOR = (245, 245, 245)
+KEY_ICON_EDGE_COLOR = (135, 135, 135)
+KEY_ICON_LABEL_COLOR = (20, 20, 20)
+KEY_ICON_OUTLINE_COLOR = (40, 40, 50)
+KEY_ICON_LETTER_FONT_SIZE = 16
+KEY_ICON_WORD_FONT_SIZE = 12
+ARROW_KEY_POINTS = {
+    "←": ((-4, 0), (3, -5), (3, 5)), "→": ((4, 0), (-3, -5), (-3, 5)),
+    "↑": ((0, -4), (-5, 3), (5, 3)), "↓": ((0, 4), (-5, -3), (5, -3)),
+}
+# フォントの W と M は形が似ていて見分けにくいので、この2文字だけドットで描く (M は W の上下を逆にしたもの)
+W_DOTS = ("XX.......XX", "XX.......XX", "XX.......XX", "XX...X...XX", "XX..XXX..XX",
+          "XX.XX.XX.XX", "XXXX...XXXX", "XXX.....XXX", "XX.......XX")
+_KEY_ICON_CACHE: dict[tuple, pygame.Surface] = {}
+
+
+def key_icon(label: str, width: int = 0) -> pygame.Surface:
+    """キーの形のアイコン。width を省略すると、1文字なら正方形、それ以外は文字の長さに合わせる"""
+    if (icon := _KEY_ICON_CACHE.get((label, width))) is not None:
+        return icon
+
+    label_surf = None
+    if label in ("W", "M"):
+        label_surf = pygame.Surface((len(W_DOTS[0]), len(W_DOTS)), pygame.SRCALPHA)
+        for y, row in enumerate(W_DOTS if label == "W" else reversed(W_DOTS)):
+            for x, dot in enumerate(row):
+                if dot == "X":
+                    label_surf.set_at((x, y), KEY_ICON_LABEL_COLOR)
+    elif label not in ARROW_KEY_POINTS:
+        font_size = KEY_ICON_LETTER_FONT_SIZE if len(label) == 1 else KEY_ICON_WORD_FONT_SIZE
+        label_surf, _ = pygame.freetype.Font(resource_path(FONT_DIR + FONT_NAME), font_size).render(label, KEY_ICON_LABEL_COLOR)
+
+    icon_width = width or (KEY_ICON_SIZE if label_surf is None or len(label) == 1 else label_surf.get_width() + 10)
+    icon = pygame.Surface((icon_width, KEY_ICON_SIZE), pygame.SRCALPHA)
+    face_rect = pygame.Rect(0, 0, icon_width, KEY_ICON_SIZE - KEY_ICON_DEPTH)
+    pygame.draw.rect(icon, KEY_ICON_EDGE_COLOR, icon.get_rect(), border_radius=4)
+    pygame.draw.rect(icon, KEY_ICON_FACE_COLOR, face_rect, border_radius=4)
+    if label_surf is None:
+        center_x, center_y = face_rect.center
+        pygame.draw.polygon(icon, KEY_ICON_LABEL_COLOR, [(center_x + x, center_y + y) for x, y in ARROW_KEY_POINTS[label]])
+    else:
+        icon.blit(label_surf, label_surf.get_rect(center=face_rect.center))
+    _KEY_ICON_CACHE[(label, width)] = icon
+    return icon
+
+
+def outlined_key_icon(label: str, scale: int = 1) -> pygame.Surface:
+    """ボタンの上に描く、縁取りのあるキーのアイコン"""
+    cache_key = (label, "outlined", scale)
+    if (icon := _KEY_ICON_CACHE.get(cache_key)) is None:
+        key = key_icon(label)
+        icon = pygame.Surface((key.get_width() + 2, key.get_height() + 2), pygame.SRCALPHA)
+        pygame.draw.rect(icon, KEY_ICON_OUTLINE_COLOR, icon.get_rect(), border_radius=5)
+        icon.blit(key, (1, 1))
+        icon = _KEY_ICON_CACHE[cache_key] = pygame.transform.scale_by(icon, scale)
+    return icon
+
+
+BUTTON_KEY_MARGIN = 6
+
+
+def draw_button_key(surface: pygame.Surface, face: pygame.Rect, label: str, scale: int = 1) -> pygame.Rect:
+    """操作方法がキーボード・マウスのとき、ボタンの面の右端に押すキーを描き、ラベルを置ける残りの範囲を返す"""
+    if INPUT_MODE != "keyboard":
+        return face
+    icon = outlined_key_icon(label, scale)
+    icon_rect = icon.get_rect(midright=(face.right - BUTTON_KEY_MARGIN, face.centery))
+    surface.blit(icon, icon_rect)
+    return pygame.Rect(face.left, face.top, icon_rect.left - face.left, face.height)
+# endregion
+
+
 class StatusWindow(Window):
     """ステータスウィンドウ"""
     WHITE = pygame.Color(255, 255, 255, 255)
@@ -4621,7 +4701,17 @@ class StatusWindow(Window):
         icon = self.button_icons[label]
         icon.set_alpha(255 if is_enabled else self.DISABLED_ICON_ALPHA)
         self.surface.blit(icon, icon.get_rect(center=(face.left + self.BUTTON_ICON_CENTER_X, face.centery)))
-        self.draw_value(face.left + self.BUTTON_VALUE_X, face.centery, label, self.BUTTON_VALUE_COLOR if is_enabled else self.DISABLED_VALUE_COLOR)
+        value_color = self.BUTTON_VALUE_COLOR if is_enabled else self.DISABLED_VALUE_COLOR
+        if INPUT_MODE != "keyboard":
+            self.draw_value(face.left + self.BUTTON_VALUE_X, face.centery, label, value_color)
+            return
+        # キーボード・マウスでは、右側に値と、押すキーを上下に並べる
+        self.draw_value(face.left + self.BUTTON_VALUE_X, face.top + 10, label, value_color)
+        key = outlined_key_icon({"MP": "M", "RP": "R"}[label])
+        if not is_enabled:
+            key = key.copy()
+            key.set_alpha(self.DISABLED_ICON_ALPHA)
+        self.surface.blit(key, key.get_rect(right=face.right - 2, bottom=face.bottom - 1))
 
     def draw(self, screen):
         """メッセージを描画する
@@ -4803,6 +4893,10 @@ class CodeElementWindow(Window):
     HOVER_TEXT_COLOR = (255, 255, 255, 255)
     HOVER_BG_COLOR = (255, 0, 0, 255)
     WHITE = (255, 255, 255, 255)
+    TEXT_TOP = 13
+    LINK_BUTTON_HEIGHT = 26
+    LINK_BUTTON_PADDING_X = 8
+    LINK_BUTTON_LINE_GAP = 9  # ボタンのある行の文字の下端から、次の行の文字の上端まで
     TOP = 10
     HEIGHT = 200  # 適当に決めた高さ (この下にポインタの一覧ウィンドウを置く)
 
@@ -4846,11 +4940,11 @@ class CodeElementWindow(Window):
                 "switch", "continue", "break", "expression", "return"
             ] | Literal[""]
         ):
-        self.hoverLink_info_list: list[tuple[pygame.Surface, pygame.Rect, pygame.Rect]] = []
+        self.hoverLink_info_list: list[tuple[pygame.Surface, pygame.Rect]] = []
         self.baseComment_info_list: list[tuple[pygame.Surface, pygame.Rect]] = []
         self.hoverComment_list = [self.get_hover_comment(h) for h in hover]
 
-        x, y = 10, 10
+        x, y = 10, self.TEXT_TOP
         # 各行（'+'区切り）を処理
 
         for i, comment_by_line in enumerate(detail):
@@ -4867,18 +4961,19 @@ class CodeElementWindow(Window):
 
                 cond_surf, _ = self.font.render(
                     (
-                        ("EXP ▷" if ISENGLISH else "計算式 ▷")
+                        ("EXP" if ISENGLISH else "計算式")
                         if comment_type in ("expression", "for_initializer", "for_change", "return") else
-                        ("Cond ▷" if ISENGLISH else "条件 ▷")
+                        ("Cond" if ISENGLISH else "条件")
                     ),
                     self.HOVER_TEXT_COLOR
                 )
-                text_rect = cond_surf.get_rect(topleft=(x+6, y))
-                outer_rect = pygame.Rect(x+2, y-2, text_rect.width + 8, text_rect.height + 4)
-                self.hoverLink_info_list.append((cond_surf, text_rect, outer_rect))
-                x = outer_rect.right + 2
+                button_rect = pygame.Rect(x + 4, 0, cond_surf.get_width() + self.LINK_BUTTON_PADDING_X * 2, self.LINK_BUTTON_HEIGHT)
+                button_rect.centery = base_rect.centery
+                self.hoverLink_info_list.append((cond_surf, button_rect))
+                x = button_rect.right + 4
 
-            y = base_rect.bottom + 4
+            # ボタンは文字より高いので、次の行と重ならないように行の間隔を空ける
+            y = base_rect.bottom + (self.LINK_BUTTON_LINE_GAP if len(comment_by_line) > 1 else 4)
             # 最後の要素でなければ「かつ」を追加し、最後なら次に進めることを示す文を追加して改行する
             if comment_type == "if" and i < len(detail) - 1:
                 tail = "AND" if ISENGLISH else "かつ"
@@ -4896,7 +4991,7 @@ class CodeElementWindow(Window):
             self.baseComment_info_list.append((tail_surf, tail_rect))
             y = tail_rect.bottom + 4
 
-        if y != 10:
+        if y != self.TEXT_TOP:
             # 計算式コメントがあるなら計算式コメントと関数コメントの表示領域を区切る必要がある
             # ゆえに、その区切りラインを描画するためのスケール情報を取得する
             self.separator_line_info = ((10, y+4), (self.rect[2]-10, y+4), 4)
@@ -5059,7 +5154,7 @@ class CodeElementWindow(Window):
         return hover_comment_list
 
     def get_detail_text(self) -> str:
-        """説明文の各行のリンク(「条件 ▷」など)の位置に、そのリンクで開く式を入れた文 (ヒントのメッセージに使う)"""
+        """説明文の各行のボタン(「条件」など)の位置に、そのボタンで開く式を入れた文 (ヒントのメッセージに使う)"""
         # for文の初期化式の説明文は「次が…の初期化処理 (式) なら」と条件の形なので、ヒントでは実行する処理として示す
         if self.comment_type == "for_initializer":
             expr = self.hoverComment_list[0][-1]["expr"]
@@ -5070,7 +5165,7 @@ class CodeElementWindow(Window):
                 f"{line}行目のfor文の初期化式 {expr} を実行します"
             )
 
-        # リンクは説明文の行をまたいで通し番号でhoverComment_listと対応する (マップ生成部で個数を揃えている)
+        # ボタンは説明文の行をまたいで通し番号でhoverComment_listと対応する (マップ生成部で個数を揃えている)
         link_index = 0
         rows: list[str] = []
         for comment_by_line in self.detail:
@@ -5126,9 +5221,9 @@ class CodeElementWindow(Window):
         for baseComment_info in self.baseComment_info_list:
             self.surface.blit(baseComment_info[0], baseComment_info[1])
         for hoverLink_info in self.hoverLink_info_list:
-            pygame.draw.rect(self.surface, self.HOVER_BG_COLOR, hoverLink_info[2], border_radius=10)
-            pygame.draw.rect(self.surface, self.HOVER_TEXT_COLOR, hoverLink_info[2], width=2, border_radius=10)
-            self.surface.blit(hoverLink_info[0], hoverLink_info[1])
+            label_surf, button_rect = hoverLink_info
+            face = draw_raised_button(self.surface, button_rect, self.HOVER_BG_COLOR, is_button_held(button_rect.move(self.x, self.y)))
+            self.surface.blit(label_surf, label_surf.get_rect(center=face.center))
 
         checked_funcs_group = PLAYER.checked_funcs.get(self.location, [])
         func_pos_list: list[tuple[int, int]] = []
@@ -5596,7 +5691,9 @@ class ErrorDialogWindow(ScrollableWindow):
         self.is_debugger_error = is_debugger_error
         self.close_button_font = pygame.freetype.Font(resource_path(FONT_DIR + FONT_NAME), self.CLOSE_BUTTON_FONT_SIZE)
         # 縦スクロールバーの余白と重ならないようにタイトル行の右端に置く
-        self.close_button_rect = pygame.Rect(self.view_width - 80, 8, 70, 22)
+        # (キーボード・マウスでは、押すキー (enter) も描けるように広くする)
+        width, height = (112, 28) if INPUT_MODE == "keyboard" else (70, 22)
+        self.close_button_rect = pygame.Rect(self.view_width - 10 - width, 19 - height // 2, width, height)
         self.overlay = pygame.Surface((SBW_WIDTH, SBW_HEIGHT), pygame.SRCALPHA)
         self.overlay.fill(self.OVERLAY_COLOR)
         # 左右とも offset_x 分の余白を空けて折り返す
@@ -5638,6 +5735,7 @@ class ErrorDialogWindow(ScrollableWindow):
         self.draw_base(title)
 
         face = draw_raised_button(self.surface, self.close_button_rect, self.CLOSE_BUTTON_COLOR, is_button_held(self.close_button_rect.move(self.x, self.y)), radius=4)
+        face = draw_button_key(self.surface, face, "enter")
         label_surf, _ = self.close_button_font.render("Close" if ISENGLISH else "閉じる", self.CLOSE_BUTTON_LABEL_COLOR)
         self.surface.blit(label_surf, label_surf.get_rect(center=face.center))
 
@@ -5684,12 +5782,13 @@ class ErrorDialogWindow(ScrollableWindow):
 
 
 BUTTON_ICON_PADDING = 2  # ボタンの枠とアイコンの間の余白
+INPUT_MODE_KEYS = {"keyboard": "K", "touch": "T"}  # 操作方法を選ぶキー
 UNSELECTED_ICON_ALPHA = 110  # 選択していない操作方法のアイコンの不透明度
 
 
 def load_button_icon(file: str, button_size: tuple[int, int]) -> pygame.Surface:
-    """リポジトリ直下のアイコンを、周りの透明な余白を除き、縦横比を保ってボタンの面に収まる大きさにして読み込む"""
-    image = load_image("", file)
+    """アイコンを、周りの透明な余白を除き、縦横比を保ってボタンの面に収まる大きさにして読み込む"""
+    image = load_image(ICON_DIR, file)
     image = image.subsurface(image.get_bounding_rect())
     scale = min((button_length - BUTTON_ICON_PADDING * 2) / image_length
                 for button_length, image_length in zip((button_size[0], button_size[1] - raised_button_depth(button_size[1])), image.get_size()))
@@ -5775,8 +5874,11 @@ class FirstGuideWindow(Window):
                 bg_color, label_color = StageButtonWindow.INPUT_MODE_UNSELECTED_COLORS
             rect = draw_raised_button(self.surface, rect, bg_color, is_button_held(rect.move(self.x, self.y)))
             if button_name in self.input_mode_icons:
+                rect = draw_button_key(self.surface, rect, INPUT_MODE_KEYS[button_name])
                 draw_input_mode_icon(self.surface, self.input_mode_icons[button_name], rect, button_name == INPUT_MODE)
                 continue
+            if button_name == "start":
+                rect = draw_button_key(self.surface, rect, "enter")
             label_surf, _ = self.font.render(labels[button_name], label_color)
             self.surface.blit(label_surf, label_surf.get_rect(center=rect.center))
 
@@ -5884,7 +5986,7 @@ class StageButtonWindow:
         self.tutorial_button_rect = pygame.Rect(self.rect.width - 330, 10, 100, 30)
         self.color_support_button_rect = pygame.Rect(self.rect.width - 220, 10, 100, 30)
         self.english_mode_button_rect = pygame.Rect(self.rect.width - 110, 10, 100, 30)
-        self.bg_image = load_image("data", "c_background.png", -1)
+        self.bg_image = load_image("backgrounds", "c_background.png", -1)
         self.sm_window = SoundManageWindow(pygame.Rect(SBW_WIDTH * 4/5 - 10, 50, SBW_WIDTH * 1/5, 90))
         # 操作方法を選ぶボタンは、音量調整ウィンドウの左に上下に並べる
         input_mode_button_x = self.sm_window.x - 10 - self.INPUT_MODE_BUTTON_WIDTH
@@ -5978,7 +6080,7 @@ class StageButtonWindow:
         for input_mode, rect in self.input_mode_button_rects.items():
             is_selected = input_mode == INPUT_MODE
             bg_color, _ = self.INPUT_MODE_SELECTED_COLORS if is_selected else self.INPUT_MODE_UNSELECTED_COLORS
-            face = draw_raised_button(screen, rect, bg_color, self._is_held(rect))
+            face = draw_button_key(screen, draw_raised_button(screen, rect, bg_color, self._is_held(rect)), INPUT_MODE_KEYS[input_mode])
             draw_input_mode_icon(screen, self.input_mode_icons[input_mode], face, is_selected)
 
         self.sm_window.draw(screen)
@@ -6225,7 +6327,7 @@ class StageButton:
         self.code_explanation: str = code_explanation
         self.stage_num = stage_num + 1
         self.font = pygame.freetype.Font(resource_path(FONT_DIR + FONT_NAME), self.STAGE_NAME_FONT_SIZE)
-        self.star_image = pygame.transform.smoothscale(pygame.image.load(resource_path("star.png")).convert_alpha(), (self.STAR_SIZE, self.STAR_SIZE))
+        self.star_image = pygame.transform.smoothscale(load_image(ICON_DIR, "star.png"), (self.STAR_SIZE, self.STAR_SIZE))
         self.score = achievement["score"]
         self.no_mp_clear = achievement["no_mp_clear"]
         if self.no_mp_clear:
@@ -6382,7 +6484,7 @@ class Button:
 
     def __init__(self, file_plase: str, pos_x: int, pos_y: int, angle: float, name: str, size: int = BUTTON_WIDTH):
         # 画像の半透明の丸は使わず、不透明な矢印だけを取り出す (丸は厚みを付けて描く)
-        image = pygame.mask.from_surface(pygame.image.load(resource_path(file_plase)).convert_alpha(), 200).to_surface(setcolor=(20, 20, 30, 255), unsetcolor=(20, 20, 30, 0))
+        image = pygame.mask.from_surface(load_image(ICON_DIR, file_plase), 200).to_surface(setcolor=(20, 20, 30, 255), unsetcolor=(20, 20, 30, 0))
         # 大きな画像を縮めるので、縁がギザギザにならないように滑らかに縮める
         self.arrow_image = pygame.transform.rotate(pygame.transform.smoothscale(image, (size, size)), angle)
         self.rect = pygame.Rect(pos_x, pos_y, size, size)
@@ -6634,6 +6736,8 @@ class CommandSelectWindow(Window):
                 pygame.draw.rect(self.surface, self.HIGHLIGHT_COLOR, rect)
             text_surf, text_rect = self.font.render(item[2] if ISENGLISH else item[1], self.WHITE)
             self.surface.blit(text_surf, (rect.x + 10, rect.y + (rect.height - text_rect.height) // 2))
+            if i == len(self.items) - 1:
+                draw_button_key(self.surface, rect, "C")
 
         Window.blit(self, screen)
 
@@ -6755,22 +6859,8 @@ class ControllerGuideWindow(ScrollableWindow):
     KEY_TEXT_X = 48
     BUTTON_TEXT_X = 66
     COMMAND_TEXT_X = 54
-    # キーのアイコン (暗い背景で目立つ白いキーに黒い文字)
-    KEY_SIZE = 18
-    KEY_DEPTH = 3  # 下の縁 (キーの厚み) の高さ
-    KEY_FACE_COLOR = (245, 245, 245)
-    KEY_EDGE_COLOR = (135, 135, 135)
-    KEY_LABEL_COLOR = (20, 20, 20)
-    KEY_LETTER_FONT_SIZE = 16
     # 移動のキーは、2組を説明と同じ行に収めるため、少し細くして隙間なく並べる
     MOVE_KEY_WIDTH = 17
-    ARROW_KEY_POINTS = {
-        "←": ((-4, 0), (3, -5), (3, 5)), "→": ((4, 0), (-3, -5), (-3, 5)),
-        "↑": ((0, -4), (-5, 3), (5, 3)), "↓": ((0, 4), (-5, -3), (5, -3)),
-    }
-    # フォントの W と M は形が似ていて見分けにくいので、この2文字だけドットで描く (M は W の上下を逆にしたもの)
-    W_DOTS = ("XX.......XX", "XX.......XX", "XX.......XX", "XX...X...XX", "XX..XXX..XX",
-              "XX.XX.XX.XX", "XXXX...XXXX", "XXX.....XXX", "XX.......XX")
     # マウスと指のアイコン。画像 (160×200) は1ドットが10pxなので、1ドットがちょうど2pxになる大きさで描く
     POINTER_ICON_SIZE = (32, 40)
     ARROW_BUTTON_SIZE = 22
@@ -6788,55 +6878,25 @@ class ControllerGuideWindow(ScrollableWindow):
         # 操作方法はステージ中に変わらないので、アイコンは一度だけ作る
         self.load_title_icon("keyboard.png" if INPUT_MODE == "keyboard" else "touch_panel.png")
         pointer_files = ("mouse_click.png", "mouse_scroll.png") if INPUT_MODE == "keyboard" else ("touch_click_guide.png", "touch_scroll_guide.png")
-        self.click_icon, self.scroll_icon = (pygame.transform.scale(load_image("", file), self.POINTER_ICON_SIZE) for file in pointer_files)
+        self.click_icon, self.scroll_icon = (pygame.transform.scale(load_image(ICON_DIR, file), self.POINTER_ICON_SIZE) for file in pointer_files)
         # 小さい丸は縁がギザギザになるので、4倍の大きさで描いて滑らかに縮める
         self.arrow_button_icons = {button.name: pygame.transform.smoothscale(button.icon(), (self.ARROW_BUTTON_SIZE, self.ARROW_BUTTON_SIZE))
                                    for button in (Button("arrow.png", 0, 0, angle, name, self.ARROW_BUTTON_SIZE * 4)
                                                   for name, angle in (("right", 0), ("up", 90), ("down", -90)))}
-        self.key_icons: dict[tuple[str, int], pygame.Surface] = {}
         self.button_icons: dict[tuple, pygame.Surface] = {}
         self.move_keys_icon = self.make_move_keys_icon()
         self.close_button_icon = self.make_close_button_icon()
         self.status_icons = {label: load_status_icon(label, self.STATUS_ICON_HEIGHT) for label in ("MP", "RP")}
 
-    def key_icon(self, label: str, width: int = 0) -> pygame.Surface:
-        """キーの形のアイコン。width を省略すると、1文字なら正方形、それ以外は文字の長さに合わせる"""
-        if (icon := self.key_icons.get((label, width))) is not None:
-            return icon
-
-        label_surf = None
-        if label in ("W", "M"):
-            label_surf = pygame.Surface((len(self.W_DOTS[0]), len(self.W_DOTS)), pygame.SRCALPHA)
-            for y, row in enumerate(self.W_DOTS if label == "W" else reversed(self.W_DOTS)):
-                for x, dot in enumerate(row):
-                    if dot == "X":
-                        label_surf.set_at((x, y), self.KEY_LABEL_COLOR)
-        elif label not in self.ARROW_KEY_POINTS:
-            label_surf, _ = self.font.render(label, self.KEY_LABEL_COLOR, size=self.KEY_LETTER_FONT_SIZE if len(label) == 1 else self.font_size)
-
-        if not width:
-            width = self.KEY_SIZE if label_surf is None or len(label) == 1 else label_surf.get_width() + 10
-        icon = pygame.Surface((width, self.KEY_SIZE), pygame.SRCALPHA)
-        face_rect = pygame.Rect(0, 0, width, self.KEY_SIZE - self.KEY_DEPTH)
-        pygame.draw.rect(icon, self.KEY_EDGE_COLOR, icon.get_rect(), border_radius=4)
-        pygame.draw.rect(icon, self.KEY_FACE_COLOR, face_rect, border_radius=4)
-        if label_surf is None:
-            center_x, center_y = face_rect.center
-            pygame.draw.polygon(icon, self.KEY_LABEL_COLOR, [(center_x + x, center_y + y) for x, y in self.ARROW_KEY_POINTS[label]])
-        else:
-            icon.blit(label_surf, label_surf.get_rect(center=face_rect.center))
-        self.key_icons[(label, width)] = icon
-        return icon
-
     def make_move_keys_icon(self) -> pygame.Surface:
         """矢印キーと WASD キーを、実際のキーボードと同じ並びで左右に置いたアイコン"""
-        pitch_x, pitch_y = self.MOVE_KEY_WIDTH + 1, self.KEY_SIZE + 1
+        pitch_x, pitch_y = self.MOVE_KEY_WIDTH + 1, KEY_ICON_SIZE + 1
         group_width = pitch_x * 3 - 1
         group_gap = 8
         icon = pygame.Surface((group_width * 2 + group_gap, pitch_y * 2 - 1), pygame.SRCALPHA)
         for group_x, labels in ((0, "↑←↓→"), (group_width + group_gap, "WASD")):
             for label, (column, row) in zip(labels, ((1, 0), (0, 1), (1, 1), (2, 1))):
-                icon.blit(self.key_icon(label, self.MOVE_KEY_WIDTH), (group_x + column * pitch_x, row * pitch_y))
+                icon.blit(key_icon(label, self.MOVE_KEY_WIDTH), (group_x + column * pitch_x, row * pitch_y))
         return icon
 
     def button_icon(self, label: str, color, text_color) -> pygame.Surface:
@@ -6854,7 +6914,7 @@ class ControllerGuideWindow(ScrollableWindow):
     def make_close_button_icon(self) -> pygame.Surface:
         """ウィンドウの×ボタンのアイコン (macOS は赤い丸、ほかは灰色の四角)"""
         # 小さい丸と斜めの線はギザギザになるので、4倍の大きさで描いて滑らかに縮める
-        size = self.KEY_SIZE * 4
+        size = KEY_ICON_SIZE * 4
         icon = pygame.Surface((size, size), pygame.SRCALPHA)
         if sys.platform == "darwin":
             pygame.draw.circle(icon, (255, 95, 87), (size // 2, size // 2), size // 2 - 4)
@@ -6865,7 +6925,7 @@ class ControllerGuideWindow(ScrollableWindow):
         near, far = size * 5 // 16, size * 11 // 16
         for start, end in (((near, near), (far, far)), ((near, far), (far, near))):
             pygame.draw.line(icon, mark_color, start, end, 9)
-        return pygame.transform.smoothscale(icon, (self.KEY_SIZE, self.KEY_SIZE))
+        return pygame.transform.smoothscale(icon, (KEY_ICON_SIZE, KEY_ICON_SIZE))
 
     def status_button_icon(self, label: Literal["MP", "RP"]) -> pygame.Surface:
         """ステータスウィンドウの MP・RP のボタンと同じ見た目のアイコン"""
@@ -6890,7 +6950,7 @@ class ControllerGuideWindow(ScrollableWindow):
         """アイコン (文字列なら、キーの名前か、キーの間の「+」「/」) を並べ、その右に説明を縦の中央をそろえて書く"""
         icon_surfs = [icon if isinstance(icon, pygame.Surface)
                       else self.font.render(icon, self.STRING_COLOR)[0] if icon in ("+", "/")
-                      else self.key_icon(icon) for icon in icons]
+                      else key_icon(icon) for icon in icons]
         line_surfs = [self.font.render(line, self.STRING_COLOR)[0] for line in description[ISENGLISH].split("\n")]
         line_height = self.font_size + 3
         text_height = line_height * len(line_surfs) - 3
