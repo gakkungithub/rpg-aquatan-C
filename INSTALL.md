@@ -152,7 +152,7 @@ cd rpg-aquatan-C
 | 起動 (普通のウィンドウ、音あり) | `.\scripts\run_docker_windows.bat` (エクスプローラーでダブルクリックしてもよい) |
 | 起動 (ブラウザ、音なし) | `.\scripts\run_docker_windows.bat novnc` を実行し、http://localhost:6080/vnc.html を開く。WSLg が使えないとき用 |
 | 更新 | `git pull` の後に、いつもどおり起動する (変わった分だけイメージを作り直す) |
-| ゲームの終了 | ウィンドウを閉じる。ブラウザ版は、起動した PowerShell で Ctrl+C を押す (終了のキー Cmd+W は Mac 用なので、Windows では効かないことがある) |
+| ゲームの終了 | ステージ中はポーズ画面の「ゲームを終了」ボタンを押す。ステージ選択画面ではウィンドウを閉じる (ブラウザ版は、起動した PowerShell で Ctrl+C を押す)。終了のキー Cmd+W は Mac 用 |
 | Docker の終了 (メモリを空ける) | タスクバー右下のクジラのアイコンを右クリックして「Quit Docker Desktop」を選び、アイコンが消えてから `wsl --shutdown` を実行する |
 
 ### 記録の保存場所

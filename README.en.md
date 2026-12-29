@@ -60,7 +60,7 @@ On the stage select screen, you can choose the following.
 | Stage | 1 to 5 (variables, conditions and functions, loops, arrays and structs, pointers). Start with the tutorial (the button with the green and yellow leaf mark) if it is your first time |
 | Input mode | Keyboard & Mouse (the button with a computer, or the K key) / Touch Panel (the button with a finger on a screen, or the T key) |
 | Level | 1 to 3. A higher level has less HP, MP and RP, and more failed skips and decoy treasure boxes |
-| Language and color | Switch between Japanese and English, Color Support (the button with an eye mark) |
+| Language and color | Switch between Japanese and English (the button with a globe), Color Support (the button with an eye mark) |
 
 Each stage button shows your record at the selected level.
 
@@ -89,7 +89,7 @@ Press the **p key** (the Pause button on a touch panel) during the game to see t
 | Hint | m key / Hint button | Hint button |
 | Rollback | r key / Rollback button | Rollback button |
 | Pause | p key | Pause button |
-| Quit the game | Cmd+W | Cmd+W |
+| Quit the game | Quit game button on the pause screen (Cmd+W also works on Mac) | Quit game button on the pause screen (Cmd+W also works on Mac) |
 
 | | |
 |---|---|
