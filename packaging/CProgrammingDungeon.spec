@@ -17,7 +17,8 @@ if not os.path.isfile(ICON):
 RESOURCE_DIRS = ["font", "data", "mapchip", "charachip", "itemchip", "backgroundchip", "sound_effect"]
 ROOT_IMAGES = ["arrow.png", "color_support.png", "command.png", "comment.png", "foot.png", "forward.png", "info.png",
                "item_info_close.png", "item_info_open.png", "keyboard.png", "language.png", "mouse_click.png",
-               "mouse_scroll.png", "pause.png", "reaction.png", "star.png", "touch_click_guide.png",
+               "mouse_scroll.png", "pause.png", "reaction.png", "star.png",
+               "title_code.png", "title_item.png", "title_log.png", "touch_click_guide.png",
                "touch_panel.png", "touch_scroll_guide.png", "tutorial_icon.png"]
 
 datas = [(os.path.join(ROOT, d), d) for d in RESOURCE_DIRS]
