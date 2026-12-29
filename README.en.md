@@ -188,6 +188,27 @@ The system just before the expression analysis was organized into classes.
 - Commands were not chosen from a list but typed in the command window, such as `rollback`, `stdin`, `goto`, `jump` and `up`.
 - Hints (MP), rollback points (RP), levels, the touch panel mode and the distributed app were added after this.
 
+### December 26, 2026 (`v0.3.1`)
+
+This version made the November 1 system much easier to play and available on more platforms. The images show the screens at that time.
+
+| Stage select screen with levels and input modes | Hint that shows the next action |
+|---|---|
+| ![Stage select screen in v0.3.1](README_imgs/v0.3.1_stage_select_en.png) | ![Hint in v0.3.1](README_imgs/v0.3.1_hint_keyboard.png) |
+| **Rollback using RP** | **Touch panel controls and the command list** |
+| ![Rollback in v0.3.1](README_imgs/v0.3.1_rollback_keyboard.png) | ![Touch panel controls in v0.3.1](README_imgs/v0.3.1_command_window_on_touch.png) |
+
+| Area | Main updates since November 1 |
+|---|---|
+| Analysis | Organized the expression analysis into classes, and supported expressions with side effects such as `i++`, standard library functions, `void` functions and variable declarations in `for` statements. |
+| Help | Added hints, which use MP to show the next action. Rollbacks now use RP and restore half of the HP lost by mistakes. |
+| Difficulty | Added levels 1 to 3. At levels 2 and 3, skipping can fail and decoy treasure boxes appear. Going through a function or loop by yourself recovers HP. |
+| Controls | You can choose keyboard and mouse or touch panel. WASD keys, dashing by holding a key and scrolling with the wheel are also available. |
+| Screens | Commands are chosen from a list. Added a list of the values a pointer points to, and a guide that leads first-time players to the tutorial. |
+| Records | The stage select screen shows, for each level, a medal for a perfect score and a badge for clearing without MP. |
+| Platforms | Renamed the game to "AquaDungeon C", and made it available as a macOS app (from `v0.1.0`) and a Windows version (from `v0.3.0`). |
+| Stability | Errors in the C program or the debugging system no longer stop the game. It shows the error and returns to the stage select screen. |
+
 ## Tips for developing this system
 
 ### Structure
