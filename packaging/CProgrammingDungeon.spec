@@ -8,22 +8,16 @@ ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))
 PREBUILT = os.path.join(ROOT, "build", "prebuilt_mapdata")
 if not os.path.isdir(PREBUILT):
     raise SystemExit("build/prebuilt_mapdata がありません。先に scripts/prebuild_maps.py を実行してください")
-# アプリのアイコン。scripts/build_app.sh が data/app_icon.png に macOS のアイコンの余白を付けて作る
+# アプリのアイコン。scripts/build_app.sh が packaging/app_icon.png に macOS のアイコンの余白を付けて作る
 ICON = os.path.join(ROOT, "build", "AppIcon.icns")
 if not os.path.isfile(ICON):
     raise SystemExit("build/AppIcon.icns がありません。scripts/build_app.sh からビルドしてください")
 
 # 素材 (読み込み専用)。app_paths.RESOURCE_DIR からの相対パスで配置する
-RESOURCE_DIRS = ["font", "data", "mapchip", "charachip", "itemchip", "backgroundchip", "sound_effect"]
-ROOT_IMAGES = ["arrow.png", "color_support.png", "command.png", "comment.png", "foot.png", "forward.png", "info.png",
-               "item_info_close.png", "item_info_open.png", "keyboard.png", "language.png", "mouse_click.png",
-               "mouse_scroll.png", "pause.png", "reaction.png", "star.png",
-               "status_hp.png", "status_mp.png", "status_place.png", "status_rp.png",
-               "title_code.png", "title_item.png", "title_log.png", "touch_click_guide.png",
-               "touch_panel.png", "touch_scroll_guide.png", "tutorial_icon.png"]
+RESOURCE_DIRS = ["font", "icons", "guide_imgs", "backgrounds", "mapchip", "charachip", "itemchip", "backgroundchip", "sound_effect"]
 
 datas = [(os.path.join(ROOT, d), d) for d in RESOURCE_DIRS]
-datas += [(os.path.join(ROOT, f), ".") for f in ROOT_IMAGES]
+datas += [(os.path.join(ROOT, "packaging", "app_icon.png"), "packaging")]
 datas += [(PREBUILT, "prebuilt_mapdata")]
 # LLDB サーバは /usr/bin/python3 (Apple の LLDB 用) でソースのまま実行するので、.py をそのまま入れる。
 # debugger-C/lldb (開発用の同梱 LLDB) は入れない

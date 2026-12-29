@@ -73,7 +73,7 @@ Each stage button shows your record at the selected level.
 Move the character with a blue hat, talk to characters and open treasure boxes in the order the program runs, and reach the goal character to clear the stage.\
 The game is over when your HP reaches 0.
 
-<img src="data/goal.png" alt="Goal character" width="200">
+<img src="guide_imgs/goal.png" alt="Goal character" width="200">
 
 ### Controls
 
@@ -93,7 +93,7 @@ Press the **p key** (the Pause button on a touch panel) during the game to see t
 
 | | |
 |---|---|
-| <img src="data/move.png" alt="Move" width="300"> | <img src="data/dash.png" alt="Dash" width="300"> |
+| <img src="guide_imgs/move.png" alt="Move" width="300"> | <img src="guide_imgs/dash.png" alt="Dash" width="300"> |
 
 ### Program and dungeon
 
@@ -108,8 +108,8 @@ Press the **p key** (the Pause button on a touch panel) during the game to see t
 
 | | |
 |---|---|
-| <img src="data/door.png" alt="Open a door" width="300"> | <img src="data/characheckcondition.png" alt="Condition character" width="300"> |
-| <img src="data/item_open.png" alt="Open a treasure box" width="300"> | <img src="data/warp.png" alt="Warp zone" width="300"> |
+| <img src="guide_imgs/door.png" alt="Open a door" width="300"> | <img src="guide_imgs/characheckcondition.png" alt="Condition character" width="300"> |
+| <img src="guide_imgs/item_open.png" alt="Open a treasure box" width="300"> | <img src="guide_imgs/warp.png" alt="Warp zone" width="300"> |
 
 When you enter a function or a loop, you are asked whether to skip it.\
 At level 2 or higher, a skip may fail (the warp device breaks), and then you go through it by yourself.\
@@ -117,7 +117,7 @@ Finishing a function or one iteration of a loop by yourself recovers your HP.
 
 ### Screen
 
-<img src="data/status.png" alt="Game screen" width="600">
+<img src="guide_imgs/status.png" alt="Game screen" width="600">
 
 | Window | Contents |
 |---|---|
@@ -128,7 +128,7 @@ Finishing a function or one iteration of a loop by yourself recovers your HP.
 | Source code (bottom right) | The program and the line running now |
 | Minimap | The whole dungeon and the direction of the hint target |
 
-You can scroll in windows by dragging or with the wheel (by sliding a finger on a touch panel), and click buttons or "▷" to see more details.
+You can scroll in windows by dragging or with the wheel (by sliding a finger on a touch panel), and click buttons or "▶" to see more details.
 
 ### Hint, rollback and commands
 
@@ -140,8 +140,8 @@ You can scroll in windows by dragging or with the wheel (by sliding a finger on 
 
 | | |
 |---|---|
-| <img src="data/hint_keyboard.png" alt="Hint" width="400"> | <img src="data/rollback_keyboard.png" alt="Rollback" width="400"> |
-| <img src="data/command_window_on_keyboard.png" alt="Commands" width="400"> | <img src="data/stdin.png" alt="Standard input" width="400"> |
+| <img src="guide_imgs/hint_keyboard.png" alt="Hint" width="400"> | <img src="guide_imgs/rollback_keyboard.png" alt="Rollback" width="400"> |
+| <img src="guide_imgs/command_window_on_keyboard.png" alt="Commands" width="400"> | <img src="guide_imgs/stdin.png" alt="Standard input" width="400"> |
 
 ## Development history
 
