@@ -15,6 +15,7 @@ import json
 import time
 import traceback
 import math
+import re
 from configparser import ConfigParser
 import import_lib
 import app_paths
@@ -673,11 +674,7 @@ def main():
             PLAYER.func = first_result["first_func"]
 
             ITEMWND_RECT = pygame.Rect(SCR_WIDTH - RIGHT_WND_WIDTH - 10, 10, RIGHT_WND_WIDTH, SCR_HEIGHT - MIN_CODE_SIZE_Y - 30)
-            # ポインタの一覧ウィンドウは、アイテムウィンドウの左の、キャラの説明 (CodeElementWindow) とミニマップの間に置き、どちらとも重ならないようにする
-            pointer_window_top = CodeElementWindow.TOP + CodeElementWindow.HEIGHT + 10
-            POINTERWND_RECT = pygame.Rect(ITEMWND_RECT.x - 10 - PointerValueWindow.WIDTH, pointer_window_top,
-                                          PointerValueWindow.WIDTH, MMAP_RECT.y - 10 - pointer_window_top)
-            ITEMWND = ItemWindow(ITEMWND_RECT, PLAYER, POINTERWND_RECT)
+            ITEMWND = ItemWindow(ITEMWND_RECT, PLAYER)
             ITEMWND.show()
 
             for item in items_from(first_result["gvars"]):
@@ -733,7 +730,7 @@ def main():
             # ドラッグでスクロールしているウィンドウ (scroll_game_window の target) -> 前回のマウスの位置
             # ウィンドウが重なっていた場合は、DRAG_SCROLL_TARGETS の前にあるウィンドウをスクロールする
             drag_scroll_mouse_pos: dict[str, tuple[int, int]] = {}
-            DRAG_SCROLL_TARGETS = ("program code", "item", "guide", "log", "code element", "pointer")
+            DRAG_SCROLL_TARGETS = ("program code", "item", "guide", "log", "code element")
 
             def run_command(command: str, parameter: str):
                 """コマンドを実行する (候補ウィンドウで選んだもの、またはコマンドウィンドウに打ったもの)"""
@@ -793,9 +790,8 @@ def main():
                     PLAYER.talk(fieldmap)
 
             def close_item_popups():
-                """ファイルの表示とポインタの一覧を閉じる (開いた後にプレイヤーが動く・足元や前方を調べるときに呼ぶ)"""
-                ITEMWND.file_window.hide()
-                ITEMWND.pointer_window.hide()
+                """ファイルの表示と、タップで出したアイテムの情報を閉じる (開いた後にプレイヤーが動く・足元や前方を調べるときに呼ぶ)"""
+                ITEMWND.close_popups()
 
             def scroll_game_window(target: str, dx: int, dy: int):
                 """ゲーム中のウィンドウを、ドラッグまたはホイールの量だけスクロールする"""
@@ -804,11 +800,9 @@ def main():
                     PCODEWND.offset_x = scroll_offset(PCODEWND.offset_x, dx, PCODEWND.view_width, PCODEWND.local_right_edge_x)
                 elif target == "item":
                     ITEMWND.offset_y = scroll_offset(ITEMWND.offset_y, dy, ITEMWND.view_height, ITEMWND.local_bottom_edge_y)
-                    ITEMWND.offset_x = scroll_offset(ITEMWND.offset_x, dx, ITEMWND.view_width, ITEMWND.local_right_edge_x)
-                elif target == "pointer":
-                    pointer_window = ITEMWND.pointer_window
-                    pointer_window.offset_y = scroll_offset(pointer_window.offset_y, dy, pointer_window.view_height, pointer_window.local_bottom_edge_y)
-                    pointer_window.offset_x = scroll_offset(pointer_window.offset_x, dx, pointer_window.view_width, pointer_window.local_right_edge_x)
+                    # 横にスクロールするのは、ポインタの指す先の一覧を出している間だけ
+                    if ITEMWND.SCROLL_X:
+                        ITEMWND.offset_x = scroll_offset(ITEMWND.offset_x, dx, ITEMWND.view_width, ITEMWND.local_right_edge_x)
                 elif target == "guide":
                     CTRLGWND.offset_y = scroll_offset(CTRLGWND.offset_y, dy, CTRLGWND.view_height, CTRLGWND.local_bottom_edge_y)
                 elif target == "log":
@@ -830,13 +824,13 @@ def main():
                     crnt_codeElementWindow = PLAYER.codeElementWindow_list[PLAYER.codeElementWindow_index]
                     if crnt_codeElementWindow.is_visible and crnt_codeElementWindow.contains(pos):
                         return "code element"
-                for target, window in (("program code", PCODEWND), ("item", ITEMWND), ("pointer", ITEMWND.pointer_window), ("guide", CTRLGWND), ("log", LOGWND)):
+                for target, window in (("program code", PCODEWND), ("item", ITEMWND), ("guide", CTRLGWND), ("log", LOGWND)):
                     if window.is_visible and window.contains(pos):
                         return target
                 return None
 
             button_name = None
-            # ファイルの表示とポインタの一覧は、開いた後にプレイヤーが1マスでも動いたら閉じる (ワープなどで位置が変わったときも同じ)。
+            # ファイルの表示は、開いた後にプレイヤーが1マスでも動いたら閉じる (ワープなどで位置が変わったときも同じ)。
             # 足元や前方を調べたときは、それぞれのキー・ボタンの処理で閉じる
             last_player_tile = (PLAYER.x, PLAYER.y)
             while PLAYER.game_status == "playing":
@@ -853,13 +847,16 @@ def main():
                     PLAYER.sender.removed_items = []
                 fieldmap.update_decoys(PLAYER.sender.programCodeWindow.linenum, pygame.Rect(calc_offset(PLAYER), SCR_RECT.size))
 
-                # タッチを選んでいてコマンドウィンドウを開いている間は、画面キーボードを出し、重なる矢印ボタンなどは隠す
-                is_osk_active = INPUT_MODE == "touch" and CMNDWND.is_visible and not MSGWND.is_visible
+                # メッセージの表示中は、キーをメッセージを進めるのに使う
+                if MSGWND.is_visible:
+                    ITEMWND.is_search_focused = False
+                # タッチを選んでいて文字を打つ間 (コマンドウィンドウとアイテムの検索) は、画面キーボードを出し、重なる矢印ボタンなどは隠す
+                is_osk_active = INPUT_MODE == "touch" and ((CMNDWND.is_visible and not MSGWND.is_visible) or ITEMWND.is_search_focused)
                 BTNWND.is_visible = INPUT_MODE == "touch" and not is_osk_active
 
                 # 押し続けている矢印ボタンを伝え、長押しでダッシュになるようにする
                 PLAYER.held_move_button = button_name if button_name in ("down", "left", "right", "up") else None
-                PLAYER.is_command_window_open = CMNDWND.is_visible
+                PLAYER.is_typing = CMNDWND.is_visible or ITEMWND.is_search_focused
 
                 # メッセージを出さない処理 (breakのワープなど) で受け取ったボーナスのメッセージは、ここで出す
                 if MSGWND.bonus_messages and not MSGWND.is_visible:
@@ -909,6 +906,8 @@ def main():
                     OSKWND.draw(screen)
                 # 関数名の吹き出しは操作ガイドのウィンドウなどに重なるので、最後に描く
                 STATUSWND.draw_func_name_tooltip(screen)
+                ITEMWND.draw_info(screen)
+                ITEMWND.wand_glow.draw(screen, (PLAYER.rect.centerx - offset[0], PLAYER.rect.centery - offset[1]))
 
                 for event in pygame.event.get():
                     track_mouse_press(event)
@@ -923,6 +922,9 @@ def main():
                     elif event.type == KEYDOWN:
                         # タッチパネルを選んだときは、パソコンのキーボードからの入力を受け付けない (画面キーボードの入力だけを使う)
                         if INPUT_MODE == "touch" and not getattr(event, "is_on_screen_key", False):
+                            continue
+                        if ITEMWND.is_search_focused:
+                            ITEMWND.read_search_key(event)
                             continue
                         if CMNDWND.is_visible and not MSGWND.is_visible:
                             cmd = ""
@@ -984,6 +986,9 @@ def main():
                         CMNDWND.is_close_pressed = not MSGWND.is_visible and CMNDWND.is_close_button_at(event.pos)
                         if CMNDWND.is_close_pressed:
                             continue
+                        # 情報のウィンドウはほかのウィンドウに重なるので、そのボタンを押したら、下のウィンドウは押さない
+                        if ITEMWND.press(event.pos, not (MSGWND.is_visible or CMNDWND.is_visible or CMDSELWND.is_visible)):
+                            continue
                         MSGWND.pressed_choice_index = MSGWND.choice_index_at(event.pos)
                         CMDSELWND.pressed_index = CMDSELWND.item_at(event.pos) if not MSGWND.is_visible else None
                         mouse_down = True
@@ -991,12 +996,8 @@ def main():
                         if PCODEWND.is_visible:
                             if PCODEWND.is_cursor_in_window(event.pos) == "scroll":
                                 drag_scroll_mouse_pos["program code"] = event.pos
-                        if ITEMWND.is_visible:
-                            if (action_type := ITEMWND.is_cursor_in_window(event.pos)):
-                                if action_type == 'scroll':
-                                    drag_scroll_mouse_pos["item"] = event.pos
-                        if ITEMWND.pointer_window.is_visible and ITEMWND.pointer_window.contains(event.pos):
-                            drag_scroll_mouse_pos["pointer"] = event.pos
+                        if ITEMWND.is_visible and ITEMWND.contains(event.pos):
+                            drag_scroll_mouse_pos["item"] = event.pos
                         if CTRLGWND.is_visible:
                             if CTRLGWND.is_cursor_in_window(event.pos):
                                 drag_scroll_mouse_pos["guide"] = event.pos
@@ -1032,9 +1033,8 @@ def main():
                             if CMNDWND.is_close_button_at(event.pos):
                                 CMNDWND.hide()
                             continue
+                        ITEMWND.release(event.pos)
                         mouse_down = False
-                        if "item" in drag_scroll_mouse_pos:
-                            ITEMWND.is_in_action = True
 
                         end_timer()
 
@@ -1077,8 +1077,6 @@ def main():
                                 # ドラッグと同じく、プレイヤーがスクロールしたら現在の行への自動スクロールを止める
                                 PCODEWND.is_auto_scroll = False
                             scroll_game_window(target, *wheel_scroll_amount(event))
-                            if target == "item":
-                                ITEMWND.reset_click_areas()
 
                     if mouse_down:
                         if event.type == pygame.MOUSEMOTION:
@@ -1228,6 +1226,16 @@ def load_mapchips():
         Map.bg_images.append(pygame.transform.smoothscale(load_image("backgroundchip", f"{data[1]}.png", -1).convert_alpha(), (32, 32)))
 
 class ItemChips():
+    """アイテムの型ごとのアイコン"""
+    # 配列のアイコン。名前の始まる位置がそろうように、要素の型によらず同じ大きさにする
+    ARRAY_CHIP_SIZE = (40, 24)
+    ARRAY_ELEMENT_MAX_SIZE = (22, 20)
+    ARRAY_BRACKET_COLOR = (255, 255, 255)
+    ARRAY_BRACKET_OUTLINE_COLOR = (0, 0, 0)
+    ARRAY_BRACKET_ARM = 5  # [ ] の横線の長さ
+    # 配列の要素数の部分。int (*)[3] は配列へのポインタなので、")" の後の [ ] は含めない
+    ARRAY_SUFFIX_PATTERN = re.compile(r"(?<!\))(?:\[[^\]]*\])+")
+
     def __init__(self):
         self.type_modifier_UI_map: dict[str, dict[frozenset[str], pygame.Surface]] = {
             'int' : {
@@ -1250,16 +1258,62 @@ class ItemChips():
         }
 
         self.const_UI_map: dict[bool, pygame.Surface] = {True : pygame.transform.smoothscale(self.load_itemChip('shield.png'), (12,12)), False: None}
-
-        self.info_UI: dict[bool, pygame.Surface] = {
-            True: load_image(ICON_DIR, "item_info_open.png"),
-            False: load_image(ICON_DIR, "item_info_close.png")
-        }
+        # 毎フレーム使うので、型ごとに一度だけ作る
+        self.chip_cache: dict[str, tuple[pygame.Surface, pygame.Surface | None]] = {}
+        self.fitted_chip_cache: dict[tuple[str, int], pygame.Surface] = {}
 
     def load_itemChip(self, name):
         return load_image('itemchip', name)
 
-    def get_chip(self, type_name: str) -> tuple[pygame.Surface | list[pygame.Surface], pygame.Surface | None]:
+    def get_chip(self, type_name: str) -> tuple[pygame.Surface, pygame.Surface | None]:
+        """型のアイコンと、const なら鍵のアイコンを返す。配列は、要素の型のアイコンを [ ] で囲む"""
+        if (chip := self.chip_cache.get(type_name)) is None:
+            element_type, array_count = self.ARRAY_SUFFIX_PATTERN.subn("", type_name)
+            icon, const_overlay = self.get_element_chip(element_type)
+            chip = self.chip_cache[type_name] = (self.make_array_chip(icon) if array_count else icon, const_overlay)
+        return chip
+
+    @classmethod
+    def is_array(cls, type_name: str) -> bool:
+        return cls.ARRAY_SUFFIX_PATTERN.search(type_name) is not None
+
+    def get_fitted_chip(self, type_name: str, size: int) -> pygame.Surface:
+        """周りの余白を除き、高さ size に収まるように縮めたアイコン (const なら鍵付き)"""
+        if (fitted := self.fitted_chip_cache.get((type_name, size))) is None:
+            icon, const_overlay = self.get_chip(type_name)
+            icon = icon.subsurface(icon.get_bounding_rect())
+            width, height = icon.get_size()
+            # 配列の [ ] は横に長いので、幅は高さの 1.7 倍まで使う
+            scale = min(size / height, size * 1.7 / width, 1)
+            fitted = pygame.transform.smoothscale(icon, (round(width * scale), round(height * scale)))
+            if const_overlay is not None:
+                fitted.blit(const_overlay, const_overlay.get_rect(topright=fitted.get_rect().topright))
+            self.fitted_chip_cache[(type_name, size)] = fitted
+        return fitted
+
+    def make_array_chip(self, element_icon: pygame.Surface) -> pygame.Surface:
+        """要素の型のアイコンを [ ] で囲んだ、配列のアイコンを作る"""
+        element_icon = element_icon.subsurface(element_icon.get_bounding_rect())
+        width, height = element_icon.get_size()
+        max_width, max_height = self.ARRAY_ELEMENT_MAX_SIZE
+        if (scale := min(max_width / width, max_height / height)) < 1:
+            element_icon = pygame.transform.smoothscale(element_icon, (round(width * scale), round(height * scale)))
+
+        chip = pygame.Surface(self.ARRAY_CHIP_SIZE, pygame.SRCALPHA)
+        rect = chip.get_rect()
+        chip.blit(element_icon, element_icon.get_rect(center=rect.center))
+        arm, height = self.ARRAY_BRACKET_ARM, rect.height - 2
+        lines = [pygame.Rect(x, 1, 2, height) for x in (1, rect.right - 3)]
+        lines += [pygame.Rect(x, y, arm, 2) for x in (1, rect.right - 1 - arm) for y in (1, rect.height - 3)]
+        # 値が変わった行の水色の帯の上でも見えるように、先に黒い縁を描く
+        for line in lines:
+            chip.fill(self.ARRAY_BRACKET_OUTLINE_COLOR, line.inflate(2, 2))
+        for line in lines:
+            chip.fill(self.ARRAY_BRACKET_COLOR, line)
+        return chip
+
+    def get_element_chip(self, type_name: str) -> tuple[pygame.Surface, pygame.Surface | None]:
+        """配列ではない型のアイコンと、const なら鍵のアイコンを返す"""
         tokens = type_name.strip().split()
 
         is_const = 'const' in tokens
@@ -1269,7 +1323,6 @@ class ItemChips():
 
         base_type = None
         struct_type = None
-        is_array = False
 
         tokens_to_remove = []
         for t in tokens:
@@ -1282,14 +1335,9 @@ class ItemChips():
                 tokens_to_remove.append(t)
             if 'struct' in t:
                 struct_type = 'struct'
-            if '[' in t:
-                is_array = True
-                base_type = t.split('[')[0]
-                tokens_to_remove.append(t)
-                break
 
         if struct_type is not None:
-            return [pygame.transform.smoothscale(self.load_itemChip('struct.png'), (8,8)) for _ in range(3)] if is_array else pygame.transform.smoothscale(self.load_itemChip('struct.png'), (20,20)), self.const_UI_map[is_const]
+            return pygame.transform.smoothscale(self.load_itemChip('struct.png'), (20,20)), self.const_UI_map[is_const]
 
         tokens = [t for t in tokens if t not in tokens_to_remove]
 
@@ -1299,13 +1347,7 @@ class ItemChips():
         modifier_set = frozenset(tokens)
 
         base_icon = self.type_modifier_UI_map.get(base_type, self.type_modifier_UI_map['other']).get(modifier_set, self.type_modifier_UI_map['other'][frozenset()])
-        const_overlay = self.const_UI_map[is_const]
-
-        if is_array:
-            w, h = base_icon.get_size()
-            return [pygame.transform.smoothscale(base_icon.copy(), (w//2, h//2)) for _ in range(3)], const_overlay
-        else:
-            return base_icon, const_overlay
+        return base_icon, self.const_UI_map[is_const]
 
 
 def items_from(variable_infos: list) -> list[Item]:
@@ -1470,6 +1512,17 @@ def track_mouse_press(event: pygame.event.Event):
         MOUSE_PRESS_POS = event.pos
     elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
         MOUSE_PRESS_POS = None
+
+
+def typed_char(event: pygame.event.Event) -> str | None:
+    """KEYDOWN で打った半角の文字 (空白を除く)。文字のキーでないときは None"""
+    if event.mod & (KMOD_CTRL | KMOD_META):
+        return None
+    char = getattr(event, "unicode", "")
+    # 日本語入力がオンだと文字が届かないので、キーから求める。変数名に「-」はないので、そのキーは「_」とみなす
+    if not (char.isascii() and char.isprintable() and char):
+        char = "_" if event.key == K_MINUS else chr(event.key) if 32 < event.key < 127 else ""
+    return char.strip() or None
 
 
 def is_button_held(screen_rect: pygame.Rect) -> bool:
@@ -2072,7 +2125,6 @@ class Player(Character):
         self.codeElementWindow_index = 0
         self.std_messages = []
         self.address_to_fname = {}
-        self.address_to_size = {}
         self.func: str | None = None
         self.helps_aquired: list[tuple[int, int]] = []
         # 自力で進めたボーナスを受け取った関数・ループ (同じ関数・ループでは1回のステージに1度だけ。巻き戻しでも戻さない)
@@ -2108,7 +2160,7 @@ class Player(Character):
             4: ([["黒色のキャラクターに話しかけると「return」に対応して元の部屋に戻ることができます!!"]], ["黒色のキャラクターに話しかけて", "ワープ前の部屋に戻れ!!"], (13,3)),
             9: ([["ようこそ!C言語ダンジョンの世界へ!!"],["青の帽子のキャラクターがあなたです!!"],["これからチュートリアルを開始します!!"],["まずは右にある宝箱を取ってみましょう!!"]], ["アイテム「test」を取得せよ!!"], (27,27)),
             11: ([["取得したアイテムは右上のアイテムウィンドウで確認できます!!"], ["次は左上のアイテムを取りに行きましょう!!(矢印キー・WASDキー・矢印ボタンを押し続けるとダッシュになります)"]], ["アイテム「c」を取得せよ!!"], (19,20)),
-            14: ([["アイテムには種類(変数の型)があり、", "アイコンが異なります!!"], ["値が更新されたアイテムにはハイライトが引かれており、", "クリックでその内容を確認できます!!"], ["次はドアを開けて、キャラクターに話しかけてみましょう!!"], ["条件が正しいキャラクターに話しかけるとその先に進めます!!(今回は右のキャラが正しいです!!)"]], ["右のキャラクターに話しかけよ!!"], (26,19)),
+            14: ([["アイテムには種類(変数の型)があり、", "アイコンが異なります!!"], ["値が更新されたアイテムには水色の枠が付いており、", "カーソルを当てる(タッチパネルではタップする)と、", "その内容を確認できます!!"], ["次はドアを開けて、キャラクターに話しかけてみましょう!!"], ["条件が正しいキャラクターに話しかけるとその先に進めます!!(今回は右のキャラが正しいです!!)"]], ["右のキャラクターに話しかけよ!!"], (26,19)),
             20: ([["次は全身白色のキャラクターに話しかけてみましょう!!"], ["彼らはプログラムの計算式を司っていて、話しかけるとその計算式を実行してくれます!!"]], ["計算式キャラクターに", "話しかけろ!!"], (27,17)),
             24: ([["次はアイテム「finalResult」を取得しましょう!!"], ["どうやら計算式にtestCheckという関数が含まれているそうですね、、、"],
                  ["スキップできる関数やループをスキップせずに自力で", f"最後まで進めると、HPが減っていれば最大{MANUAL_CLEAR_HEAL_AMOUNT}回復します!!"]], ["アイテム「finalResult」を", "取得せよ!!"], (5,11)),
@@ -2119,7 +2171,7 @@ class Player(Character):
             4: ([["With talking to the black character, as like \"return\", you can go back to the room you came from !!"]], ["Talk to the black character to be back the room you came from !!"], (13,3)),
             9: ([["Welcome to the C Dungeon Game !!"], ["You are a character with a blue hat !!"], ["Let's begin tutorial !!"],["Move right with the right key (or d key) onto the treasure box !!", "Then, open the box with \"f\" key for item !!"]], ["Get item \"test\" !!"], (27,27)),
             11: ([["You got item !!"], ["You can check the item on the right-top window !!"], ["Get item left-top the next !! (keep holding an arrow key, WASD key or arrow button to dash)"]], ["Get item \"c\" !!"], (19,20)),
-            14: ([["There are types of items (variables)", "Different icons for different types !!"], ["Highlight is set to the item with new value, and you can check about the value clicking on the highlighted line !!"], ["Next, open the right door, and talk to the character with a correct C condition over the door !!"]], ["Talk to the right character !!"], (26,19)),
+            14: ([["There are types of items (variables)", "Different icons for different types !!"], ["Items with a new value have a light blue frame.", "Hover over an item (tap it on a touch panel) to check the value !!"], ["Next, open the right door, and talk to the character with a correct C condition over the door !!"]], ["Talk to the right character !!"], (26,19)),
             20: ([["Talk to a white character next!!"], ["They are supervisors of C expressions, and do the expressions for you !!"], ["Similar to condition check, you can understand about the expressions on a red string !!"]], ["Talk to the white", "exp character !!"], (27,17)),
             24: ([["Open a treasure box after getting in the right warp zone !!"], ["It looks like the expression contains a function \"testCheck\"..."],
                  ["Go through a function or", "loop by yourself without", "skipping it, and you", f"recover up to {MANUAL_CLEAR_HEAL_AMOUNT} HP", "if your HP is not full !!"]], ["Get item \"finalResult\" !!"], (5,11)),
@@ -2140,7 +2192,7 @@ class Player(Character):
         # 押し続けている矢印ボタンの名前 (メインループが毎フレーム設定する)
         self.held_move_button: str | None = None
         # コマンドウィンドウを開いているか (文字を打つ間は WASD キーで動かないように、メインループが毎フレーム設定する)
-        self.is_command_window_open = False
+        self.is_typing = False
         # 押し続けている移動の向き ('d', 'l', 'r', 'u') と押し始めた時刻
         self.hold_direction: str | None = None
         self.hold_start_ms = 0
@@ -2188,7 +2240,7 @@ class Player(Character):
             # コマンドまたは矢印ボタンの入力(cmd入力)がなければキー移動だと考える (タッチパネルを選んだときはキーで動かさない)
             if direction is None and INPUT_MODE == "keyboard":
                 # キー入力 (cmd移動/自動移動がない時のみ許す => 同時入力は受け付けない)
-                direction = held_move_key_direction(not self.is_command_window_open)
+                direction = held_move_key_direction(not self.is_typing)
 
             self.set_speed(16 if is_dash else 8)
 
@@ -2270,7 +2322,7 @@ class Player(Character):
         """
         held_direction = self.held_move_button[0] if self.held_move_button is not None else None
         if held_direction is None and INPUT_MODE == "keyboard":
-            held_direction = held_move_key_direction(not self.is_command_window_open)
+            held_direction = held_move_key_direction(not self.is_typing)
 
         now = pygame.time.get_ticks()
         if held_direction != self.hold_direction:
@@ -3775,7 +3827,6 @@ class MessageWindow(Window):
 
                     # 巻き戻しの応答には、実行し直した間に開閉したファイルが全て入るので、それで開いているファイルを作り直す
                     PLAYER.address_to_fname = {}
-                    ITEMWND.file_buttons.clear()
                     ITEMWND.file_window.hide()
                     self.sender.send_event(Game2DebuggerEvent(rollback = True, index = self.sender.programCodeWindow.rollback_index-1))
                     rollback_result = self.sender.receive_json(is_rollback = True)
@@ -3930,7 +3981,8 @@ class PauseWindow(Window):
             [["渦巻きのボタンか、Commandボタンの" if is_touch else "rキーか渦巻きのボタン、またはcキーの", "候補のrollbackで巻き戻す行を選びます",
               f"RP{ROLLBACK_RP_COST}を消費して、選んだ行の", "処理の直前に戻れます"],
              ["巻き戻すと、巻き戻し先からのミスで", "減ったHPの半分を回復します"]],
-            [["ウィンドウ内のボタンや「▶」は", "タップすると詳しい情報が見られます" if is_touch else "クリックすると詳しい情報が見られます"],
+            [["ウィンドウ内のボタンやアイテムは", "タップすると詳しい情報が見られます", "「▶」のあるアイテムは、もう一度", "タップすると中が見られます"] if is_touch else
+             ["ボタンはクリック、アイテムは", "カーソルを当てて詳しい情報を見られます", "「▶」のあるアイテムは、", "クリックすると中が見られます"],
              ["ウィンドウの中は指でなぞると" if is_touch else "ウィンドウの中はドラッグや", "スクロールできます" if is_touch else "ホイールでスクロールできます"]],
             [["ダンジョンを進んでこの色の", "ゴールキャラを目指しましょう!!"]]
         ]
@@ -3947,7 +3999,8 @@ class PauseWindow(Window):
             [["push the swirl button, or choose" if is_touch else "press r key, the swirl button, or choose", "rollback with Command button," if is_touch else "rollback in the commands (c key),",
               f"then choose a line and spend {ROLLBACK_RP_COST} RP", "to go back to just before it"],
              ["rollback recovers half of the HP", "lost by mistakes since that line"]],
-            [["tap buttons or \"▶\" in windows" if is_touch else "click buttons or \"▶\" in windows", "to see more details"],
+            [["tap buttons or items to see details,", "tap an item with \"▶\" again to open it"] if is_touch else
+             ["click buttons or hover over items", "to see more details,", "click an item with \"▶\" to open it"],
              ["slide a finger" if is_touch else "drag or use the wheel", "to scroll in windows"]],
             [["get deeper in a dungeon", "to a Goal character !!"]]
         ]
@@ -4057,75 +4110,50 @@ class PauseWindow(Window):
             self.surface.blit(surf, surf.get_rect(center=face.center))
 
 
-class PointerValueWindow(ScrollableWindow):
-    """ポインタの指す先の値を、オフセット (-20〜20) ごとに並べた一覧のウィンドウ"""
-    WIDTH = 220
-    LINE_HEIGHT = 24  # アイテムウィンドウの1行と同じ高さ
-    POINTEE_LINE_COLOR = Color(60, 60, 160, 255)  # ポインタがそのまま指す先 (*p) の行の帯
-    UNKNOWN_VALUE_COLOR = Color(150, 150, 150, 255)  # 読めない値 (???)
+class WandGlow:
+    """魔法の杖 (ポインタ) を振ったことを表す、薄紫の光。操作は止めずに、画面の上に重ねて描く"""
+    FRAMES = 24
+    PEAK_FRAME = 6  # ここまで明るくなり、後は消えていく
+    COLOR = (105, 70, 145)  # 画面に足す色 (一番明るいとき)
+    STAR_COLOR = (255, 240, 255)
+    STARS = 12
+    STAR_DISTANCE = 230  # 光の粒がプレイヤーから飛ぶ距離
 
-    def __init__(self, rect: pygame.Rect):
-        ScrollableWindow.__init__(self, rect, 16)
-        self.item_value: ItemValue | None = None
+    def __init__(self):
+        self.frame = self.FRAMES
 
-    def is_showing(self, item_value: ItemValue) -> bool:
-        return self.is_visible and self.item_value is item_value
+    def start(self):
+        self.frame = 0
 
-    def toggle(self, item_value: ItemValue):
-        """item_value の一覧を開く。開いているポインタのアイコンをもう一度押したときは閉じる"""
-        if self.is_showing(item_value):
-            self.hide()
+    def draw(self, screen: pygame.Surface, center: tuple[int, int]):
+        """光を1フレーム分描いて進める。center はプレイヤーの画面上の位置"""
+        if self.frame >= self.FRAMES:
             return
-        self.item_value = item_value
-        self.local_right_edge_x = 0
-        self.local_bottom_edge_y = 0
-        self.offset_x = 10
-        self.offset_y = self.initial_offset_y()
-        self.show()
+        self.frame += 1
+        if self.frame <= self.PEAK_FRAME:
+            strength = self.frame / self.PEAK_FRAME
+        else:
+            strength = (self.FRAMES - self.frame) / (self.FRAMES - self.PEAK_FRAME)
+        # 色を足すので、暗い所も文字も、見えるまま明るくなる
+        screen.fill([round(value * strength) for value in self.COLOR], special_flags=pygame.BLEND_RGB_ADD)
 
-    def hide(self):
-        Window.hide(self)
-        self.item_value = None
+        progress = 1 - (1 - self.frame / self.FRAMES) ** 2
+        for i in range(self.STARS):
+            # 隣の粒と距離と大きさを変えて、散らばって見えるようにする
+            distance = self.STAR_DISTANCE * progress * (0.55 + 0.45 * (i * 5 % 7) / 6)
+            angle = math.tau * i / self.STARS
+            position = (center[0] + distance * math.cos(angle), center[1] + distance * math.sin(angle))
+            self.draw_star(screen, position, (8 + i * 3 % 6) * strength)
 
-    def sorted_offsets(self) -> list[int]:
-        return sorted(self.item_value.pointer_comments) if self.item_value is not None and self.item_value.pointer_comments is not None else []
-
-    def initial_offset_y(self) -> int:
-        """*p の行が見える範囲の縦の中央に来るスクロール位置 (内容の端より先へはスクロールしない)"""
-        offsets = self.sorted_offsets()
-        if 0 not in offsets:
-            return 10
-        top = self.TITLE_FONT_SIZE + 4
-        content_height = top + len(offsets) * self.LINE_HEIGHT + 4
-        pointee_center_y = top + offsets.index(0) * self.LINE_HEIGHT + self.LINE_HEIGHT // 2
-        return min(max(self.view_height // 2 - pointee_center_y, self.view_height - content_height), 10)
-
-    def offset_name(self, offset: int) -> str:
-        """オフセットに対応する式 (0 は *p、それ以外は *(p+3) のように書く)"""
-        if offset == 0 and '*' in self.item_value.children:
-            return self.item_value.children['*'].var_name
-        return f"*({self.item_value.var_name}{offset:+})"
-
-    def draw(self, screen: pygame.Surface):
-        if not self.is_visible or self.item_value is None or self.item_value.pointer_comments is None:
+    def draw_star(self, screen: pygame.Surface, position: tuple[float, float], radius: float):
+        """四方にとがった光の粒"""
+        if radius < 1:
             return
-
-        Window.draw(self)
-        offsets = self.sorted_offsets()
-        names = [self.offset_name(offset) for offset in offsets]
-        value_x = max(self.font.get_rect(name).width for name in names) + 16
-        y = self.TITLE_FONT_SIZE + 4
-        for offset, name in zip(offsets, names):
-            if offset == 0 and self.offset_y + y >= 10 + self.TITLE_FONT_SIZE:
-                pygame.draw.rect(self.surface, self.POINTEE_LINE_COLOR, pygame.Rect(5, self.offset_y + y, self.view_width - 5, self.LINE_HEIGHT))
-            # サーバから数値のまま届く値もあるので、文字列にしてから描く (以前の offset コマンドは f 文字列で表示していた)
-            value = str(self.item_value.pointer_comments[offset])
-            self.draw_string(0, y, name)
-            self.draw_string(value_x, y, value, self.UNKNOWN_VALUE_COLOR if value == '???' else None)
-            y += self.LINE_HEIGHT
-
-        self.draw_base(f"Pointed by {self.item_value.var_name}" if ISENGLISH else f"{self.item_value.var_name}の指す先")
-        ScrollableWindow.blit(self, screen)
+        x, y = position
+        waist = radius * 0.25
+        points = [(x, y - radius), (x + waist, y - waist), (x + radius, y), (x + waist, y + waist),
+                  (x, y + radius), (x - waist, y + waist), (x - radius, y), (x - waist, y - waist)]
+        pygame.draw.polygon(screen, self.STAR_COLOR, points)
 
 
 class FileWindow(Window):
@@ -4175,305 +4203,737 @@ class FileWindow(Window):
         Window.blit(self, screen)
 
 
+@dataclass
+class ItemCell:
+    """アイテムウィンドウの1マス"""
+    # アイテムウィンドウの一番上の階層からの位置 (グローバル変数か, 変数名, 宣言の行) と子要素の名前の並び。
+    # 巻き戻しでは ItemValue が作り直されるので、ItemValue そのものではなくこれで覚える
+    path: tuple
+    itemvalue: ItemValue
+    label: str
+
+
 class ItemWindow(ScrollableWindow):
-    """アイテムウィンドウ"""
+    """アイテムウィンドウ。変数を正方形のマスで並べる
+
+    マスには、今いる階層 (一番上か、開いた変数の中) の変数だけを出し、名前で検索したときは全ての階層から探して出す。
+    ポインタの中では、マスの代わりに、指す先の配列などの値をオフセットごとに全て並べた一覧を出す。
+    計算の解説が長くて情報のウィンドウに収まらないときは、変数を開くと (中の要素があれば、開いた後の「計算」ボタンで) 全て出す。
+    詳しい情報は、キーボード・マウスではカーソルを当てたマス、タッチパネルではタップしたマスについて、左隣に出す
+    """
+    SCROLL_X = False
     TITLE_HEIGHT = ScrollableWindow.ICON_TITLE_HEIGHT
-    ROW_HEIGHT = 24
     WHITE = pygame.Color(255, 255, 255, 255)
     BLACK = pygame.Color(0, 0, 0, 255)
-    RED = pygame.Color(255, 31, 31, 255)
-    GREEN = pygame.Color(0, 170, 0, 255)
-    BLUE = pygame.Color(31, 31, 255, 255)
     CYAN = pygame.Color(100, 248, 248, 255)
+    GRAY = pygame.Color(170, 170, 170, 255)
+    YELLOW = pygame.Color(255, 220, 90, 255)
+    GLOBAL_NAME_COLOR = pygame.Color(110, 230, 110, 255)
 
-    def __init__(self, rect, player, pointer_window_rect: pygame.Rect):
-        ScrollableWindow.__init__(self, rect, 16)
+    COLUMNS = 4
+    CELL_SIZE = 64
+    CELL_GAP = 4
+    CELL_COLOR = pygame.Color(38, 38, 58, 255)
+    CELL_SELECTED_COLOR = pygame.Color(80, 80, 120, 255)
+    CELL_BORDER_COLOR = pygame.Color(110, 110, 130, 255)
+    CELL_ICON_SIZE = 24
+    CELL_FONT_SIZE = 12
+    BOTTOM_MARGIN = 10  # 一番下までスクロールしたときの、マスと白枠の間の余白
+    TAP_MOVE_LIMIT = 6  # 押してからこれより動いたら、スクロールとみなしてマスを開かない (px)
+    ELLIPSIS = ".."
+
+    # タイトルと、スクロールするマスの間の行 (戻るボタンと今の階層、または検索の件数)
+    NAV_ROW_TOP = 42
+    NAV_ROW_HEIGHT = 28
+    BACK_BUTTON_SIZE = (30, 24)
+    NAV_FONT_SIZE = 16
+
+    LIST_LINE_HEIGHT = 24
+    LIST_POINTEE_COLOR = pygame.Color(60, 60, 160, 255)  # ポインタがそのまま指す先 (*p) の行の帯
+    LIST_POINTEE_SELECTED_COLOR = pygame.Color(95, 95, 200, 255)
+    LIST_EDGE_COLOR = pygame.Color(255, 170, 90, 255)  # 範囲の端を示す文
+    # 計算の解説。計算式と、その内容の色を分ける
+    CALC_EXPR_COLOR = pygame.Color(100, 248, 248, 255)
+    CALC_TEXT_COLOR = pygame.Color(255, 255, 255, 255)
+    CALC_LINE_HEIGHT = 20
+    CALC_STEP_GAP = 11  # 計算の段階の間 (中央に横線を引く)
+    CALC_TEXT_INDENT = 10
+    CALC_BUTTON_SIZE = (58, 26)
+    CALC_CACHE_SIZE = 200  # 超えたら全て捨てて作り直す
+    INFO_MAX_CALC_LINES = 6  # 情報のウィンドウに出す、計算の解説の行数の上限
+
+    CLEAR_MARK_COLOR = pygame.Color(220, 60, 60, 255)
+
+    SEARCH_BOX_WIDTH = 154
+    SEARCH_BOX_HEIGHT = 26
+    SEARCH_FONT_SIZE = 14
+    SEARCH_TEXT_X = 26  # 虫めがねの右
+    SEARCH_CLEAR_WIDTH = 24
+    SEARCH_MAX_LEN = 40
+    SEARCH_BOX_COLOR = pygame.Color(60, 60, 70, 255)
+
+    INFO_WIDTH = 240
+    INFO_GAP = 6
+    INFO_PADDING = 12
+    INFO_BG_COLOR = pygame.Color(16, 16, 40, 240)
+    INFO_LINE_HEIGHT = 20
+    INFO_FONT_SIZE = 14
+    INFO_VALUE_X = 100
+    INFO_MAX_MEMBERS = 8
+    INFO_BUTTON_SIZE = (120, 28)
+
+    def __init__(self, rect, player):
+        ScrollableWindow.__init__(self, rect, self.NAV_FONT_SIZE)
         self.load_title_icon("title_item.png")
-        self.color = self.WHITE
-
         self.player = player
         self.itemChips = ItemChips()
-        self.item_changed_lines: set[int] = set()
-
-        self.info_lines: dict[int, ItemValue] = {}
-        info_icon_left_x = self.width - 24 - self.itemChips.info_UI[False].get_width()
-        self.info_icon_x_bounds = (info_icon_left_x - 3, info_icon_left_x + self.itemChips.info_UI[False].get_width() + 3)
-        # ポインタの行のアイコンで開閉する、指す先の値の一覧
-        self.pointer_window = PointerValueWindow(pointer_window_rect)
-
-        self.check_comments_line: tuple[int, bool] = (-1, False)
-        self.file_buttons: dict[str, pygame.Rect] = {}
+        self.fonts = {size: CachedFont(resource_path(FONT_DIR + FONT_NAME), size)
+                      for size in {self.CELL_FONT_SIZE, self.SEARCH_FONT_SIZE, self.INFO_FONT_SIZE, self.NAV_FONT_SIZE}}
+        self.wand_glow = WandGlow()
         self.file_window = FileWindow()
-        self.is_in_action = True
-        self.children_toggle_button_dict: dict[int, tuple[ItemValue, int]] = {}
 
-    def row_at(self, local_y: int) -> int:
-        """内容の中での y 座標 local_y にある行の番号 (スクロールしても変わらない)"""
-        return (local_y - self.content_y_start) // self.ROW_HEIGHT
+        # 開いている変数 (空なら一番上の階層) と、開く前のスクロール位置
+        self.path: tuple = ()
+        self.offsets_before_open: list[int] = []
+        self.is_calc_shown = False  # 開いている変数の、計算の解説を出しているか
+        self.last_item_counts: tuple[int, int] | None = None  # 関数の階層の数と、今の関数の変数の数
 
-    def draw_changed_itemvalue_rect(self, comment: str, local_y: int, is_declared_comment: bool):
-        y = self.offset_y + local_y
-        if y < 10 + self.content_y_start:
+        self.search_text = ""
+        self.is_search_focused = False
+        right = self.view_width - 2
+        self.search_rect = pygame.Rect(right - self.SEARCH_BOX_WIDTH, self.TITLE_ICON_TOP + 3, self.SEARCH_BOX_WIDTH, self.SEARCH_BOX_HEIGHT)
+        self.search_clear_rect = pygame.Rect(self.search_rect.right - self.SEARCH_CLEAR_WIDTH, self.search_rect.y, self.SEARCH_CLEAR_WIDTH, self.search_rect.height)
+        self.back_button_rect = pygame.Rect((10, self.NAV_ROW_TOP), self.BACK_BUTTON_SIZE)
+        # 一覧を出しているポインタと、*p が上から何行目か。変わったら (開いたときと p++ など)、*p の行が見えるようにスクロールする
+        self.list_position: tuple[tuple, int] | None = None
+
+        self.calc_button_rect = pygame.Rect((0, self.NAV_ROW_TOP - 1), self.CALC_BUTTON_SIZE)
+        self.calc_button_rect.right = right
+
+        self.calc_steps_cache: dict[tuple[str, int], list[list[tuple[str, bool]]]] = {}
+
+        # 以下は描くたびに作り直す。範囲は画面上の座標
+        self.cells: list[tuple[pygame.Rect, ItemCell]] = []
+        self.info_button_rect: pygame.Rect | None = None
+
+        self.tapped_path: tuple | None = None  # タッチパネルで、情報を出しているマス
+        self.pressed: tuple[object, tuple[int, int]] | None = None  # 押した対象と、押した位置
+
+    # region 表示するマスを決める
+    def root_cells(self) -> list[ItemCell]:
+        """一番上の階層のマス (グローバル変数、今の関数のローカル変数の順)"""
+        return [ItemCell(((is_global, item.name, item.line),), item.itemvalue, item.name)
+                for is_global, bag in ((True, PLAYER.common_itembag), (False, PLAYER.itembag))
+                for item in bag.get_current_item_layer()]
+
+    def child_cells(self, cell: ItemCell) -> list[ItemCell]:
+        if cell.itemvalue.type == "FILE *":
+            return []
+        return [ItemCell((*cell.path, key), child, child.display_name) for key, child in cell.itemvalue.children.items()]
+
+    def find_cell(self, path: tuple) -> ItemCell | None:
+        """path の変数のマス。もうアイテムにないときは None"""
+        cells = self.root_cells()
+        found = None
+        for depth in range(1, len(path) + 1):
+            found = next((cell for cell in cells if cell.path == path[:depth]), None)
+            if found is None:
+                return None
+            cells = self.child_cells(found)
+        return found
+
+    def search_cells(self) -> list[ItemCell]:
+        """名前 (people[1].age のような全体の名前) に検索の文字を含む変数。完全に一致したものを先頭に出す
+
+        親の名前が一致したら、その子要素の名前も必ず一致するので、親だけを出す
+        """
+        query = self.search_text.strip().lower()
+        found: list[ItemCell] = []
+
+        def search(cells: list[ItemCell]):
+            for cell in cells:
+                if query in cell.itemvalue.var_name.lower():
+                    found.append(ItemCell(cell.path, cell.itemvalue, cell.itemvalue.var_name))
+                else:
+                    search(self.child_cells(cell))
+
+        search(self.root_cells())
+        return sorted(found, key=lambda cell: cell.label.lower() != query)
+
+    def is_searching(self) -> bool:
+        return bool(self.search_text.strip())
+
+    def update_path(self):
+        """新しい変数を取ったときと関数を移ったときは一番上の階層に戻し、開いている変数がなくなったときは、残っている親まで戻る"""
+        item_counts = (len(PLAYER.itembag.items), len(PLAYER.itembag.get_current_item_layer()))
+        if self.last_item_counts is not None and (item_counts[0] != self.last_item_counts[0] or item_counts[1] > self.last_item_counts[1]):
+            self.go_to_root()
+        self.last_item_counts = item_counts
+
+        while self.path and self.find_cell(self.path) is None:
+            self.leave()
+        # プログラムが進んで計算の解説がなくなったら、解説を出す前の所へ戻る
+        if self.path and not self.has_long_calc(cell := self.find_cell(self.path)):
+            self.is_calc_shown = False
+            if not self.child_cells(cell):
+                self.leave()
+
+    def go_to_root(self):
+        self.path = ()
+        self.is_calc_shown = False
+        self.offsets_before_open = []
+        self.tapped_path = None
+        self.offset_y = 10
+
+    def leave(self):
+        """1つ上の階層に戻る"""
+        self.path = self.path[:-1]
+        self.is_calc_shown = False
+        self.tapped_path = None
+        self.offset_y = self.offsets_before_open.pop() if self.offsets_before_open else 10
+
+    def is_openable(self, cell: ItemCell) -> bool:
+        """押すと、中の要素、ファイルの内容、計算の解説の全体のどれかが見られるか"""
+        return self.get_open_file(cell.itemvalue) is not None or bool(self.child_cells(cell)) or self.has_long_calc(cell)
+
+    def has_long_calc(self, cell: ItemCell) -> bool:
+        """計算の解説が、情報のウィンドウに収まらない長さか"""
+        steps = self.get_calc_steps(cell.itemvalue, self.INFO_WIDTH - self.INFO_PADDING * 2)
+        return sum(len(step) for step in steps) > self.INFO_MAX_CALC_LINES
+
+    def get_open_file(self, itemvalue: ItemValue) -> str | None:
+        """itemvalue で開いているファイルの名前 (" で囲まれている)"""
+        return PLAYER.address_to_fname.get(itemvalue.value) if itemvalue.type == "FILE *" else None
+
+    def open_cell(self, cell: ItemCell):
+        """ファイルなら内容を表示し、子要素があれば、それだけを表示する"""
+        if (filename := self.get_open_file(cell.itemvalue)) is not None:
+            self.file_window.toggle_is_visible(filename)
+            return
+        if not self.child_cells(cell) and not self.has_long_calc(cell):
             return
 
-        line = self.row_at(local_y)
-        if not MSGWND.is_visible and self.check_comments_line[0] == line:
-            if self.check_comments_line[1]:
-                self.check_comments_line = (-1, False)
-            else:
-                MSGWND.set(comment)
-                self.check_comments_line = (self.check_comments_line[0], True)
+        # 検索の結果から開いたときも、戻るボタンで親の階層へ順に戻れるようにする
+        self.offsets_before_open = (self.offsets_before_open[:len(cell.path) - 1] if not self.is_searching() else [])
+        self.offsets_before_open += [10] * (len(cell.path) - 1 - len(self.offsets_before_open)) + [10 if self.is_searching() else self.offset_y]
+        self.path = cell.path
+        self.is_calc_shown = not self.child_cells(cell)
+        self.search_text = ""
+        self.tapped_path = None
+        self.offset_y = 10
+        if cell.itemvalue.has_pointee():
+            SMANAGER.play_se("open_pointer_window")
+            self.wand_glow.start()
 
-        self.item_changed_lines.add(line)
+    def close_popups(self):
+        """プレイヤーが動いたときなどに、ファイルの表示と、タップで出した情報を閉じる"""
+        self.file_window.hide()
+        self.tapped_path = None
+    # endregion
 
-        if self.check_comments_line[0] == line and self.check_comments_line[1]:
-            color = self.RED
-        else:
-            color = self.CYAN if is_declared_comment else self.WHITE
-        # コードウィンドウの実行中の行と同じく、白枠に重ならないよう枠の内側だけを塗る
-        pygame.draw.rect(self.surface, color, pygame.Rect(5, y, self.rect.width - 10, self.ROW_HEIGHT))
+    # region 操作
+    def target_at(self, pos: tuple[int, int]) -> object:
+        """画面上の座標 pos にある、押せるもの。マスなら、その path"""
+        if self.info_button_rect is not None and self.info_button_rect.collidepoint(pos):
+            return "info_button"
+        local_pos = (pos[0] - self.x, pos[1] - self.y)
+        if self.search_text and self.search_clear_rect.collidepoint(local_pos):
+            return "search_clear"
+        if self.search_rect.collidepoint(local_pos):
+            return "search"
+        if self.path and not self.is_searching():
+            if self.back_button_rect.collidepoint(local_pos):
+                return "back"
+            if not self.is_calc_shown and self.calc_button_rect.collidepoint(local_pos) and self.has_long_calc(self.find_cell(self.path)):
+                return "calc"
+        return next((cell.path for rect, cell in self.cells if rect.collidepoint(pos)), None)
 
-    def draw_itemValue(self, itemValue: ItemValue, x: int, y: int, color: pygame.Color):
-        '''値 (item.itemvalue.value) を描画する'''
-        if itemValue.value is None or itemValue.type == "FILE *":
+    def press(self, pos: tuple[int, int], can_type: bool) -> bool:
+        """マウスを押したとき。ほかのウィンドウに重なる情報のボタンを押したときは True を返す
+
+        can_type: 検索の文字を打てるか (メッセージの表示中やコマンドの入力中は、キーをそちらで使うので打てない)
+        """
+        target = self.target_at(pos)
+        self.pressed = (target, pos)
+        self.is_search_focused = can_type and target in ("search", "search_clear")
+        return target == "info_button"
+
+    def release(self, pos: tuple[int, int]):
+        """マウスを離したとき。押したときと同じものの上なら実行する"""
+        if self.pressed is None:
+            return
+        (target, pressed_pos), self.pressed = self.pressed, None
+        if target != self.target_at(pos) or math.dist(pos, pressed_pos) > self.TAP_MOVE_LIMIT:
             return
 
-        self.draw_string(x+30, y, f"({itemValue.value})", color)
+        if target == "search_clear":
+            self.search_text = ""
+            self.offset_y = 10
+        elif target == "back":
+            cell = self.find_cell(self.path)
+            if self.is_calc_shown and cell and self.child_cells(cell):
+                self.is_calc_shown = False
+                self.offset_y = 10
+                return
+            if cell and cell.itemvalue.has_pointee():
+                SMANAGER.play_se("close_pointer_window")
+            self.leave()
+        elif target == "calc":
+            self.is_calc_shown = True
+            self.tapped_path = None
+            self.offset_y = 10
+        elif target == "info_button":
+            if self.tapped_path is not None and (cell := self.find_cell(self.tapped_path)):
+                self.open_cell(cell)
+        elif isinstance(target, tuple):
+            # タッチパネルではカーソルを当てられないので、1回目のタップで情報を出し、2回目で開く
+            if INPUT_MODE == "touch" and self.tapped_path != target:
+                self.tapped_path = target
+            elif (cell := self.find_cell(target)) is not None:
+                if INPUT_MODE == "touch" and not self.is_openable(cell):
+                    self.tapped_path = None
+                self.open_cell(cell)
+        elif target is None and self.contains(pos):
+            self.tapped_path = None
 
-    def draw_highlight(self, itemValue: ItemValue, y: int):
-        # 値が変化している変数に対しては白ハイライトをつける
-        if itemValue.expression_comment is None:
-            return False
-
-        comment, is_declared_comment = itemValue.expression_comment
-        self.draw_changed_itemvalue_rect(comment, y, is_declared_comment)
-
-        return True
-
-    def draw_toggle(self, itemValue: ItemValue, x: int, y: int, color: pygame.Color):
-        if not itemValue.children or itemValue.type == "FILE *":
-            return x
-
-        self.draw_string(x, y, '▼' if itemValue.is_open else '▶', color)
-        if self.is_in_action:
-            self.children_toggle_button_dict[self.row_at(y)] = (itemValue, x)
-
-        return x + 20
-
-    def draw_icon(self, icon, local_x, local_y):
-        y = self.offset_y + local_y
-        if y < 10 + self.content_y_start:
+    def read_search_key(self, event: pygame.event.Event):
+        """検索の文字を打つ。Enter で入力を終える (絞り込みは残す)"""
+        if event.key in (K_RETURN, K_KP_ENTER):
+            self.is_search_focused = False
             return
+        if event.key == K_BACKSPACE:
+            self.search_text = self.search_text[:-1]
+        elif (char := typed_char(event)) is not None and len(self.search_text) < self.SEARCH_MAX_LEN:
+            self.search_text += char
+        self.offset_y = 10
+        self.tapped_path = None
+    # endregion
 
-        self.surface.blit(icon, (self.offset_x + local_x, y))
+    # region 描画
+    def fit_text(self, text: str, size: int, max_width: int, color: pygame.Color, keeps_end: bool = False) -> pygame.Surface:
+        """max_width に収まるように、後ろ (keeps_end なら前) を省略した文字"""
+        font = self.fonts[size]
+        surf = font.render(text, color)[0]
+        while surf.get_width() > max_width and len(text) > 1:
+            text = text[1:] if keeps_end else text[:-1]
+            surf = font.render(self.ELLIPSIS + text if keeps_end else text + self.ELLIPSIS, color)[0]
+        return surf
 
-    def draw_item_icon(self, icon: list[pygame.Surface] | pygame.Surface, x: int, y: int):
-        if isinstance(icon, list):
-            # 配列は3つのアイコンを三角形に並べる
-            self.draw_icon(icon[0], x + (24 - icon[0].get_width()) // 2, y + 12 - icon[0].get_height())
-            self.draw_icon(icon[1], x + 12 - icon[0].get_width(), y + 12)
-            self.draw_icon(icon[2], x + 12, y + 12)
-            return x + icon[0].get_width() * 2 + 10
-        self.draw_icon(icon, x, y)
-        return x + icon.get_width() + 10
+    def get_short_value(self, itemvalue: ItemValue) -> str:
+        """マスに書く短い値。配列は [要素の数]、構造体は {メンバの数}、ポインタは指す先の値"""
+        if itemvalue.type == "FILE *":
+            return (self.get_open_file(itemvalue) or "")[1:-1]
+        if (pointee := itemvalue.children.get('*')) is not None:
+            return f"-> {self.get_short_value(pointee)}"
+        if itemvalue.children:
+            count = len(itemvalue.children)
+            return f"[{count}]" if ItemChips.is_array(itemvalue.type or "") else f"{{{count}}}"
+        return "???" if itemvalue.value is None else str(itemvalue.value)
 
-    def draw_type_icon(self, itemvalue: ItemValue, x: int, y: int) -> int:
-        """型に応じたアイコン (const なら鍵も) を描き、名前を描き始める x 座標を返す"""
-        # typeの型はまだ修正途中なのでNoneの場合は""にする
-        icon, constLock = self.itemChips.get_chip(itemvalue.type or "")
-        text_x = self.draw_item_icon(icon, x, y)
-        if constLock:
-            self.draw_icon(constLock, x + icon.get_width() - 12, y)
-        return text_x
-
-    def draw_info_icon(self, itemValue: ItemValue, y: int):
-        if itemValue.pointer_comments is None:
-            return
-
-        self.info_lines[self.row_at(y)] = itemValue
-        info_icon = self.itemChips.info_UI[self.pointer_window.is_showing(itemValue)]
-        info_icon_y = y + (24 - info_icon.get_height()) // 2
-        self.draw_icon(info_icon, self.info_icon_x_bounds[0], info_icon_y)
+    def has_changed(self, itemvalue: ItemValue) -> bool:
+        """直前の行動で、この変数か子要素の値が変わったか (取ったばかりの変数も含む)"""
+        return itemvalue.expression_comment is not None or any(self.has_changed(child) for child in itemvalue.children.values())
 
     def draw(self, screen):
-        """メッセージを描画する
-        メッセージウィンドウが表示されていないときは何もしない"""
         if not self.is_visible:
             return
 
+        self.update_path()
         ScrollableWindow.draw(self)
 
-        x: int = 0
-        y: int = self.content_y_start
+        opened = self.find_cell(self.path) if self.path and not self.is_searching() else None
+        if self.is_searching():
+            cells = self.search_cells()
+        elif opened is not None:
+            cells = self.child_cells(opened) if not self.is_calc_shown else []
+        else:
+            cells = self.root_cells()
+        # ポインタのポインタ (int **) では、指す先もさらに開けるので、ほかの変数と同じくマスを出す
+        is_list = opened is not None and opened.itemvalue.has_pointee() and not self.is_calc_shown and not self.child_cells(cells[0])
+        self.SCROLL_X = is_list  # 長い名前や文字列も見られるように、一覧は横にもスクロールする
+        if not is_list:
+            self.list_position = None
+        has_nav_row = self.is_searching() or opened is not None
+        cells_top = self.NAV_ROW_TOP + (self.NAV_ROW_HEIGHT if has_nav_row else 2)
 
-        # グローバル変数
-        for item in PLAYER.common_itembag.get_current_item_layer():
-            self.draw_highlight(item.itemvalue, y)
+        if opened is not None and self.is_calc_shown:
+            self.draw_calc(opened.itemvalue, cells_top)
+        elif is_list:
+            self.draw_pointee_list(opened, cells[0], cells_top)
+        else:
+            self.draw_cells(cells, cells_top)
 
-            icon_x = self.draw_toggle(item.itemvalue, x, y, self.GREEN)
-
-            text_x = self.draw_type_icon(item.itemvalue, icon_x, y)
-
-            # アイコンの右に名前と値を描画
-            self.draw_string(text_x, y, f"{item.name:<8}", self.GREEN)
-
-            self.draw_itemValue(item.itemvalue, self.font.get_rect(item.name).width + text_x, y, self.GREEN)
-
-            self.draw_info_icon(item.itemvalue, y)
-
-            y += 24
-
-            if not item.itemvalue.is_open:
-                continue
-
-            y = self.draw_values([item.name], item.itemvalue.children, y, icon_x, False)
-
-        # ローカル変数
-        for item in PLAYER.itembag.get_current_item_layer():
-            is_itemValue_changed = self.draw_highlight(item.itemvalue, y)
-
-            color = self.BLACK if is_itemValue_changed else self.WHITE
-
-            icon_x = self.draw_toggle(item.itemvalue, x, y, color)
-
-            text_x = self.draw_type_icon(item.itemvalue, icon_x, y)
-
-            if item.itemvalue.value in PLAYER.address_to_size:
-                self.draw_string(text_x - 12, y, PLAYER.address_to_size[item.itemvalue.value]["size"], color)
-
-            # アイコンの右に名前と値を描画
-            self.draw_string(text_x, y, f"{item.name:<8}", color)
-
-            if item.itemvalue.type == "FILE *" and item.itemvalue.value in PLAYER.address_to_fname and self.offset_y + y >= 10 + self.content_y_start:
-                offset_name = self.font.get_rect(item.name).width + 30
-                file_button = pygame.Rect(text_x + offset_name, y + 2, 100, 20)
-                face = draw_raised_button(self.surface, file_button, (100, 100, 100), is_button_held(file_button.move(self.x, self.y)))
-                label_surf, _ = self.font.render(PLAYER.address_to_fname[item.itemvalue.value][1:-1], (255, 255, 255))
-                label_rect = label_surf.get_rect(center=face.center)
-                self.file_buttons[PLAYER.address_to_fname[item.itemvalue.value]] = file_button
-                self.surface.blit(label_surf, label_rect)
-
-            self.draw_itemValue(item.itemvalue, self.font.get_rect(item.name).width + text_x, y, color)
-
-            self.draw_info_icon(item.itemvalue, y)
-
-            y += 24
-
-            if not item.itemvalue.is_open or item.itemvalue.type == "FILE *":
-                continue
-
-            y = self.draw_values([item.name], item.itemvalue.children, y, icon_x, True)
-
-        if self.is_in_action:
-            self.is_in_action = False
-
-        # ウィンドウ名表示
+        if self.is_searching():
+            count_text = (f"{len(cells)} found" if ISENGLISH else f"{len(cells)}件") if cells else ("Not found" if ISENGLISH else "見つかりません")
+            self.surface.blit(self.fonts[self.SEARCH_FONT_SIZE].render(count_text, self.GRAY)[0], (12, self.NAV_ROW_TOP + 6))
+        elif opened is not None:
+            self.draw_nav_row(opened)
         self.draw_base("ITEM" if ISENGLISH else "アイテム")
+        self.draw_search_box()
 
         self.file_window.draw(screen)
         ScrollableWindow.blit(self, screen)
 
-        # 巻き戻しや関数からの戻りで、一覧を開いているポインタがアイテムからなくなったら閉じる
-        if self.pointer_window.is_visible and not self.has_pointer(self.pointer_window.item_value):
-            self.pointer_window.hide()
-        self.pointer_window.draw(screen)
+    def draw_cells(self, cells: list[ItemCell], cells_top: int):
+        # 内容の y 座標は、ほかのウィンドウと同じく offset_y が 10 のときに先頭が cells_top に来るように決める
+        rows = math.ceil(len(cells) / self.COLUMNS)
+        pitch = self.CELL_SIZE + self.CELL_GAP
+        self.local_bottom_edge_y = cells_top - 10 + rows * pitch - self.CELL_GAP + self.BOTTOM_MARGIN
+        # マスが減ったときに、何もない所までスクロールしたままにしない
+        self.offset_y = min(10, max(self.offset_y, self.view_height - self.local_bottom_edge_y))
 
-    def has_pointer(self, target: ItemValue | None) -> bool:
-        """target が、今のアイテム (グローバル変数・ローカル変数とその子要素) の中に、指す先の値を持つポインタとして残っているか"""
-        def contains(itemvalue: ItemValue) -> bool:
-            if itemvalue is target:
-                return itemvalue.pointer_comments is not None
-            return any(contains(child) for child in itemvalue.children.values())
+        view_rect = pygame.Rect(self.EDGE_WIDTH, cells_top, self.view_width - self.EDGE_WIDTH, self.height - self.EDGE_WIDTH - cells_top)
+        rects = [pygame.Rect(10 + i % self.COLUMNS * pitch, cells_top + self.offset_y - 10 + i // self.COLUMNS * pitch, self.CELL_SIZE, self.CELL_SIZE)
+                 for i in range(len(cells))]
+        # 見えている部分だけを押せるようにする
+        self.cells = [(rect.clip(view_rect).move(self.x, self.y), cell) for rect, cell in zip(rects, cells) if rect.colliderect(view_rect)]
+        selected = self.get_selected_cell()
 
-        items = [*PLAYER.common_itembag.get_current_item_layer(), *PLAYER.itembag.get_current_item_layer()]
-        return target is not None and any(contains(item.itemvalue) for item in items)
+        self.surface.set_clip(view_rect)
+        for rect, cell in zip(rects, cells):
+            if rect.colliderect(view_rect):
+                self.draw_cell(rect, cell, selected is not None and cell.path == selected[1].path)
+        self.surface.set_clip(None)
 
-    def draw_values(self, var_path: list[str], itemvalue_children: dict[str, ItemValue], y: int, x: int, is_local: bool):
-        for itemvalue in itemvalue_children.values():
-            is_itemValue_changed = self.draw_highlight(itemvalue, y)
+    def get_calc_steps(self, itemvalue: ItemValue, max_width: int) -> list[list[tuple[str, bool]]]:
+        """計算の解説を、計算の段階ごとに、(文字, 計算式か) の行のリストに分ける"""
+        if itemvalue.expression_comment is None:
+            return []
+        # 折り返しの計算は重く、毎フレーム何度も使うので、結果を使い回す
+        key = (itemvalue.expression_comment[0], max_width)
+        if (steps := self.calc_steps_cache.get(key)) is not None:
+            return steps
+        if len(self.calc_steps_cache) >= self.CALC_CACHE_SIZE:
+            self.calc_steps_cache.clear()
+        steps = self.calc_steps_cache[key] = []
+        # サーバは計算の段階を改ページ文字で区切る。ヌル文字 (文字列の終わり) はフォントにないので \\0 と書く
+        for text in itemvalue.expression_comment[0].replace("\0", "\\0").split("\f"):
+            # 「計算式: 内容」の形。三項演算子の「 : 」では分けない
+            expr, separator, content = re.match(r"(.*?)((?<! ): |$)(.*)", text, re.DOTALL).groups()
+            if not separator:
+                expr, content = "", text
+            lines = [(line, True) for line in self.wrap_text(expr, max_width)] if expr else []
+            lines += [(line, False) for line in self.wrap_text(content, max_width - (self.CALC_TEXT_INDENT if expr else 0))]
+            steps.append(lines)
+        return steps
 
-            color = (self.BLACK if is_itemValue_changed else self.WHITE) if is_local else self.GREEN
-
-            icon_x = self.draw_toggle(itemvalue, x, y, color)
-
-            text_x = self.draw_type_icon(itemvalue, icon_x, y)
-
-            self.draw_string(text_x, y, f"{itemvalue.display_name:<8}", color)
-
-            self.draw_itemValue(itemvalue, self.font.get_rect(itemvalue.display_name).width + text_x, y, color)
-
-            self.draw_info_icon(itemvalue, y)
-
-            y += 24
-
-            if not itemvalue.is_open:
-                continue
-
-            y = self.draw_values(var_path, itemvalue.children, y, icon_x, is_local)
-
+    def draw_calc_steps(self, surface: pygame.Surface, steps: list[list[tuple[str, bool]]], x: int, y: int, width: int, max_lines: int | None = None) -> int:
+        """計算の解説を、段階の間に横線を引いて描く。max_lines を超える分は描かない。描いた後の y 座標を返す"""
+        font = self.fonts[self.INFO_FONT_SIZE]
+        count = 0
+        for i, step in enumerate(steps):
+            if max_lines is not None and count >= max_lines:
+                break
+            if i > 0:
+                pygame.draw.line(surface, self.CELL_BORDER_COLOR, (x, y + self.CALC_STEP_GAP // 2), (x + width, y + self.CALC_STEP_GAP // 2))
+                y += self.CALC_STEP_GAP
+            has_expr = step[0][1]
+            for line, is_expr in step if max_lines is None else step[:max_lines - count]:
+                surf = font.render(line, self.CALC_EXPR_COLOR if is_expr else self.CALC_TEXT_COLOR)[0]
+                surface.blit(surf, surf.get_rect(midleft=(x if is_expr or not has_expr else x + self.CALC_TEXT_INDENT, y + self.CALC_LINE_HEIGHT // 2)))
+                y += self.CALC_LINE_HEIGHT
+                count += 1
         return y
 
-    def reset_click_areas(self):
-        """スクロールで位置がずれたクリック可能な行の情報を消し、次の描画で作り直させる (ドラッグでのスクロールと同じ扱い)"""
-        self.info_lines = {}
-        self.item_changed_lines = set()
-        self.children_toggle_button_dict = {}
-        self.is_in_action = True
+    def draw_calc(self, itemvalue: ItemValue, top: int):
+        """開いている変数の、計算の解説を全て描く"""
+        width = self.view_width - 20
+        steps = self.get_calc_steps(itemvalue, width)
+        height = sum(len(step) for step in steps) * self.CALC_LINE_HEIGHT + (len(steps) - 1) * self.CALC_STEP_GAP
+        self.local_bottom_edge_y = top - 10 + height + self.BOTTOM_MARGIN
+        self.offset_y = min(10, max(self.offset_y, self.view_height - self.local_bottom_edge_y))
+        self.cells = []
+        self.surface.set_clip(pygame.Rect(self.EDGE_WIDTH, top, self.view_width - self.EDGE_WIDTH, self.height - self.EDGE_WIDTH - top))
+        self.draw_calc_steps(self.surface, steps, 10, top - 10 + self.offset_y, width)
+        self.surface.set_clip(None)
 
-    def is_cursor_in_window(self, pos: tuple[int, int]):
-        # アクション中は操作できないようにする
-        if self.is_in_action:
-            return None
+    def get_pointee_rows(self, pointer: ItemValue) -> list[int | str]:
+        """指す先の一覧に上から並べる行。オフセット (int) か、範囲の端を示す文 (str)"""
+        pointee_values = pointer.pointee_values
+        if pointee_values is None:
+            return [0]
 
-        local_pos = (pos[0] - self.x, pos[1] - self.y)
+        def edge_text(more: int, is_before: bool) -> str:
+            if not pointee_values["is_range_known"]:
+                return "unknown area" if ISENGLISH else f"ここ{'より前' if is_before else 'から後'}は範囲不明"
+            if more > 0:
+                return f"{more} more" if ISENGLISH else f"{'前' if is_before else '後'}にあと{more}個"
+            return "out of range" if ISENGLISH else f"ここ{'より前' if is_before else 'から後'}は範囲外"
 
-        for filename, button in self.file_buttons.items():
-            if button.collidepoint(local_pos):
-                self.file_window.toggle_is_visible(filename)
-                # ファイルの表示とポインタの一覧は画面上で重なるので、後から開いた方だけを残す
-                if self.file_window.is_visible:
-                    self.pointer_window.hide()
-                return None
+        first = pointee_values["first_offset"]
+        last = first + len(pointee_values["values"])
+        rows = [edge_text(pointee_values["more_before"], True), *range(first, last), edge_text(pointee_values["more_after"], False)]
+        # p++ などで配列の外に出たときも、*p の行は出す
+        if first > 0:
+            rows.insert(0, 0)
+        elif last <= 0:
+            rows.append(0)
+        return rows
 
-        # タイトルの行の上では、その下に隠れている行を操作しない (どの行とも一致しない -1 にする)
-        y_line = self.row_at(local_pos[1] - self.offset_y) if local_pos[1] >= 10 + self.content_y_start else -1
+    def draw_pointee_list(self, opened: ItemCell, pointee: ItemCell, list_top: int):
+        """ポインタの指す先の配列などの値を、オフセットごとに並べる。*p の行は、マスと同じく情報を出せる"""
+        pointer = opened.itemvalue
+        rows = self.get_pointee_rows(pointer)
+        font = self.fonts[self.NAV_FONT_SIZE]
+        line_height = self.LIST_LINE_HEIGHT
+        pointee_index = rows.index(0)
+        self.local_bottom_edge_y = list_top - 10 + len(rows) * line_height + 4
 
-        # ▶︎ ▼ による開閉ボタンの操作
-        children_toggle_button = self.children_toggle_button_dict.get(y_line)
-        if (children_toggle_button and children_toggle_button[0].is_open is not None and
-            children_toggle_button[1] <= local_pos[0] <= children_toggle_button[1] + 20 and
-            not MSGWND.is_visible):
-            # ▶︎を閉じた後に表示文字列の見切れがなくなることもあるので右端/下端の判別をリセットする
-            if children_toggle_button[0].is_open:
+        if self.list_position != (position := (opened.path, pointee_index)):
+            if self.list_position is None or self.list_position[0] != opened.path:
+                self.offset_x = 10
                 self.local_right_edge_x = 0
-                self.local_bottom_edge_y = 0
-            children_toggle_button[0].is_open = not children_toggle_button[0].is_open
-            self.is_in_action = True
-            self.children_toggle_button_dict = {}
-            self.info_lines = {}
-            self.item_changed_lines = set()
-            return None
+            self.list_position = position
+            # *p の行を、見える範囲の縦の中央に置く (内容の端より先へはスクロールしない)
+            self.offset_y = (list_top + self.view_height) // 2 - (list_top - 10 + pointee_index * line_height + line_height // 2)
+        self.offset_y = min(10, max(self.offset_y, self.view_height - self.local_bottom_edge_y))
 
-        # ポインタの行のアイコンで、指す先の値の一覧を開閉する
-        if ((info_line := self.info_lines.get(y_line)) is not None and
-            self.info_icon_x_bounds[0] <= local_pos[0] <= self.info_icon_x_bounds[1]):
-            self.pointer_window.toggle(info_line)
-            if self.pointer_window.is_visible:
-                self.file_window.hide()
-            return None
+        def offset_name(offset: int) -> str:
+            return pointee.itemvalue.var_name if offset == 0 else f"*({pointer.var_name}{offset:+})"
 
-        # 値変化の計算式の内容の確認操作
-        if 10 <= local_pos[0] <= self.rect[2] and y_line in self.item_changed_lines and not MSGWND.is_visible:
-            self.check_comments_line = (y_line, False)
-            return None
+        offsets = [row for row in rows if isinstance(row, int)]
+        # 幅は、文字が最も長くなる両端のオフセットの行で決まる
+        value_x = max(font.get_rect(offset_name(offset)).width for offset in (offsets[0], offsets[-1])) + 16
+        view_rect = pygame.Rect(self.EDGE_WIDTH, list_top, self.view_width - self.EDGE_WIDTH, self.view_height - list_top)
+        rows_top = list_top - 10 + self.offset_y
+        pointee_rect = pygame.Rect(view_rect.x, rows_top + pointee_index * line_height, view_rect.width, line_height)
+        self.cells = [(pointee_rect.clip(view_rect).move(self.x, self.y), pointee)] if pointee_rect.colliderect(view_rect) else []
 
-        if 10 <= local_pos[0] <= self.rect[2] and self.y <= local_pos[1] <= self.rect[3]:
-            self.info_lines = {}
-            self.item_changed_lines = set()
-            self.children_toggle_button_dict = {}
-            return 'scroll'
+        self.surface.set_clip(view_rect)
+        pygame.draw.rect(self.surface, self.LIST_POINTEE_COLOR if self.get_selected_cell() is None else self.LIST_POINTEE_SELECTED_COLOR, pointee_rect)
+        if self.has_changed(pointee.itemvalue):
+            pygame.draw.rect(self.surface, self.CYAN, pointee_rect, 2)
 
-        return None
+        def draw_text(text: str, x: int, y: int, color: pygame.Color):
+            surf = font.render(text, color)[0]
+            self.surface.blit(surf, surf.get_rect(midleft=(self.offset_x + x, y + line_height // 2)))
+            self.local_right_edge_x = max(self.local_right_edge_x, x + surf.get_width() + 10)
+
+        # 要素が多いこともあるので、見えている行だけを描く
+        first_row = max(0, (list_top - rows_top) // line_height)
+        for i, row in enumerate(rows[first_row:first_row + view_rect.height // line_height + 2], first_row):
+            y = rows_top + i * line_height
+            if isinstance(row, str):
+                draw_text(row, 0, y, self.LIST_EDGE_COLOR)
+                continue
+            value = pointee.itemvalue.value if row == 0 else pointer.pointee_values["values"][row - pointer.pointee_values["first_offset"]]
+            draw_text(offset_name(row), 0, y, self.WHITE)
+            # サーバから数値のまま届く値もあるので、文字列にしてから描く
+            draw_text("???" if value is None else str(value), value_x, y, self.GRAY if value is None else self.WHITE)
+        self.surface.set_clip(None)
+
+    def draw_cell(self, rect: pygame.Rect, cell: ItemCell, is_selected: bool):
+        itemvalue = cell.itemvalue
+        pygame.draw.rect(self.surface, self.CELL_SELECTED_COLOR if is_selected else self.CELL_COLOR, rect, border_radius=6)
+        if self.has_changed(itemvalue):
+            pygame.draw.rect(self.surface, self.CYAN, rect, 3, border_radius=6)
+        else:
+            pygame.draw.rect(self.surface, self.WHITE if is_selected else self.CELL_BORDER_COLOR, rect, 2 if is_selected else 1, border_radius=6)
+
+        icon = self.itemChips.get_fitted_chip(itemvalue.type or "", self.CELL_ICON_SIZE)
+        self.surface.blit(icon, icon.get_rect(center=(rect.centerx, rect.y + 19)))
+        if self.is_openable(cell):
+            pygame.draw.polygon(self.surface, self.YELLOW, [(rect.right - 11, rect.y + 6), (rect.right - 5, rect.y + 10), (rect.right - 11, rect.y + 14)])
+
+        max_width = rect.width - 8
+        is_global = cell.path[0][0]
+        # 検索の結果の people[0].age などは、後ろの方が違うので前を省略する
+        name = self.fit_text(cell.label, self.CELL_FONT_SIZE, max_width, self.GLOBAL_NAME_COLOR if is_global else self.WHITE, self.is_searching())
+        value = self.fit_text(self.get_short_value(itemvalue), self.CELL_FONT_SIZE, max_width, self.YELLOW)
+        for surf, center_y in ((name, 40), (value, 53)):
+            self.surface.blit(surf, surf.get_rect(center=(rect.centerx, rect.y + center_y)))
+
+    def draw_nav_row(self, opened: ItemCell):
+        """戻るボタンと今いる階層の名前を描く"""
+        face = draw_raised_button(self.surface, self.back_button_rect, self.WHITE, is_button_held(self.back_button_rect.move(self.x, self.y)), radius=5)
+        x, y = face.center
+        pygame.draw.polygon(self.surface, self.BLACK, [(x + 4, y - 6), (x - 5, y), (x + 4, y + 6)])
+
+        name_x = self.back_button_rect.right + 8
+        name_right = self.view_width - 4
+        if not self.is_calc_shown and self.has_long_calc(opened):
+            face = draw_raised_button(self.surface, self.calc_button_rect, self.WHITE, is_button_held(self.calc_button_rect.move(self.x, self.y)), radius=5)
+            label = self.fonts[self.INFO_FONT_SIZE].render("calc" if ISENGLISH else "計算", self.BLACK)[0]
+            self.surface.blit(label, label.get_rect(center=face.center))
+            name_right = self.calc_button_rect.left - 6
+        title = opened.itemvalue.var_name
+        if self.is_calc_shown:
+            title = f"how {title} was set" if ISENGLISH else f"{title} の計算"
+        name = self.fit_text(title, self.NAV_FONT_SIZE, name_right - name_x, self.WHITE, True)
+        self.surface.blit(name, name.get_rect(midleft=(name_x, self.back_button_rect.centery)))
+
+    def draw_search_box(self):
+        rect = self.search_rect
+        is_active = self.is_search_focused or bool(self.search_text)
+        pygame.draw.rect(self.surface, self.WHITE if is_active else self.SEARCH_BOX_COLOR, rect, border_radius=5)
+        pygame.draw.rect(self.surface, self.CYAN if self.is_search_focused else self.GRAY, rect, 2, border_radius=5)
+        mark_color = self.SEARCH_BOX_COLOR if is_active else self.GRAY
+        pygame.draw.circle(self.surface, mark_color, (rect.x + 12, rect.y + 12), 5, 2)
+        pygame.draw.line(self.surface, mark_color, (rect.x + 16, rect.y + 16), (rect.x + 20, rect.y + 20), 2)
+
+        text_x = rect.x + self.SEARCH_TEXT_X
+        max_width = self.search_clear_rect.left - text_x - 4
+        if self.search_text:
+            # 長いときは、打っている最後の方を見せる
+            text = self.fit_text(self.search_text, self.SEARCH_FONT_SIZE, max_width, self.BLACK, True)
+            x, y = self.search_clear_rect.center
+            for direction in (-1, 1):
+                pygame.draw.line(self.surface, self.CLEAR_MARK_COLOR, (x - 4, y - 4 * direction), (x + 4, y + 4 * direction), 2)
+        elif self.is_search_focused:
+            text = None
+        else:
+            text = self.fonts[self.SEARCH_FONT_SIZE].render("search name" if ISENGLISH else "名前で検索", self.GRAY)[0]
+        if text is not None:
+            self.surface.blit(text, text.get_rect(midleft=(text_x, rect.centery)))
+        if self.is_search_focused and pygame.time.get_ticks() % 1000 < 600:
+            cursor_x = text_x + (text.get_width() + 2 if text is not None else 0)
+            pygame.draw.line(self.surface, self.BLACK, (cursor_x, rect.y + 5), (cursor_x, rect.bottom - 6), 2)
+
+    def get_selected_cell(self) -> tuple[pygame.Rect, ItemCell] | None:
+        """情報を出すマスと、その画面上の範囲"""
+        if INPUT_MODE == "touch":
+            return next(((rect, cell) for rect, cell in self.cells if cell.path == self.tapped_path), None)
+        pos = pygame.mouse.get_pos()
+        return next(((rect, cell) for rect, cell in self.cells if rect.collidepoint(pos)), None)
+
+    def wrap_text(self, text: str, max_width: int) -> list[str]:
+        """幅に収まるように折り返す。英数字と記号の続き (変数名や数値) の途中では、1行に収まらないときだけ折り返す"""
+        font = self.fonts[self.INFO_FONT_SIZE]
+        lines = []
+        for line in text.split("\n"):
+            current = ""
+            for word in re.findall(r"[!-~]+|[^!-~]", line):
+                if current and font.get_rect(current + word).width > max_width:
+                    lines.append(current)
+                    current = ""
+                    if word == " ":
+                        continue
+                for char in word if font.get_rect(word).width > max_width else (word,):
+                    if current and font.get_rect(current + char).width > max_width:
+                        lines.append(current)
+                        current = ""
+                    current += char
+            lines.append(current)
+        return lines
+
+    def get_info_rows(self, itemvalue: ItemValue) -> list[tuple[str, str]]:
+        """情報のウィンドウに書く、項目の名前と内容"""
+        if itemvalue.type == "FILE *":
+            filename = self.get_open_file(itemvalue)
+            return [("file" if ISENGLISH else "ファイル", filename[1:-1] if filename else ("not open" if ISENGLISH else "開いていない"))]
+        if (pointee := itemvalue.children.get('*')) is not None:
+            return [("address" if ISENGLISH else "アドレス", str(itemvalue.value)),
+                    ("points to" if ISENGLISH else "指す先の値", self.get_short_value(pointee))]
+        if itemvalue.children:
+            count = len(itemvalue.children)
+            if ItemChips.is_array(itemvalue.type or ""):
+                return [("elements" if ISENGLISH else "要素の数", str(count) if ISENGLISH else f"{count}個")]
+            return [("members" if ISENGLISH else "メンバの数", str(count) if ISENGLISH else f"{count}個")]
+        return [("value" if ISENGLISH else "値", "???" if itemvalue.value is None else str(itemvalue.value))]
+
+    def get_struct_members(self, itemvalue: ItemValue) -> list[ItemValue]:
+        """構造体 (配列なら要素、ポインタなら指す先の構造体) のメンバ"""
+        while itemvalue.children and ('*' in itemvalue.children or ItemChips.is_array(itemvalue.type or "")):
+            itemvalue = next(iter(itemvalue.children.values()))
+        return [] if itemvalue.type == "FILE *" else list(itemvalue.children.values())
+
+    def draw_info(self, screen: pygame.Surface):
+        """カーソルを当てた (タッチパネルではタップした) マスの変数の情報を、アイテムウィンドウの左に描く。ほかのウィンドウに重なるので最後に呼ぶ"""
+        self.info_button_rect = None
+        if not self.is_visible or (selected := self.get_selected_cell()) is None:
+            return
+        cell_rect, cell = selected
+        itemvalue = cell.itemvalue
+        type_name = itemvalue.type or ""
+        font = self.fonts[self.INFO_FONT_SIZE]
+        inner_width = self.INFO_WIDTH - self.INFO_PADDING * 2
+
+        rows = self.get_info_rows(itemvalue)
+        members = self.get_struct_members(itemvalue)
+        shown_members = members[:self.INFO_MAX_MEMBERS]
+        calc_steps = self.get_calc_steps(itemvalue, inner_width)
+        calc_line_count = sum(len(step) for step in calc_steps)
+        is_calc_cut = calc_line_count > self.INFO_MAX_CALC_LINES
+        has_button = INPUT_MODE == "touch" and self.is_openable(cell)
+
+        line_height = self.INFO_LINE_HEIGHT
+        height = 48 + line_height * len(rows) + 6
+        if members:
+            height += line_height * (1 + len(shown_members) + (len(members) > len(shown_members)))
+        if calc_steps:
+            # 何段階目まで出るかで、横線の分の高さが変わる
+            shown_steps, rest_lines = 0, self.INFO_MAX_CALC_LINES
+            while shown_steps < len(calc_steps) and rest_lines > 0:
+                rest_lines -= len(calc_steps[shown_steps])
+                shown_steps += 1
+            height += 8 + self.CALC_LINE_HEIGHT * (min(calc_line_count, self.INFO_MAX_CALC_LINES) + is_calc_cut) + self.CALC_STEP_GAP * (shown_steps - 1)
+        if has_button:
+            height += self.INFO_BUTTON_SIZE[1] + 8
+
+        surface = pygame.Surface((self.INFO_WIDTH, height), pygame.SRCALPHA)
+        pygame.draw.rect(surface, self.INFO_BG_COLOR, surface.get_rect(), border_radius=5)
+        pygame.draw.rect(surface, self.YELLOW, surface.get_rect(), 3, border_radius=5)
+
+        def draw_text(surf: pygame.Surface, x: int, line_top: int):
+            surface.blit(surf, surf.get_rect(midleft=(x, line_top + line_height // 2)))
+
+        icon = self.itemChips.get_fitted_chip(type_name, self.CELL_ICON_SIZE)
+        surface.blit(icon, icon.get_rect(center=(30, 25)))
+        name_x = 58
+        name_width = self.INFO_WIDTH - name_x - self.INFO_PADDING
+        draw_text(self.fit_text(itemvalue.var_name, self.NAV_FONT_SIZE, name_width, self.WHITE, True), name_x, 7)
+        draw_text(self.fit_text(type_name, self.CELL_FONT_SIZE, name_width, self.CYAN), name_x, 25)
+
+        y = 48
+        for label, text in rows:
+            draw_text(font.render(label, self.GRAY)[0], self.INFO_PADDING, y)
+            draw_text(self.fit_text(text, self.INFO_FONT_SIZE, self.INFO_WIDTH - self.INFO_VALUE_X - self.INFO_PADDING, self.WHITE), self.INFO_VALUE_X, y)
+            y += line_height
+        if members:
+            heading = ("in each struct" if ISENGLISH else "構造体の中身") if '*' in itemvalue.children or ItemChips.is_array(type_name) else ("inside" if ISENGLISH else "中身")
+            draw_text(font.render(heading, self.GRAY)[0], self.INFO_PADDING, y)
+            y += line_height
+            for member in shown_members:
+                icon = self.itemChips.get_fitted_chip(member.type or "", 16)
+                surface.blit(icon, icon.get_rect(center=(30, y + line_height // 2)))
+                draw_text(self.fit_text(member.display_name, self.INFO_FONT_SIZE, 76, self.WHITE), 50, y)
+                draw_text(self.fit_text(member.type or "", self.CELL_FONT_SIZE, self.INFO_WIDTH - 132 - self.INFO_PADDING, self.CYAN), 132, y)
+                y += line_height
+            if (rest := len(members) - len(shown_members)) > 0:
+                draw_text(font.render(f"and {rest} more" if ISENGLISH else f"ほか{rest}個", self.GRAY)[0], 50, y)
+                y += line_height
+        if calc_steps:
+            y += 4
+            pygame.draw.line(surface, self.CELL_BORDER_COLOR, (self.INFO_PADDING, y), (self.INFO_WIDTH - self.INFO_PADDING, y))
+            y = self.draw_calc_steps(surface, calc_steps, self.INFO_PADDING, y + 4, inner_width, self.INFO_MAX_CALC_LINES)
+            if is_calc_cut:
+                if self.child_cells(cell):
+                    hint = "... see calc inside" if ISENGLISH else "... 中の「計算」で全て表示"
+                elif INPUT_MODE == "touch":
+                    hint = "..." if ISENGLISH else "..."
+                else:
+                    hint = "... click to see all" if ISENGLISH else "... クリックで全て表示"
+                draw_text(font.render(hint, self.YELLOW)[0], self.INFO_PADDING, y)
+                y += self.CALC_LINE_HEIGHT
+
+        x, top = self.x - self.INFO_GAP - self.INFO_WIDTH, cell_rect.y
+        top = max(10, min(top, SCR_HEIGHT - 10 - height))
+        if has_button:
+            button = pygame.Rect((0, y + 4), self.INFO_BUTTON_SIZE)
+            button.centerx = self.INFO_WIDTH // 2
+            self.info_button_rect = button.move(x, top)
+            face = draw_raised_button(surface, button, self.WHITE, is_button_held(self.info_button_rect))
+            is_file = self.get_open_file(itemvalue) is not None
+            if is_file:
+                label = "open file" if ISENGLISH else "ファイルを見る"
+            elif self.child_cells(cell):
+                label = "look inside" if ISENGLISH else "中を見る"
+            else:
+                label = "see calc" if ISENGLISH else "計算を見る"
+            label_surf = font.render(label, self.BLACK)[0]
+            surface.blit(label_surf, label_surf.get_rect(center=face.center))
+        screen.blit(surface, (x, top))
+    # endregion
 
 
 # region キーのアイコン
@@ -4898,7 +5358,7 @@ class CodeElementWindow(Window):
     LINK_BUTTON_PADDING_X = 8
     LINK_BUTTON_LINE_GAP = 9  # ボタンのある行の文字の下端から、次の行の文字の上端まで
     TOP = 10
-    HEIGHT = 200  # 適当に決めた高さ (この下にポインタの一覧ウィンドウを置く)
+    HEIGHT = 200  # 適当に決めた高さ
 
     def __init__(self, comment_window_info: CommentWindowInfo, location: tuple[str, str, int, str | None], execution_info: ExecutionInfo | None = None):
         # 300は右ウィンドウのサイズに合わせている(後々変えるかを考える)
@@ -5506,8 +5966,6 @@ class Item:
     def __init__(self, name: str, line: int, data: VariableValueWComment | VariableValue):
         self.name = name
         self.line = line
-        # アイテムの追加なのでitemwindowの属性の初期化は必要ない
-        ITEMWND.is_in_action = True
         self.itemvalue = ItemValue.from_dict(data, [], None, name)
 
     def set_value(self, vals: dict):
@@ -5518,6 +5976,13 @@ class Item:
             temp_itemvalue = temp_itemvalue.children[path.pop(0)]
         temp_itemvalue.value = vals["value"]
 
+    def set_pointee_values(self, pointer: PointerWithValues):
+        """ポインタの指す先の配列などの値をセット"""
+        itemvalue = self.itemvalue
+        for name in pointer["path"]:
+            itemvalue = itemvalue.children[name]
+        itemvalue.pointee_values = pointer["pointee_values"]
+
     def set_comments(self, path: list[str], comments: str):
         """計算コメントをセット"""
         temp_itemvalue = self.itemvalue
@@ -5526,8 +5991,6 @@ class Item:
         temp_itemvalue.expression_comment = (comments, False)
 
     def update_value(self, data: VariableValue):
-        # 値を更新するだけなのでitemwindowの属性の初期化は必要ない
-        ITEMWND.is_in_action = True
         self.itemvalue.update(data)
 
     def remove_itemvalue_comments(self):
@@ -5535,14 +5998,14 @@ class Item:
 
 
 class ItemValue:
-    def __init__(self, value: str | None, display_name: str, var_name: str, type: str, declared_comment: str | None, pointer_comments: dict[int, str] | None, children: dict[str, ItemValue]):
+    def __init__(self, value: str | None, display_name: str, var_name: str, type: str, declared_comment: str | None, pointee_values: PointeeValues | None, children: dict[str, ItemValue]):
         '''
         value: この変数階層の値(int p = 5; の 5 など)
         display_name: アイテムウィンドウにて、現階層で表示する名前(配列の添字やメンバの名前 など)。var_nameと違って表示用に短くしておりフルネームではない
         var_name: 変数のフルネーム。ポインタのオフセット値 (p+2 など) の表示や、今後の構想ではあるが、変数宣言の最後のメッセージ作成のために用いるかもしれない
         type: 現階層の型名
-        declared_comment: 変数宣言時のコメント (アイテムウィンドウでは水色表示にする)
-        pointer_comments: ポインタのオフセット値のコメント辞書。オフセットの値(-20~20, int)をキーとして、それに対応するコメント (str) を値として保持する
+        declared_comment: 変数宣言時のコメント
+        pointee_values: ポインタの指す先の配列などの値の並び (ポインタでない場合や、NULL など読めない所を指す場合は None)
         children: 現階層の子要素 (int p[3] の場合、p → {[0], [1], [2]} となる)
         '''
 
@@ -5550,9 +6013,8 @@ class ItemValue:
         self.display_name = display_name
         self.var_name = var_name
         self.type = type
-        self.is_open = True if children else None
         self.expression_comment: tuple[str, bool] | None = (declared_comment, True) if declared_comment is not None else None
-        self.pointer_comments = pointer_comments
+        self.pointee_values = pointee_values
         self.children = children
 
     @classmethod
@@ -5596,45 +6058,29 @@ class ItemValue:
             display_name = child_part_name
             var_path = [*var_path, ".", child_part_name]
 
-        if type != "FILE *" and (pointer_info := variable_info["children"].pop('*', None)) is not None:
-            children = {'*': cls.from_dict(pointer_info, var_path, var_name, '*')}
-            pointer_comments = {
-                int(child_part_name) : child_itemValue["value"] if child_itemValue["value"] is not None else '???'
-                for child_part_name, child_itemValue in variable_info["children"].items()
-            }
-            pointer_comments[0] = pointer_info["value"] if pointer_info["value"] is not None else '???'
-        else:
-            children = {
-                child_part_name: cls.from_dict(value, var_path, var_name, child_part_name)
-                for child_part_name, value in variable_info["children"].items()
-            }
-            pointer_comments = None
+        children = {
+            child_part_name: cls.from_dict(value, var_path, var_name, child_part_name)
+            for child_part_name, value in variable_info["children"].items()
+        }
 
-        return cls(value, display_name, var_name, type, declared_comment, pointer_comments, children)
+        return cls(value, display_name, var_name, type, declared_comment, variable_info["pointee_values"], children)
+
+    def has_pointee(self) -> bool:
+        """指す先の値の一覧を出せるポインタか (構造体へのポインタでは、'*' ではなくメンバを子要素に持つ)"""
+        return self.type != "FILE *" and '*' in self.children
 
     # Debugger2GameEventの"items"キーの値による一括更新
     # typeは更新しない (Unionなどの場合はどうするかは後で考える)
     def update(self, variable_info: VariableValue):
         self.value = variable_info["value"]
-        self.is_open = True
         self.expression_comment = None
 
-        if self.type != "FILE *" and (value := variable_info["children"].pop('*', None)) is not None:
-            self.pointer_comments = {
-                int(child_part_name) : child_itemValue["value"] if child_itemValue["value"] is not None else '???'
-                for child_part_name, child_itemValue in variable_info["children"].items()
-            }
-            self.pointer_comments[0] = value["value"] if value["value"] is not None else '???'
+        self.pointee_values = variable_info["pointee_values"]
 
-            name = '*'
+        for name, value in variable_info["children"].items():
             if name not in self.children:
                 sys.exit(f"itemvalue of {name} is not found")
             self.children[name].update(value)
-        else:
-            for name, value in variable_info["children"].items():
-                if name not in self.children:
-                    sys.exit(f"itemvalue of {name} is not found")
-                self.children[name].update(value)
 
     def remove_comments(self):
         self.expression_comment = None
@@ -6561,6 +7007,8 @@ class CommandWindow(Window):
             K_COMMA: (",", "<"),
             K_MINUS: ("-", "_"),
             K_EQUALS: ("=",  "+"),
+            K_LEFTBRACKET: ("[", "{"),
+            K_RIGHTBRACKET: ("]", "}"),
             K_1: ("1", "!"),
             K_2: ("2", "@"),
             K_3: ("3", "#"),
@@ -6743,9 +7191,9 @@ class CommandSelectWindow(Window):
 
 
 class OnScreenKeyboard:
-    """タッチパネル用の画面上のキーボード (コマンドウィンドウへの入力用)
+    """タッチパネル用の画面上のキーボード (コマンドウィンドウとアイテムの検索への入力用)
 
-    押したキーは KEYDOWN イベントとして送り、実物のキーボードと同じく CommandWindow.read_input で処理させる
+    押したキーは KEYDOWN イベントとして送り、実物のキーボードと同じ処理 (CommandWindow.read_input と ItemWindow.read_search_key) で受け取らせる
     """
     KEY_SIZE = 36
     KEY_GAP = 4
@@ -6763,9 +7211,9 @@ class OnScreenKeyboard:
         tuple("qwertyuiop") + (("Back", K_BACKSPACE, 2),),
         tuple("asdfghjkl") + (("Enter", K_RETURN, 3),),
         (("Shift", None, 3),) + tuple("zxcvbnm,."),
-        (("Space", K_SPACE, 12),),
+        ("[", "]", ("Space", K_SPACE, 10)),
     )
-    CHAR_KEYCODES = {"-": K_MINUS, "=": K_EQUALS, ",": K_COMMA, ".": K_PERIOD}
+    CHAR_KEYCODES = {"-": K_MINUS, "=": K_EQUALS, ",": K_COMMA, ".": K_PERIOD, "[": K_LEFTBRACKET, "]": K_RIGHTBRACKET}
 
     def __init__(self, area_left: int, area_right: int, bottom: int, cmndwnd: CommandWindow):
         self.cmndwnd = cmndwnd
@@ -6813,14 +7261,15 @@ class OnScreenKeyboard:
         """pos のキーを押す。キーボードの範囲内なら (キーの間の隙間でも) True を返し、ほかの操作に使わせない"""
         if not self.rect.collidepoint(pos):
             return False
-        for rect, label, keycode, _ in self.keys:
+        for rect, label, keycode, is_char in self.keys:
             if not rect.collidepoint(pos):
                 continue
             self.pressed_label, self.pressed_at = label, pygame.time.get_ticks()
             if label == "Shift":
                 self.is_shift_on = not self.is_shift_on
             else:
-                pygame.event.post(pygame.event.Event(KEYDOWN, key=keycode, mod=KMOD_LSHIFT if self.is_shift_on else KMOD_NONE, is_on_screen_key=True))
+                char = (self._shifted_label(label, keycode) if self.is_shift_on else label) if is_char else ""
+                pygame.event.post(pygame.event.Event(KEYDOWN, key=keycode, mod=KMOD_LSHIFT if self.is_shift_on else KMOD_NONE, unicode=char, is_on_screen_key=True))
                 # Shift は次の1文字だけに効かせる
                 self.is_shift_on = False
             break
@@ -6971,7 +7420,7 @@ class ControllerGuideWindow(ScrollableWindow):
         if not self.is_visible:
             return
 
-        scene = ("command" if self.cmndwnd.is_visible else "command_select" if self.cmdselwnd.is_visible
+        scene = ("search" if ITEMWND.is_search_focused else "command" if self.cmndwnd.is_visible else "command_select" if self.cmdselwnd.is_visible
                  else "choice" if is_choice_messages else "field")
         if scene != self.shown_scene:
             # 場面ごとに内容の長さが違うので、前の場面のスクロール位置のままだと何も見えないことがある
@@ -6986,6 +7435,8 @@ class ControllerGuideWindow(ScrollableWindow):
         self.content_y = self.content_y_start
         if scene == "command":
             self.draw_command_guide()
+        elif scene == "search":
+            self.draw_search_guide()
         elif scene == "command_select":
             self.draw_command_select_guide()
         elif scene == "choice":
@@ -7028,6 +7479,15 @@ class ControllerGuideWindow(ScrollableWindow):
             if is_choosing_rollback_line:
                 self.draw_operation([self.arrow_button_icons["up"], self.arrow_button_icons["down"]], ("行を選ぶ", "choose line"))
 
+    def draw_search_guide(self):
+        self.draw_heading(("アイテムの検索", "Search items"))
+        if INPUT_MODE == "keyboard":
+            self.draw_operation(["enter"], ("入力を終える", "finish typing"), self.COMMAND_TEXT_X)
+        else:
+            self.draw_operation([self.button_icon("Enter", OnScreenKeyboard.KEY_COLOR, OnScreenKeyboard.LABEL_COLOR)],
+                                ("入力を終える", "finish typing"), self.COMMAND_TEXT_X)
+        self.draw_operation([self.click_icon], ("×で検索をやめる", "x to clear"), self.KEY_TEXT_X)
+
     def draw_field_guide(self):
         foot_text = ("足元を調べる", "check your feet")
         forward_text = ("話す・開ける", "talk / open")
@@ -7062,6 +7522,11 @@ class ControllerGuideWindow(ScrollableWindow):
             self.draw_operation([self.button_icon("Command", *CircleButton.COLORS["command"])], command_text, self.BUTTON_TEXT_X)
         if HAS_CLOSE_BUTTON:
             self.draw_operation([self.close_button_icon], ("ゲームを終了", "quit game"), self.KEY_TEXT_X if INPUT_MODE == "keyboard" else self.BUTTON_TEXT_X)
+        self.draw_heading(("アイテム", "Items"))
+        if INPUT_MODE == "keyboard":
+            self.draw_operation([self.click_icon], ("当てて情報\nクリックで中へ", "hover for info\nclick to open"), self.KEY_TEXT_X)
+        else:
+            self.draw_operation([self.click_icon], ("タップで情報\nもう一度で中へ", "tap for info\ntap again to open"), self.KEY_TEXT_X)
         self.draw_heading(("ウィンドウ内", "In Windows"))
         self.draw_operation([self.click_icon], ("ボタンを押す", "push a button"), self.KEY_TEXT_X)
         self.draw_operation([self.scroll_icon], ("スクロール", "scroll"), self.KEY_TEXT_X)
@@ -7550,7 +8015,7 @@ class EventSender:
         while True:
             try:
                 while True:
-                    if not (data := self.sock.recv(1024)):
+                    if not (data := self.sock.recv(65536)):
                         raise DebuggerError("The connection to the debugging system was lost." if ISENGLISH else "デバッグシステムとの接続が切れました。")
                     buffer += data.decode()
                     try:
@@ -7633,6 +8098,9 @@ class EventSender:
                         if (item := PLAYER.find_item_belong_to_player(itemvalues["item"]["name"], itemvalues["item"]["line"])) is not None:
                             item.set_value(itemvalues)
                     PLAYER.set_itemvalue_comments(msg["vars_w_value_changed"])
+                for pointer in msg.get("pointers", []):
+                    if (item := PLAYER.find_item_belong_to_player(pointer["item"]["name"], pointer["item"]["line"])) is not None:
+                        item.set_pointee_values(pointer)
 
                 for str_info in msg.get("str", []):
                     value = "" if str_info['value'] is None else f"({str_info['value'][1:-1]})"
@@ -7650,8 +8118,7 @@ class EventSender:
                         MSGWND.file_message = f"{PLAYER.address_to_fname[file_info['address']][1:-1]}　を閉じました!!"
                         ITEMWND.file_window.filename = None
                         ITEMWND.file_window.is_visible = False
-                        fname = PLAYER.address_to_fname.pop(file_info["address"], "")
-                        ITEMWND.file_buttons.pop(fname, None)
+                        PLAYER.address_to_fname.pop(file_info["address"], None)
 
                 for memory_info in msg.get("memory", []):
                     if memory_info["type"] == "malloc":
@@ -7691,7 +8158,7 @@ class SoundManager:
 
     def load_initial(self):
         for name in ("button_io", "scroll", "stage_entry", "pause_open", "pause_close", "game_over", "walk", "grass_walk", "sand_walk", "iron_walk", "steel_walk", "goal", "warp", "skip", "rollback",
-            "message_window", "select_menu_cursor", "treasure_open", "door_open", "door_close", "command_open", "command_close", "rollback_cursor", "incorrect_action", "hp_warning", "decoy", "quiz", "quiz_correct", "level_up", "level_down", "hint", "broken_warp", "heal",):
+            "message_window", "select_menu_cursor", "treasure_open", "door_open", "door_close", "command_open", "command_close", "rollback_cursor", "incorrect_action", "hp_warning", "decoy", "quiz", "quiz_correct", "level_up", "level_down", "hint", "broken_warp", "heal", "open_pointer_window", "close_pointer_window",):
             self.load(name)
 
     def load(self, name: str):

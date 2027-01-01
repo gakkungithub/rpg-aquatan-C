@@ -160,6 +160,8 @@ class Debugger2GameEvent(TypedDict):
     next_func: NotRequired[NextFunctionInfo]
     vars_w_value_changed: NotRequired[list[VariablePartWithValue]]
     vars_w_value_unchanged: NotRequired[list[VariablePartWithValue]]
+    # vars_w_value_changedがある応答での、全てのポインタの指す先の値
+    pointers: NotRequired[list[PointerWithValues]]
     return_value: NotRequired[str]
     gvars: NotRequired[list[DeclaredVariableInfo]]
     vars: NotRequired[list[list[DeclaredVariableInfo]]]
@@ -188,6 +190,7 @@ class VariableValueWComment(TypedDict):
     comment: str | None
     children: dict[str, VariableValueWComment]
     initialized: bool
+    pointee_values: PointeeValues | None
     
 class VariableInfo(TypedDict):
     name: str
@@ -197,6 +200,21 @@ class VariableInfo(TypedDict):
 class VariableValue(TypedDict):
     value: str | None
     children: dict[str, VariableValue]
+    pointee_values: PointeeValues | None
+
+class PointeeValues(TypedDict):
+    """ポインタの指す先の配列 (または変数、確保したメモリ) の値の並び"""
+    first_offset: int  # valuesの先頭の要素の、ポインタから数えたオフセット (p-2から始まるなら-2)
+    values: list[int | float | str | None]  # 読めない要素はNone
+    is_range_known: bool  # Falseなら、指す先の範囲が分からないので、前後の決まった数だけを読んだもの
+    # 範囲の中だが、多すぎるのでvaluesに含めなかった要素の数
+    more_before: int
+    more_after: int
+
+class PointerWithValues(TypedDict):
+    item: VariableDeclarationInfo
+    path: list[str]
+    pointee_values: PointeeValues
 
 class VariablePartWithValue(TypedDict):
     item: VariableDeclarationInfo
