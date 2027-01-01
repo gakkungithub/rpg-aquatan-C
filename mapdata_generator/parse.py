@@ -39,7 +39,7 @@ unary_front_operator_descriptions = {
     '!': lambda expr: [expr, {"text": "が真なら偽、偽なら真です"}],
     '~': lambda expr: [expr, {"text": "を２進数で表し、各ビットを反転します"}],
     '&': lambda expr: [expr, {"text": "を格納しているアドレスを取得します"}],
-    '*': lambda expr: [{"text": "アドレス"}, expr, {"text": "を格納しているアドレスを取得します"}],
+    '*': lambda expr: [{"text": "アドレス"}, expr, {"text": "が指す値を取得します"}],
 }
 
 unary_front_operator_descriptions_en = {
@@ -50,7 +50,7 @@ unary_front_operator_descriptions_en = {
     '!': lambda expr: [{"text": "false if"}, expr, {"text": "is correct, otherwise true"}],
     '~': lambda expr: [{"text": "flip all the bits in binary of"}, expr],
     '&': lambda expr: [{"text": "get address of variable"}, expr],
-    '*': lambda expr: [{"text": "scan value of addres"}, expr],
+    '*': lambda expr: [{"text": "get value pointed to by address"}, expr],
 }
 
 unary_back_operator_descriptions = {
@@ -61,24 +61,6 @@ unary_back_operator_descriptions = {
 unary_back_operator_descriptions_en = {
     '++': lambda expr: [{"text": "use value of"}, expr, {"text": "then add 1 to"}, expr],
     '--': lambda expr: [{"text": "use value of"}, expr, {"text": "then subtract 1 from"}, expr],
-}
-
-# 環境依存は後で考える (環境を考えないならctypes.sizeofでOK)
-sizeof_operator_size = {
-    'int' : {
-        frozenset() : 4,
-        frozenset(['long']) : 4,
-        frozenset(['long', 'long']) : 8,
-        frozenset(['short']) : 2,
-        frozenset(['unsigned']) : 4,
-        frozenset(['unsigned', 'long']) : 4,
-        frozenset(['unsigned', 'long', 'long']) : 8,
-        frozenset(['unsigned', 'short']) : 2,
-    },
-    'char' : {frozenset() : 1},
-    'float' : {frozenset() : 4},
-    'double' : {frozenset() : 8, frozenset(['long']) : 16},
-    'other' : {frozenset() : None}
 }
 
 binary_operator_descriptions = {
@@ -236,29 +218,8 @@ class ExprInfo:
             return unary_back_operator_descriptions_en[operator_spell](operand_expr) if self.is_english else unary_back_operator_descriptions[operator_spell](operand_expr)
 
     def get_sizeof_operator_description(self, type_name: str) -> ExprDescriptionPart:
-        tokens = type_name.strip().split()
-        non_size_modifiers = {'const', 'volatile', 'extern', 'static', 'register', 'inline'}
-
-        size_tokens = [token for token in tokens if token not in non_size_modifiers]
-
-        base_types = ['int', 'char', 'float', 'double', '_Bool', 'bool']
-
-        base_type = None
-        for t in tokens:
-            if t in base_types:
-                base_type = t
-                break
-
-        if base_type is not None:
-            size_tokens.remove(base_type)
-        else:
-            base_type = 'int'
-
-        size = sizeof_operator_size.get(base_type, {}).get(frozenset(size_tokens), None)
-        if size:
-            return {"text": f"get size of {type_name} ({size})" if self.is_english else f"{type_name}のサイズ({size})を取得します"}
-        else:
-            return {"text": f"get size of {type_name}" if self.is_english else f"{type_name}のサイズを取得します"}
+        # サイズの値は環境によって違うので、サーバが実際の値を計算式に添える
+        return {"text": f"get size of {type_name}" if self.is_english else f"{type_name} のサイズを取得します"}
 
     def get_binary_operator_description(self, operator_spell: str, left_expr: ExprDescriptionPart, right_expr: ExprDescriptionPart) -> list[ExprDescriptionPart]:
         if operator_spell not in binary_operator_descriptions:
@@ -1575,17 +1536,17 @@ class AST2Flowchart:
             expr_description = expr_info.append_expr_description(description, expr, execution_condition, expr_type)
         # c言語特有の一項条件式 (現在はsizeofのみに対応)
         elif cursor.kind == ci.CursorKind.CXX_UNARY_EXPR:
-            expr_spell = ' '.join([self.get_token_spelling(t) for t in list(cursor.get_tokens())])
-            if 'sizeof' in expr_spell:
+            operator_spell, *operand_tokens = [self.get_token_spelling(t) for t in cursor.get_tokens()]
+            if operator_spell == 'sizeof':
                 child_cursor_list = self.get_child_cursor_list(cursor, (0, 1))
                 type_str = (
                     self.get_expr_type_spelling(child_cursor_list[0])
                     if child_cursor_list else
-                    expr_spell.removeprefix("sizeof(").removesuffix(")")
+                    ' '.join(operand_tokens[1:-1])  # 型名は必ず ( ) で囲まれている
                 )
                 expr_description = expr_info.append_expr_description(
                     description = [expr_info.get_sizeof_operator_description(type_str)],
-                    expr = [TextPart(text = expr_spell)],
+                    expr = [TextPart(text = operator_spell), TextPart(text = ' '.join(operand_tokens))],
                     execution_condition = execution_condition,
                     expr_type = expr_type
                 )
@@ -1712,7 +1673,7 @@ class AST2Flowchart:
             description = (
                 [TextPart(text = "cast type of"), casted_expr, TextPart(text = f"from {casted_expr_type}"), TextPart(text = f"to {expr_type}")]
                 if self.is_english else
-                [casted_expr, TextPart(text = "の型を"), TextPart(text = f"{casted_expr_type}から{expr_type}"), TextPart(text = f"{expr_type} に変換します")]
+                [casted_expr, TextPart(text = "の型を"), TextPart(text = f"{casted_expr_type} から {expr_type} に変換します")]
             )
             expr_description = expr_info.append_expr_description(description, expr, execution_condition, expr_type)
         # その他 → 対応していない計算式ということでエラー

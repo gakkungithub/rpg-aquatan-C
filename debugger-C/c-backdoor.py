@@ -205,6 +205,61 @@ def read_value_from_var_address(process: lldb.SBProcess, type_name: Literal["int
     print(f"{indent}→ {full_name} points to {type_name}: {value}")
     return value
 
+# ポインタの指す先として1つのポインタで送る要素の数の上限 (超える配列では、今の位置の前後を優先する)
+MAX_POINTEE_VALUES = 1000
+# 1行進むごとに読む要素の数の目安。ポインタが多くて超えたら、残りのポインタは UNKNOWN_POINTEE_OFFSET 個ずつにする
+MAX_POINTEE_VALUES_PER_STEP = 20000
+# 指す先の配列やメモリの範囲が分からないときに、前後に読む要素の数
+UNKNOWN_POINTEE_OFFSET = 20
+# 指す先の一覧に出す文字列の長さの上限
+MAX_POINTEE_STR_LEN = 30
+
+def read_values_from_memory(process: lldb.SBProcess, type_name: str, addr: int, element_size: int, count: int) -> list[int | float | str | None]:
+    """addr から並ぶ count 個の値をまとめて読む (1個ずつ読むより速い)。読めない要素は None にする
+
+    char では、ほかの値と同じく、その要素から始まる文字列にする
+    """
+    error = lldb.SBError()
+    data = process.ReadMemory(addr, count * element_size, error)
+    if not error.Success() or not isinstance(data, bytes) or len(data) != count * element_size:
+        if count == 1:
+            return [None]
+        # 読めない領域にかかっているので、半分に分けて読める要素だけを読む
+        half = count // 2
+        return [
+            *read_values_from_memory(process, type_name, addr, element_size, half),
+            *read_values_from_memory(process, type_name, addr + half * element_size, element_size, count - half)
+        ]
+
+    if type_name == "char":
+        return [data[i:i + MAX_POINTEE_STR_LEN].split(b"\0", 1)[0].decode("utf-8", errors="replace") for i in range(count)]
+    return list(struct.unpack(f"{count}{type_info[type_name][0]}", data))
+
+def find_scalars_range(sb_type: lldb.SBType, start: int, size: int, address: int) -> tuple[int, int]:
+    """start から size バイトのオブジェクトの中で、address を含む配列 (配列の中でなければ変数1つ) の範囲 (先頭のアドレスとバイト数) を求める
+
+    多次元の配列は値が続けて並んでいるので、全体を1つの範囲とする。構造体では、address を含むメンバの中を調べる
+    """
+    while True:
+        sb_type = sb_type.GetCanonicalType()
+        if sb_type.IsArrayType():
+            while sb_type.IsArrayType():
+                sb_type = sb_type.GetArrayElementType().GetCanonicalType()
+            if sb_type.GetNumberOfFields() == 0 or (element_size := sb_type.GetByteSize()) == 0:
+                return start, size
+            start += (address - start) // element_size * element_size
+            size = element_size
+
+        for i in range(sb_type.GetNumberOfFields()):
+            field = sb_type.GetFieldAtIndex(i)
+            field_start = start + field.GetOffsetInBytes()
+            field_size = field.GetType().GetByteSize()
+            if field_start <= address < field_start + field_size:
+                sb_type, start, size = field.GetType(), field_start, field_size
+                break
+        else:
+            return start, size
+
 def get_sb_pointer_type(type: lldb.SBType):
     sb_type = type.GetPointeeType()
     if not isinstance(sb_type, lldb.SBType):
@@ -369,6 +424,9 @@ class StandardFunctionIO(Protocol):
     # バッファリングを無効にできなかったストリームがあるとき、毎ステップfflush(0)で出力を書き出す方式に切り替える
     def use_fflush_every_step(self) -> None: ...
     def add_memory_info(self, memory_info: MemoryAllocation | MemoryFree) -> None: ...
+    # 確保・解放したメモリの範囲を記録する (ポインタの指す先の範囲を調べるのに使う)
+    def record_allocation(self, address: str | None, size: str | None) -> None: ...
+    def record_free(self, address: str | None) -> None: ...
     def add_str_info(self, str_info: StrcpyInfo) -> None: ...
     # 行の実行後に(変数の値とともに)ゲームへ送信するメッセージを登録する
     def add_std_function_notification(self, message: str) -> None: ...
@@ -787,6 +845,10 @@ class DynamicCommentHandler:
                 if "func_name" in expr_description and std_function_result is not None:
                     expr_to_show = f"{self.get_raw_operand_by_id(self.index_scanned_currently)}(={std_function_result})"
 
+                # サイズは環境によって違うので、実際の値を表示する
+                if "func_name" not in expr_description and expr_description["expr"] and expr_description["expr"][0].get("text") == "sizeof":
+                    expr_to_show = f"{expr_to_show}(={self.result_by_id[self.index_scanned_currently]})"
+
                 if expr_to_show == "":
                     self.comment_by_id[self.index_scanned_currently] = description
                 else:
@@ -904,6 +966,7 @@ class DynamicCommentHandler:
         size_in_bytes = self.get_std_function_arg_results(comment)[0]
 
         return_value = self.execute_std_function_call(comment, frame)
+        self.get_std_function_io().record_allocation(return_value, size_in_bytes)
 
         self.get_std_function_io().add_memory_info(
             MemoryAllocation(
@@ -920,6 +983,8 @@ class DynamicCommentHandler:
         source_address, size_in_bytes = self.get_std_function_arg_results(comment)[:2]
 
         return_value = self.execute_std_function_call(comment, frame)
+        self.get_std_function_io().record_free(source_address)
+        self.get_std_function_io().record_allocation(return_value, size_in_bytes)
 
         self.get_std_function_io().add_memory_info(
             MemoryAllocation(
@@ -937,6 +1002,7 @@ class DynamicCommentHandler:
         varname = self.get_std_function_arg_raw_operands(comment)[0]
 
         return_value = self.execute_std_function_call(comment, frame)
+        self.get_std_function_io().record_free(address)
 
         self.get_std_function_io().add_memory_info(
             MemoryFree(type = "free", varname = varname, address = normalize_address(address) if address is not None else None)
@@ -2508,6 +2574,9 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             self.value = value
             self.address = hex(address) if address is not None else None
             self.children: dict[str, VarPreviousValue] = {}  # 配列の添字や構造体のメンバ
+            self.pointee_values: PointeeValues | None = None  # ポインタの場合の、指す先の配列などの値の並び
+            # pointee_values を読んだときの、ポインタの値と、指す先の範囲 (先頭と末尾の次のアドレス)
+            self.pointee_location: tuple[int, tuple[int, int]] | None = None
 
         def update_value(self, value: int | float | str | None, address: int | None):
             """LLDBのSBValueから最新値を更新"""
@@ -2535,6 +2604,11 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             self.dynamic_variable_info_by_line: dict[str, list[DynamicVarInfo]] = {}
             # マップデータに登録されているグローバル変数の構造と型 ((変数名, 宣言行) → VarNode)
             self.global_var_nodes: dict[tuple[str, int], VarNode] = {}
+            # malloc などで確保しているメモリ (先頭のアドレス → バイト数)
+            self.allocations: dict[int, int] = {}
+            # 今止まっている所で、メモリ上にある変数の範囲 (ポインタがあったときに初めて調べる)
+            self.objects_in_memory: list[tuple[int, int, lldb.SBType]] | None = None
+            self.read_pointee_count = 0
             # 関数から戻った時に検知した呼び出し元の変数の変化 (((変数名, 宣言行), パス) → 変化させた関数名のリスト)
             # 戻った時点の応答は呼び出し先の行に対するものなので、呼び出し行の完遂の応答で送るまで保持する
             self.vars_changed_by_call: dict[tuple[tuple[str, int], tuple[str, ...]], list[str]] = {}
@@ -2544,6 +2618,10 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             self.track_gvar()
 
         def track_gvar(self):
+            # 1行進むごとの追跡の初めに呼ばれるので、前の行で調べた変数の範囲をここで捨てる
+            self.objects_in_memory = None
+            self.read_pointee_count = 0
+
             # 全モジュールのシンボルの走査は1回数十msかかるので、毎ステップは行わない
             if self.gvar_names is None:
                 self.gvar_names = []
@@ -2692,28 +2770,102 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
         def set_expr_comments(self, dynamic_comment_handler: DynamicCommentHandler, frame: lldb.SBFrame):
             return dynamic_comment_handler.set_expr_comments(frame)
 
-        def track_adjacent_pointer_values(self, type_name: str, pointee_type: lldb.SBType, full_name: str, address: int, previous_values: dict[str, VarPreviousValue]):
-            element_size = pointee_type.GetByteSize()
+        def get_objects_in_memory(self) -> list[tuple[int, int, lldb.SBType]]:
+            """呼び出し元を含む全ての関数のローカル変数と、グローバル変数の範囲 (先頭のアドレス、バイト数、型)"""
+            if self.objects_in_memory is None:
+                variables = [
+                    var
+                    for i in range(thread.GetNumFrames())
+                    if (frame := thread.GetFrameAtIndex(i)).GetLineEntry().IsValid()
+                    for var in frame.GetVariables(True, True, True, True)
+                ]
+                variables.extend(target.FindFirstGlobalVariable(name) for name in self.gvar_names or [])
+                self.objects_in_memory = [
+                    (address, var.GetByteSize(), get_sb_value_type(var))
+                    for var in variables
+                    if var.IsValid() and (address := get_var_address(var)) is not None
+                ]
+            return self.objects_in_memory
 
-            if not isinstance(element_size, int):
+        def find_pointee_range(self, address: int, element_size: int, pointer: VarPreviousValue) -> tuple[int, int] | None:
+            """address を含む配列・変数・確保したメモリの範囲 (先頭と末尾の次のアドレス)。分からなければ None"""
+            # p++ などで配列の端の1つ外に出たら、そこにたまたま並ぶ別の変数ではなく、元の配列の範囲を使う
+            if pointer.pointee_location is not None:
+                previous_address, (start, end) = pointer.pointee_location
+                is_just_outside = address in (start - element_size, end)
+                if is_just_outside and abs(address - previous_address) in (0, element_size) and end - start > element_size:
+                    return start, end
+
+            for start, size, sb_type in self.get_objects_in_memory():
+                if start <= address < start + size:
+                    start, size = find_scalars_range(sb_type, start, size, address)
+                    return start, start + size
+
+            for start, size in self.allocations.items():
+                if start <= address < start + size:
+                    return start, start + size
+
+            return None
+
+        def track_pointee_values(self, type_name: str, pointee_type: lldb.SBType, address: int, pointer: VarPreviousValue):
+            """ポインタの指す先の配列などの値を、今止まっている行で全て読んでおく
+
+            1行進むと前の値は読めなくなるので、プレイヤーが見ようとしたときに読むのではなく、行ごとに読んで応答に含める
+            """
+            # NULL など、読めない所を指している
+            if pointer.children['*'].value is None:
+                pointer.pointee_values = None
+                pointer.pointee_location = None
+                return
+
+            if (element_size := pointee_type.GetByteSize()) == 0:
                 sys.exit(f"element size of {type_name} is not found")
 
-            max_addr_offset = 20
-            for i in range(-max_addr_offset, max_addr_offset+1):
-                if i == 0:
-                    continue
-                element_addr = address + i * element_size
+            pointee_range = self.find_pointee_range(address, element_size, pointer)
+            pointer.pointee_location = (address, pointee_range) if pointee_range is not None else None
 
-                full_name_next = f"{full_name}[{i}]"
-                if type_name == "char":
-                    value_next = read_char_value_from_var_address(process, element_addr, full_name_next)
-                else:
-                    value_next = read_value_from_var_address(process, type_name, element_addr, full_name_next)
+            # first, last: 読む要素の、ポインタから数えたオフセットの範囲 (last は含まない)
+            more_before = more_after = 0
+            if pointee_range is None:
+                first, last = -min(UNKNOWN_POINTEE_OFFSET, address // element_size), UNKNOWN_POINTEE_OFFSET + 1
+            else:
+                range_first, range_last = -((address - pointee_range[0]) // element_size), (pointee_range[1] - address) // element_size
+                limit = MAX_POINTEE_VALUES if self.read_pointee_count < MAX_POINTEE_VALUES_PER_STEP else UNKNOWN_POINTEE_OFFSET * 2
+                first = max(range_first, min(-(limit // 2), range_last - limit))
+                last = min(range_last, first + limit)
+                more_before, more_after = first - range_first, range_last - last
 
-                if value_next is not None:
-                    previous_values[str(i)] = VarPreviousValue(value_next, element_addr)
-                else:
-                    print("any value is not stored")
+            self.read_pointee_count += last - first
+            pointer.pointee_values = PointeeValues(
+                first_offset = first,
+                values = read_values_from_memory(process, type_name, address + first * element_size, element_size, last - first),
+                is_range_known = pointee_range is not None,
+                more_before = more_before,
+                more_after = more_after
+            )
+
+        def get_pointee_values(self) -> list[PointerWithValues]:
+            """現在の関数で宣言済みの変数とグローバル変数の、全てのポインタの指す先の値"""
+            pointers: list[PointerWithValues] = []
+
+            def collect(var_key: tuple[str, int], path: list[str], previous_value: VarPreviousValue):
+                if previous_value.pointee_values is not None:
+                    pointers.append(PointerWithValues(
+                        item = VariableDeclarationInfo(name = var_key[0], line = var_key[1]),
+                        path = path,
+                        pointee_values = previous_value.pointee_values
+                    ))
+                for name, child in previous_value.children.items():
+                    collect(var_key, [*path, name], child)
+
+            if len(self.vars_declared) != 0:
+                for var_key in self.vars_declared[-1]:
+                    if var_key in self.previous_values[-1]:
+                        collect(var_key, [], self.previous_values[-1][var_key])
+            for var_key in self.global_var_nodes:
+                if var_key in self.global_previous_values:
+                    collect(var_key, [], self.global_previous_values[var_key])
+            return pointers
 
         # 現在の関数で宣言済みの変数かを確かめる (グローバル変数の初回の追跡時は、まだ関数に入っていないのでFalseとなる)
         def is_declared_in_current_frame(self, var_name: tuple[str, int]) -> bool:
@@ -2801,9 +2953,6 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                                 deref, (type_name, address), var_previous_values[(name, line)].children, line, [name], full_name
                             )
 
-                            value = None
-
-                        if value is None:
                             continue
 
                         previous_values = var_previous_values[(name, line)].children
@@ -2814,7 +2963,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
                         previous_values['*'] = VarPreviousValue(value, address)
 
-                        self.track_adjacent_pointer_values(type_name, pointee_type, full_name, address, previous_values)
+                        self.track_pointee_values(type_name, pointee_type, address, var_previous_values[(name, line)])
 
                         continue
                     except Exception as e:
@@ -2938,12 +3087,9 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                             self.track_record_of_pointer(
                                 deref, (type_name, address), var_previous_values[name].children, line, [*vars_path, name], full_name, depth + 1
                             )
-                            value = None
-
-                        if value is None:
                             continue
 
-                        # 値の取得に成功した場合、前回値との比較・更新を行う
+                        # 前回値との比較・更新を行う (NULL など、読めない所を指していれば None)
                         var_previous_value = var_previous_values[name].children.get('*')
 
                         if var_previous_value is None or value != var_previous_value.value:
@@ -2958,7 +3104,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
                         var_previous_values[name].children['*'] = VarPreviousValue(value, address)
 
-                        self.track_adjacent_pointer_values(type_name, pointee_type, full_name, address, var_previous_values[name].children)
+                        self.track_pointee_values(type_name, pointee_type, address, var_previous_values[name])
 
                         continue
                     except Exception as e:
@@ -2984,7 +3130,8 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                     line = var_key[1],
                     variable_value = VariableValue(
                         value = self.previous_values[-1][var_key].value,
-                        children = self.get_value_by_part(self.previous_values[-1][var_key].children)
+                        children = self.get_value_by_part(self.previous_values[-1][var_key].children),
+                        pointee_values = self.previous_values[-1][var_key].pointee_values
                     )
                 )
                 for var_key in self.vars_declared[-1].keys() if var_key in self.previous_values[-1]
@@ -3016,7 +3163,8 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                 type = variableValue_w_comment["type"],
                 comment = None,
                 children = children,
-                initialized = variableValue_w_comment["initialized"] or previous_value.value != variableValue_w_comment["value"]
+                initialized = variableValue_w_comment["initialized"] or previous_value.value != variableValue_w_comment["value"],
+                pointee_values = previous_value.pointee_values
             )
 
         # マップデータに登録されているグローバル変数について、型を含むアイテム情報を取得する
@@ -3043,7 +3191,11 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
         def get_value_by_part(self, previous_values: dict[str, VarPreviousValue]):
             return {
-                var_part: VariableValue(value = previous_value.value, children = self.get_value_by_part(previous_value.children))
+                var_part: VariableValue(
+                    value = previous_value.value,
+                    children = self.get_value_by_part(previous_value.children),
+                    pointee_values = previous_value.pointee_values
+                )
                 for var_part, previous_value in previous_values.items()
             }
 
@@ -3092,6 +3244,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                     for name, child_previous_value in previous_value.children.items()
                 } if previous_value else {},
                 initialized = var_node["initialized"] if var_node else True,
+                pointee_values = previous_value.pointee_values if previous_value else None
             )
 
         def get_arg_value(self, var_info: VarInfo, comment: str | None):
@@ -3115,7 +3268,8 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
                     name: self.get_arg_value_by_part(child_previous_value, child_var_node_dict.get(name))
                     for name, child_previous_value in previous_value.children.items()
                 },
-                initialized = var_node["initialized"] if var_node else True
+                initialized = var_node["initialized"] if var_node else True,
+                pointee_values = previous_value.pointee_values
             )
 
         def set_variable_declared(self, name: tuple[str, int], variableValue_w_comment, frame_depth: int = 0):
@@ -3245,6 +3399,19 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
 
         def add_memory_info(self, memory_info: MemoryAllocation | MemoryFree) -> None:
             self.memory_info_to_send.append(memory_info)
+
+        def record_allocation(self, address: str | None, size: str | None) -> None:
+            try:
+                start, byte_size = int(address or "0", 16), int(size or "0", 0)
+            except ValueError:
+                print(f"[warning] range of allocated memory (address {address}, size {size}) is not obtained")
+                return
+            if start != 0 and byte_size > 0:
+                self.vars_tracker.allocations[start] = byte_size
+
+        def record_free(self, address: str | None) -> None:
+            if address is not None:
+                self.vars_tracker.allocations.pop(int(normalize_address(address), 16), None)
 
         def add_str_info(self, str_info: StrcpyInfo) -> None:
             self.str_info_to_send.append(str_info)
@@ -4358,6 +4525,10 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             # 正しいアクションを実行した時のみ送信するメッセージに情報を追加していく
             # stdin_requestでは、scanf直前のprintfなどの出力をプレイヤーが確認できるように標準出力なども送る
             if send_event["status"] in ("ok", "rollback_success", "stdin_request"):
+                # ポインタ自身や先頭の値が変わらなくても、指す先の配列の途中の値は変わるので、値の変化とともに毎回全て送る
+                if "vars_w_value_changed" in send_event:
+                    send_event["pointers"] = self.vars_tracker.get_pointee_values()
+
                 # 標準
                 send_event["std"] = self.std_messages
 
@@ -4711,7 +4882,7 @@ def handle_client(conn: socket.socket, addr: tuple[str, int]) -> None:
             # for文の条件が偽になって抜けた場合、初期化式で宣言した変数はスコープ外になっていて追跡できないので、最後の更新式の値を送る
             if isinstance(current_expr_status_handler, ForStatusHandler):
                 send_event["items"].extend(
-                    VariableInfo(name = name, line = line, variable_value = VariableValue(value = value, children = {}))
+                    VariableInfo(name = name, line = line, variable_value = VariableValue(value = value, children = {}, pointee_values = None))
                     for name, line, value, _ in self.get_out_of_scope_for_var_change_results(current_expr_status_handler)
                 )
 
