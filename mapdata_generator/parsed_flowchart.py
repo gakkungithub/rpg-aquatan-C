@@ -33,13 +33,15 @@ def load_parsed(path: str) -> dict[str, Any]:
         return pickle.load(f)
 
 
-def generate_map(program_name: str, parsed: dict[str, Any], is_english: bool, is_universal: bool, save_image: bool = True) -> None:
+def generate_map(program_name: str, parsed: dict[str, Any], is_english: bool, is_universal: bool, level: int, save_image: bool = True) -> None:
     """解析結果から部屋・通路・イベントを配置し、マップデータを書き出す (出力先は generate_bit_map.DATA_DIR)"""
     from generate_bit_map import BitMapGenerator
+    from rpg_aquatan_utils.types.level_settings import LEVEL_SETTINGS
     BitMapGenerator(
         program_name,
         *(parsed[name] for name in PARSED_ATTRS),
         is_english,
         is_universal,
+        LEVEL_SETTINGS[level]["wall_decoration_rate"],
         save_image=save_image,
     ).start_tracking()

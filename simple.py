@@ -101,6 +101,16 @@ mouse_down = False
 INPUT_MODE = "keyboard"
 # 遊んでいるステージのレベル (ステージ選択画面で選んだレベル。チュートリアルは常に MIN_LEVEL)
 GAME_LEVEL = MIN_LEVEL
+# 色覚サポート (ステージ選択画面のボタンで切り替える)。オンなら、ボタンなどの色を、どの色覚でも見分けやすい組み合わせにし、
+# 色だけで見分ける表示には形の違いも付ける
+COLOR_SUPPORT = False
+# 色覚サポートでの警告の文字の色 (暗い背景の赤は1型の色覚では暗く見えるので、明るい橙にする)
+SUPPORT_WARNING_COLOR = pygame.Color(255, 140, 90)
+# 色覚サポートでのボタンの色。赤・緑・青・水色のボタンの代わりに使う (上の2つは白い文字、下の2つは黒い文字を載せる)
+SUPPORT_ORANGE = (190, 70, 0)
+SUPPORT_BLUE = (0, 100, 190)
+SUPPORT_YELLOW = (240, 200, 60)
+SUPPORT_SKY_BLUE = (110, 195, 245)
 
 
 def level_settings() -> LevelSettings:
@@ -277,7 +287,7 @@ def generate_map_layout(stage_name: str, color_support: bool):
     try:
         parsed = load_parsed(os.path.join(DATA_DIR, stage_name, stage_name + PARSED_SUFFIX))
         # 確認用のマップ画像は出力しない (アプリには matplotlib を入れていない)
-        generate_map(stage_name, parsed, ISENGLISH, color_support, save_image=False)
+        generate_map(stage_name, parsed, ISENGLISH, color_support, GAME_LEVEL, save_image=False)
     except SystemExit as e:
         # マップ生成部は set_sys_exit_error_msg (SystemExit) で利用者向けのメッセージを出して終了する
         raise MapPreparationError(str(e.code)) from e
@@ -387,7 +397,7 @@ def disable_close_shortcut():
 
 def main():
     """Main"""
-    global MSGWND, PLAYER, DIMWND, STATUSWND, ITEMWND, ISENGLISH, SMANAGER, cmd, INPUT_MODE, GAME_LEVEL
+    global MSGWND, PLAYER, DIMWND, STATUSWND, ITEMWND, ISENGLISH, SMANAGER, cmd, INPUT_MODE, GAME_LEVEL, COLOR_SUPPORT
     global SCR_RECT, SCR_WIDTH, SCR_HEIGHT, MIN_MAP_SIZE, TXTBOX_HEIGHT
 
     app_paths.ensure_user_dirs()
@@ -494,7 +504,8 @@ def main():
                                 if SBWND.is_clicked(event.pos) ==  "color_support":
                                     SMANAGER.play_se("button_io")
                                     SBWND.color_support = not SBWND.color_support
-                                    color_support = SBWND.color_support
+                                    COLOR_SUPPORT = color_support = SBWND.color_support
+                                    SBWND.load_sb()
                             elif button_name in ("keyboard mode", "touch mode"):
                                 if SBWND.is_clicked(event.pos) == button_name and button_name != f"{INPUT_MODE} mode":
                                     SMANAGER.play_se("button_io")
@@ -511,7 +522,8 @@ def main():
                                     ISENGLISH = not ISENGLISH
                                     update_window_caption()
                                     SBWND.load_sb()
-                            elif button_name == "tutorial":
+                            # ステージのボタンと同じ一覧にあるので、スクロールのために動かしたときは始めない
+                            elif button_name == "tutorial" and not scroll_start:
                                 if SBWND.is_clicked(event.pos) == "tutorial":
                                     stage_index = 0
                                     SBWND.hide()
@@ -582,8 +594,8 @@ def main():
             # チュートリアルマップは固定のマップデータを既に生成しているのでマップデータ生成システムを起動する必要はない
             elif stage_name not in ("tutorial", "tutorial_en"):
                 subprocess.run(["clang-format", CLANG_FORMAT_STYLE, "-i", cfile])
-                # cファイルを解析してマップデータを生成する (-u: カラーユニバーサルデザイン、-e: 英語)
-                cfcode = [sys.executable, "c-flowchart.py", "-p", stage_name, "-c", cfile]
+                # cファイルを解析してマップデータを生成する (-u: カラーユニバーサルデザイン、-e: 英語、--level: 壁の飾りの量)
+                cfcode = [sys.executable, "c-flowchart.py", "-p", stage_name, "-c", cfile, "--level", str(GAME_LEVEL)]
                 if SBWND.color_support:
                     cfcode.append("-u")
                 if ISENGLISH:
@@ -1670,6 +1682,9 @@ class Map:
                 elif self.map[y][x] == 16000:
                     screen.blit(self.images[160], (x*GS-offset_x, y*GS-offset_y))
                     screen.blit(self.bg_images[100], (x*GS-offset_x, y*GS-offset_y))
+                elif 50300 <= self.map[y][x] <= 50399:
+                    screen.blit(self.images[503], (x*GS-offset_x, y*GS-offset_y))
+                    screen.blit(self.bg_images[101 + self.map[y][x] % 100], (x*GS-offset_x, y*GS-offset_y))
                 else:
                     screen.blit(self.images[self.map[y][x]], (x*GS-offset_x, y*GS-offset_y))
 
@@ -1706,13 +1721,18 @@ class Map:
             self.hp_flash_overlay.fill((*PLAYER.hp_flash_color, alpha))
             screen.blit(self.hp_flash_overlay, (0, 0))
 
+    @staticmethod
+    def is_decorated_wall(chip: int) -> bool:
+        """飾り(ジュエル・花・化石)を重ねた壁か？ (番号が movable_type の範囲外なので、参照する前に除く)"""
+        return 3200 <= chip <= 3299 or chip == 16000 or 50300 <= chip <= 50399
+
     def is_movable(self, x: int, y: int):
         """(x,y)は移動可能か？"""
         # マップ範囲内か？
         if x < 0 or x > self.col-1 or y < 0 or y > self.row-1:
             return False
 
-        if 3200 <= self.map[y][x] <= 3299 or self.map[y][x] == 16000:
+        if self.is_decorated_wall(self.map[y][x]):
             return False
 
         # マップチップは移動可能か？
@@ -1945,7 +1965,7 @@ class Map:
                 return False
             # 壁などの特殊なマップチップの番号は movable_type の範囲外なので、先に除く (is_movable と同じ順)
             chip = self.map[y][x]
-            return not (3200 <= chip <= 3299 or chip == 16000) and self.movable_type[chip] != 0
+            return not self.is_decorated_wall(chip) and self.movable_type[chip] != 0
 
         def is_label_clear(x: int, y: int) -> bool:
             label = Treasure.get_default_label_rect(x, y, name)
@@ -2054,7 +2074,13 @@ class Character:
         # フォントは全キャラで共有する (pygame.freetype の初期化後でないと作れないので、初めて使うときに作る)
         if Character.damage_font is None:
             Character.damage_font = pygame.freetype.Font(resource_path(FONT_DIR + FONT_NAME), self.DAMAGE_FONT_SIZE)
-        screen.blit(Character.damage_font.render(self.damage_label, self.damage_color)[0], (px-offset_x+32, py-offset_y))
+        label_x, label_y = px-offset_x+32, py-offset_y
+        if COLOR_SUPPORT:
+            # 床の色によらず読めるよう、黒い縁を付ける
+            outline, _ = Character.damage_font.render(self.damage_label, (0, 0, 0))
+            for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1)):
+                screen.blit(outline, (label_x + dx, label_y + dy))
+        screen.blit(Character.damage_font.render(self.damage_label, self.damage_color)[0], (label_x, label_y))
 
     def set_pos(self, x: int, y: int, direction: Literal[0,1,2,3]):
         """キャラクターの位置と向きをセット"""
@@ -2097,6 +2123,7 @@ class Player(Character):
     HP_FLASH_MAX_ALPHA = 128
     DAMAGE_LABEL_COLOR = (255, 0, 0, 255)
     HEAL_LABEL_COLOR = (0, 255, 0, 255)
+    SUPPORT_DAMAGE_LABEL_COLOR = (255, 240, 120, 255)  # 薄い赤が重なっても読める明るい黄色 (色覚サポート用)
     DAMAGE_FLASH_COLOR = (255, 120, 120)
     HEAL_FLASH_COLOR = (120, 255, 120)
 
@@ -2914,8 +2941,8 @@ class Player(Character):
         if MSGWND.pending_skip_type is not None:
             MSGWND.set("Input values for scanf by stdin command before rollback !!" if ISENGLISH else "巻き戻しの前に、stdinコマンドで\nscanfへの値を入力してください!!")
         elif self.can_rollback_without_rp():
-            MSGWND.set(*(("Go back to right after the dungeon began ?", (['Yes', 'No'], 'rollback_to_init')) if ISENGLISH else
-                         ("ゲーム開始時点に戻りますか?", (['はい', 'いいえ'], 'rollback_to_init'))))
+            MSGWND.set(*(("Go back to right after the dungeon began ?\n(This does not use RP)", (['Yes', 'No'], 'rollback_to_init')) if ISENGLISH else
+                         ("ゲーム開始時点に戻りますか?\n(RPは消費しません)", (['はい', 'いいえ'], 'rollback_to_init'))))
         elif self.status["RP"] < ROLLBACK_RP_COST:
             MSGWND.set("Not enough RP for a rollback..." if ISENGLISH else "巻き戻すためのRPが足りません、、、")
         else:
@@ -3033,7 +3060,7 @@ class Player(Character):
         previous_hp = self.status["HP"]
         self.status["HP"] -= amount
         self.mistake_damage += amount
-        self.start_hp_effect(f"-{amount}", self.DAMAGE_LABEL_COLOR, self.DAMAGE_FLASH_COLOR)
+        self.start_hp_effect(f"-{amount}", self.SUPPORT_DAMAGE_LABEL_COLOR if COLOR_SUPPORT else self.DAMAGE_LABEL_COLOR, self.DAMAGE_FLASH_COLOR)
         self.damage_motion = [2,2,2,-2,-2,-2,0]
         if self.status["HP"] <= 0:
             SMANAGER.stop_se("hp_warning")
@@ -4034,8 +4061,8 @@ class PauseWindow(Window):
         # 終了には、押し間違いを防ぐためキーを割り当てない
         is_keyboard = INPUT_MODE == "keyboard"
         for button_rect, bg_color, label, key_name, font_color in (
-            (self.button_toGame_rect, self.TO_GAME_BG_COLOR, "Back to game" if ISENGLISH else "ゲームに戻る", "P", self.TO_GAME_FONT_COLOR),
-            (self.button_toStageSelect_rect, self.TO_SSELECT_BG_COLOR, "Back to Stage select" if ISENGLISH else "ステージ選択画面に戻る", "Q", self.TO_SSELECT_FONT_COLOR),
+            (self.button_toGame_rect, SUPPORT_BLUE if COLOR_SUPPORT else self.TO_GAME_BG_COLOR, "Back to game" if ISENGLISH else "ゲームに戻る", "P", self.TO_GAME_FONT_COLOR),
+            (self.button_toStageSelect_rect, SUPPORT_ORANGE if COLOR_SUPPORT else self.TO_SSELECT_BG_COLOR, "Back to Stage select" if ISENGLISH else "ステージ選択画面に戻る", "Q", self.TO_SSELECT_FONT_COLOR),
             (self.button_quit_rect, self.QUIT_BG_COLOR, "Quit game" if ISENGLISH else "ゲームを終了", None, self.QUIT_FONT_COLOR),
         ):
             face = draw_raised_button(self.surface, button_rect, bg_color, is_button_held(button_rect))
@@ -4105,8 +4132,8 @@ class PauseWindow(Window):
             surf, _ = self.font.render(text, color, size=size)
             self.surface.blit(surf, surf.get_rect(center=center))
         for button_rect, bg_color, label, font_color in (
-            (self.keep_playing_button_rect, self.TO_GAME_BG_COLOR, "Keep playing" if ISENGLISH else "ゲームを続ける", self.TO_GAME_FONT_COLOR),
-            (self.decide_quit_button_rect, self.TO_SSELECT_BG_COLOR, "Quit" if ISENGLISH else "終了する", self.TO_SSELECT_FONT_COLOR),
+            (self.keep_playing_button_rect, SUPPORT_BLUE if COLOR_SUPPORT else self.TO_GAME_BG_COLOR, "Keep playing" if ISENGLISH else "ゲームを続ける", self.TO_GAME_FONT_COLOR),
+            (self.decide_quit_button_rect, SUPPORT_ORANGE if COLOR_SUPPORT else self.TO_SSELECT_BG_COLOR, "Quit" if ISENGLISH else "終了する", self.TO_SSELECT_FONT_COLOR),
         ):
             face = draw_raised_button(self.surface, button_rect, bg_color, is_button_held(button_rect))
             surf, _ = self.font.render(label, font_color, size=self.MENU_BUTTON_FONT_SIZE)
@@ -5087,6 +5114,11 @@ class StatusWindow(Window):
     BUTTON_RIGHT_MARGIN = 6
     BUTTON_ICON_CENTER_X = 18  # ボタンの左端からアイコンの中心まで
     BUTTON_VALUE_X = 37  # ボタンの左端から値の左端まで
+    # RPを消費しない間、巻き戻しのボタンの右上に重ねる「無料」の札
+    FREE_TAG_COLOR = pygame.Color(0, 140, 60)
+    FREE_TAG_FONT_SIZE = 12
+    FREE_TAG_HEIGHT = 17
+    FREE_TAG_OVERLAP = 2  # ボタンの上端に重ねる高さ (RPの値にかからない範囲)
     PLACE_ICON_HEIGHT = 18
     # 現在地の関数名は、入りきらないときだけ順に小さくし、最も小さくしても入らなければ省略する
     FUNC_NAME_FONT_SIZES = (16, 14, 12)
@@ -5110,6 +5142,7 @@ class StatusWindow(Window):
         self.rollback_button_rect = pygame.Rect(self.width - self.BUTTON_RIGHT_MARGIN - self.BUTTON_WIDTH, self.STATUS_ROW_Y, self.BUTTON_WIDTH, self.STATUS_ROW_HEIGHT)
         self.hint_button_rect = self.rollback_button_rect.move(-self.BUTTON_WIDTH - self.BUTTON_GAP, 0)
         self.button_icons = {label: load_status_icon(label, height) for label, height in self.BUTTON_ICON_HEIGHTS.items()}
+        self.free_tag = self.make_free_tag()
 
         self.place_icon = load_status_icon("place", self.PLACE_ICON_HEIGHT)
         self.func_name_x = 10 + self.place_icon.get_width() + self.FUNC_LABEL_TO_NAME_GAP
@@ -5202,8 +5235,18 @@ class StatusWindow(Window):
     def draw_hp(self):
         center_y = self.STATUS_ROW_Y + self.STATUS_ROW_HEIGHT // 2
         self.surface.blit(self.hp_icon, self.hp_icon.get_rect(left=self.HP_LEFT, centery=center_y))
-        color = self.RED if self.player.status["HP"] <= hp_warning_threshold() else self.WHITE
+        warning_color = SUPPORT_WARNING_COLOR if COLOR_SUPPORT else self.RED
+        color = warning_color if self.player.status["HP"] <= hp_warning_threshold() else self.WHITE
         self.draw_value(self.HP_LEFT + self.hp_icon.get_width() + 2, center_y, "HP", color)
+
+    def make_free_tag(self) -> pygame.Surface:
+        font = pygame.freetype.Font(resource_path(FONT_DIR + FONT_NAME), self.FREE_TAG_FONT_SIZE)
+        text, text_rect = font.render("FREE" if ISENGLISH else "無料", self.WHITE)
+        tag = pygame.Surface((text_rect.width + 8, self.FREE_TAG_HEIGHT), pygame.SRCALPHA)
+        pygame.draw.rect(tag, self.WHITE, tag.get_rect(), border_radius=5)
+        pygame.draw.rect(tag, self.FREE_TAG_COLOR, tag.get_rect().inflate(-2, -2), border_radius=4)
+        tag.blit(text, text.get_rect(center=tag.get_rect().center))
+        return tag
 
     def draw_status_button(self, rect: pygame.Rect, label: Literal["MP", "RP"], is_enabled: bool):
         """アイコンと値を書いたボタンを描く (使えないときは半透明にする)"""
@@ -5237,6 +5280,10 @@ class StatusWindow(Window):
         self.draw_hp()
         self.draw_status_button(self.hint_button_rect, "MP", self.player.can_use_hint())
         self.draw_status_button(self.rollback_button_rect, "RP", self.player.can_use_rollback())
+        # 残りのRPだけを見ると消費すると思ってしまうので、消費しないことを札で示す (この間の関数名は main なので、札と重ならない)
+        if self.player.can_rollback_without_rp():
+            button = self.rollback_button_rect
+            self.surface.blit(self.free_tag, self.free_tag.get_rect(right=button.right, bottom=button.top + self.FREE_TAG_OVERLAP))
 
         Window.blit(self, screen)
 
@@ -5397,6 +5444,11 @@ class CodeElementWindow(Window):
     NOT_CHECKED_COLOR = (255, 0, 0)
     SKIPPED_CHECK_COLOR = (0, 0, 255)
     CHECKED_COLOR = (0, 255, 0)
+    # 色覚サポートでの色。白い文字が読める暗さにし、色だけに頼らないよう、関数名の左に印も描く
+    SUPPORT_NOT_CHECKED_COLOR = (190, 70, 0)
+    SUPPORT_SKIPPED_CHECK_COLOR = (0, 100, 190)
+    SUPPORT_CHECKED_COLOR = (0, 125, 95)
+    CHECK_MARK_WIDTH = 18
     TEXT_COLOR = (255, 255, 255, 255)
     LINE_COLOR = (255, 255, 255, 255)
     CYAN = Color(100, 248, 248, 255)
@@ -5718,6 +5770,23 @@ class CodeElementWindow(Window):
 
         pygame.draw.polygon(surface, color, [(end[0], end[1]), (x1, y1), (x2, y2)])
 
+    @classmethod
+    def check_state_color(cls, state: Literal["not_checked", "skipped", "checked"]) -> tuple[int, int, int]:
+        if COLOR_SUPPORT:
+            return {"not_checked": cls.SUPPORT_NOT_CHECKED_COLOR, "skipped": cls.SUPPORT_SKIPPED_CHECK_COLOR, "checked": cls.SUPPORT_CHECKED_COLOR}[state]
+        return {"not_checked": cls.NOT_CHECKED_COLOR, "skipped": cls.SKIPPED_CHECK_COLOR, "checked": cls.CHECKED_COLOR}[state]
+
+    def draw_check_mark(self, state: Literal["not_checked", "skipped", "checked"], area: pygame.Rect):
+        """関数の状態の印 (未確認: 空の四角、スキップ: 右向きの三角2つ、確認済み: チェック) を描く"""
+        x, y = area.center
+        if state == "not_checked":
+            pygame.draw.rect(self.surface, self.TEXT_COLOR, pygame.Rect(x - 5, y - 5, 10, 10), 2)
+        elif state == "skipped":
+            for left in (x - 6, x):
+                pygame.draw.polygon(self.surface, self.TEXT_COLOR, [(left, y - 5), (left + 6, y), (left, y + 5)])
+        else:
+            pygame.draw.lines(self.surface, self.TEXT_COLOR, False, [(x - 6, y), (x - 2, y + 4), (x + 6, y - 5)], 3)
+
     def draw(self, screen: pygame.Surface):
         if not self.is_visible:
             return
@@ -5733,7 +5802,7 @@ class CodeElementWindow(Window):
             self.surface.blit(baseComment_info[0], baseComment_info[1])
         for hoverLink_info in self.hoverLink_info_list:
             label_surf, button_rect = hoverLink_info
-            face = draw_raised_button(self.surface, button_rect, self.HOVER_BG_COLOR, is_button_held(button_rect.move(self.x, self.y)))
+            face = draw_raised_button(self.surface, button_rect, SUPPORT_ORANGE if COLOR_SUPPORT else self.HOVER_BG_COLOR, is_button_held(button_rect.move(self.x, self.y)))
             self.surface.blit(label_surf, label_surf.get_rect(center=face.center))
 
         checked_funcs_group = PLAYER.checked_funcs.get(self.location, [])
@@ -5759,7 +5828,8 @@ class CodeElementWindow(Window):
             for j, func in enumerate(func_groups["func_warps"]):
                 text = f"{func['name']}: {checked_funcs[j].return_value} " if j < len_checked_funcs and checked_funcs[j].checked else func["name"]
                 # ハイライトにはパディングをつける
-                highlight_width = self.font.get_rect(text).width + 4
+                mark_width = self.CHECK_MARK_WIDTH if COLOR_SUPPORT else 0
+                highlight_width = self.font.get_rect(text).width + 4 + mark_width
                 # 引数に関数が含まれる場合は段落をつけて関係を描画する
                 # 引数内の関数の描画位置に基づいて、現在描画しようとしている関数の描画位置を決める
                 x_pos_list: list[int] = []
@@ -5783,17 +5853,20 @@ class CodeElementWindow(Window):
                     )
 
                 # 関数が遷移済みかどうかで背景色を変える
-                highlightColor = (
-                    self.CHECKED_COLOR
-                    if checked_funcs[j].checked else
-                    self.SKIPPED_CHECK_COLOR
-                ) if j < len(checked_funcs) else self.NOT_CHECKED_COLOR
+                if j >= len(checked_funcs):
+                    check_state = "not_checked"
+                else:
+                    check_state = "checked" if checked_funcs[j].checked else "skipped"
+                highlightColor = self.check_state_color(check_state)
 
                 # 背景色をつける
                 pygame.draw.rect(self.surface, highlightColor, pygame.Rect(x_pos, y_pos, highlight_width, self.font_size + 4))
 
+                if COLOR_SUPPORT:
+                    self.draw_check_mark(check_state, pygame.Rect(x_pos, y_pos, mark_width, self.font_size + 4))
+
                 # 関数名を描画する
-                self.draw_string(x_pos+2, y_pos+2, text, self.TEXT_COLOR)
+                self.draw_string(x_pos+2+mark_width, y_pos+2, text, self.TEXT_COLOR)
                 # 現在の関数と次の関数に矢印を繋げるために先に登録しておく
                 func_pos_list.append((x_pos+highlight_width, y_pos))
                 right_edge = max(right_edge, x_pos+highlight_width)
@@ -6460,53 +6533,58 @@ class StageButtonWindow:
 
     LANGUAGE_FONT_SIZE = 16
     LANGUAGE_ICON_LEFT = 4  # 言語のボタンの左端と地球儀の間の余白
-    GUIDE_TO_STAGE_WINDOW_GAP = 4  # ゴールキャラの足元とステージウィンドウの上端の間隔
-    INPUT_MODE_BUTTON_TO_STAGE_WINDOW_GAP = 70  # 操作方法の選択ボタン(下側)の下端からステージウィンドウの上端までの間隔 (ゴールキャラが立つ高さ)
-    # 色覚サポートのボタンの色。暗い背景から浮き出し、1型・2型の色覚でも隣のボタン(緑、赤/青)と区別できる淡い水色にする
+    STAGE_WINDOW_TOP = 210
+    STAGE_WINDOW_TOP_GAP = 5  # ステージウィンドウの上端と、その上の操作類・ゴールキャラの足元との間隔
+    # 右上の操作類 (色覚サポート・言語、操作方法・音量、レベル) は、各段の左右の端をそろえ、全体を1つの長方形に収める
+    CONTROL_MARGIN = 10  # 画面の上端・右端との間隔
+    CONTROL_GAP = 8  # 操作類どうしの間隔
+    SMALL_BUTTON_HEIGHT = 30
+    SOUND_WINDOW_SIZE = (160, 90)
+    # 色覚サポートのボタンの色。暗い背景から浮き出し、1型・2型の色覚でも近くのボタン(緑、赤/青)と区別できる淡い水色にする
     # (3型の色覚ではチュートリアルのボタンにやや近い色に見えるが、強い色を避けて柔らかい色を優先した)
     COLOR_SUPPORT_BG_COLOR = (170, 205, 235)
     COLOR_SUPPORT_FG_COLOR = (40, 40, 40)
     CHECKBOX_SIZE = 14
     CHECKBOX_PADDING = 6  # ボタンの左端とチェックボックスの間の余白
-    INPUT_MODE_BUTTON_WIDTH = 140
-    INPUT_MODE_BUTTON_HEIGHT = 40
+    INPUT_MODE_BUTTON_HEIGHT = 41  # 2つと間隔で、音量調整ウィンドウの高さになる
+    INPUT_MODE_BUTTON_PADDING = 6  # アイコン・キーと、ボタンの左右の端・互いの間の余白
     # 選択中の操作方法のボタンは明るく、選択していない方は暗く表示する
     INPUT_MODE_SELECTED_COLORS = ((255, 255, 255), (0, 0, 0))  # (背景色, 文字色)
     INPUT_MODE_UNSELECTED_COLORS = ((60, 60, 60), (150, 150, 150))
-    LEVEL_WINDOW_GAP = 5  # レベル選択ウィンドウと、上の音量調整ウィンドウ・下のステージウィンドウとの間隔
 
     def __init__(self, error_message_list: list[str], is_debugger_error: bool, color_support: bool, level: int):
         self.rect = pygame.Rect(0, 0, SBW_WIDTH , SBW_HEIGHT)
         self.surface = pygame.Surface((self.rect[2], self.rect[3]))
         self.surface.fill((185, 148, 39))
         self.is_visible = False  # ウィンドウを表示中か？
-        self.tutorial_button_rect = pygame.Rect(self.rect.width - 330, 10, 100, 30)
-        self.color_support_button_rect = pygame.Rect(self.rect.width - 220, 10, 100, 30)
-        self.english_mode_button_rect = pygame.Rect(self.rect.width - 110, 10, 100, 30)
         self.bg_image = load_image("backgrounds", "c_background.png", -1)
-        self.sm_window = SoundManageWindow(pygame.Rect(SBW_WIDTH * 4/5 - 10, 50, SBW_WIDTH * 1/5, 90))
-        # 操作方法を選ぶボタンは、音量調整ウィンドウの左に上下に並べる
-        input_mode_button_x = self.sm_window.x - 10 - self.INPUT_MODE_BUTTON_WIDTH
+        # 操作方法を選ぶボタンは、音量調整ウィンドウの左に上下に並べる。幅は、アイコンとキーが入る最小限にする
+        self.input_mode_icons = load_input_mode_icons((SBW_WIDTH, self.INPUT_MODE_BUTTON_HEIGHT))
+        self.input_mode_icon_width = max(icon.get_width() for icon in self.input_mode_icons.values())
+        input_mode_button_width = (self.INPUT_MODE_BUTTON_PADDING * 3 + self.input_mode_icon_width
+                                   + max(outlined_key_icon(key).get_width() for key in INPUT_MODE_KEYS.values()))
+        sound_width, sound_height = self.SOUND_WINDOW_SIZE
+        control_right = SBW_WIDTH - self.CONTROL_MARGIN
+        control_left = control_right - sound_width - self.CONTROL_GAP - input_mode_button_width
+        control_width = control_right - control_left
+        small_button_width = (control_width - self.CONTROL_GAP) // 2
+        self.color_support_button_rect = pygame.Rect(control_left, self.CONTROL_MARGIN, small_button_width, self.SMALL_BUTTON_HEIGHT)
+        self.english_mode_button_rect = pygame.Rect(control_right - small_button_width, self.CONTROL_MARGIN, small_button_width, self.SMALL_BUTTON_HEIGHT)
+        self.sm_window = SoundManageWindow(pygame.Rect((control_right - sound_width, self.color_support_button_rect.bottom + self.CONTROL_GAP), self.SOUND_WINDOW_SIZE))
         self.input_mode_button_rects = {
-            "keyboard": pygame.Rect(input_mode_button_x, self.sm_window.y, self.INPUT_MODE_BUTTON_WIDTH, self.INPUT_MODE_BUTTON_HEIGHT),
-            "touch": pygame.Rect(input_mode_button_x, self.sm_window.y + self.sm_window.height - self.INPUT_MODE_BUTTON_HEIGHT,
-                                 self.INPUT_MODE_BUTTON_WIDTH, self.INPUT_MODE_BUTTON_HEIGHT),
+            input_mode: pygame.Rect(control_left, top, input_mode_button_width, self.INPUT_MODE_BUTTON_HEIGHT)
+            for input_mode, top in (("keyboard", self.sm_window.y), ("touch", self.sm_window.y + sound_height - self.INPUT_MODE_BUTTON_HEIGHT))
         }
-        self.tutorial_icon = load_button_icon("tutorial_icon.png", self.tutorial_button_rect.size)
         self.color_support_icon = load_button_icon("color_support.png", self.color_support_button_rect.size)
         self.language_icon = load_button_icon("language.png", self.english_mode_button_rect.size)
-        self.input_mode_icons = load_input_mode_icons((self.INPUT_MODE_BUTTON_WIDTH, self.INPUT_MODE_BUTTON_HEIGHT))
-        # 画面右端と音量調整ウィンドウの間の余白を、ステージウィンドウの左右にも空ける
-        side_margin = SBW_WIDTH - (self.sm_window.x + self.sm_window.width)
-        self.stage_window = StageSelectWindow(side_margin, self.input_mode_button_rects["touch"].bottom + self.INPUT_MODE_BUTTON_TO_STAGE_WINDOW_GAP,
-                                              SBW_WIDTH - side_margin * 2)
+        # 画面右端と操作類の間の余白を、ステージウィンドウの左右にも空ける
+        self.stage_window = StageSelectWindow(self.CONTROL_MARGIN, self.STAGE_WINDOW_TOP, SBW_WIDTH - self.CONTROL_MARGIN * 2)
         self.stage_window.show()
-        self.stage_select_guide = StageSelectGuide(self.stage_window.y - self.GUIDE_TO_STAGE_WINDOW_GAP)
-        # レベル選択は音量調整ウィンドウの下、ゴールキャラの吹き出しの右の空きに置く (ステージウィンドウの位置は変えない)
-        level_window_top = self.sm_window.y + self.sm_window.height + self.LEVEL_WINDOW_GAP
+        self.stage_select_guide = StageSelectGuide(self.stage_window.y - self.STAGE_WINDOW_TOP_GAP)
+        # レベル選択は操作類の一番下に、全体の幅で置く
+        level_window_top = self.sm_window.y + sound_height + self.CONTROL_GAP
         self.level_window = LevelSelectWindow(
-            pygame.Rect(self.sm_window.x, level_window_top, self.sm_window.width,
-                        self.stage_window.y - self.LEVEL_WINDOW_GAP - level_window_top),
+            pygame.Rect(control_left, level_window_top, control_width, self.stage_window.y - self.STAGE_WINDOW_TOP_GAP - level_window_top),
             level)
 
         # achievement.json は git 管理対象外のため、clone 直後などファイルがない場合は記録なしとして扱う (クリア時に作成される)
@@ -6534,9 +6612,13 @@ class StageButtonWindow:
 
     def load_sb(self):
         explanations = self.code_explanations_en if ISENGLISH else self.code_explanations
+        button_size = self.stage_window.button_size
+        # 左端にチュートリアル、その右にステージを並べる (is_clicked の番号と合わせる)
         self.stage_window.set_buttons([
-            StageButton(explanations[i], i, get_achievement(self.achievements, code_name, self.level_window.level), self.stage_window.button_size)
-            for i, code_name in enumerate(self.code_names)
+            StageButton("Tutorial" if ISENGLISH else "チュートリアル", "How to Play" if ISENGLISH else "遊び方", None, button_size),
+            *(StageButton(f"Stage {i + 1}" if ISENGLISH else f"ステージ　{i + 1}", explanations[i],
+                          get_achievement(self.achievements, code_name, self.level_window.level), button_size)
+              for i, code_name in enumerate(self.code_names))
         ])
 
     def blit(self, screen):
@@ -6554,10 +6636,6 @@ class StageButtonWindow:
         self.stage_window.draw(screen)
         self.stage_select_guide.draw(screen)
 
-        # チュートリアルボタン
-        face = draw_raised_button(screen, self.tutorial_button_rect, (0, 255, 0), self._is_held(self.tutorial_button_rect))
-        screen.blit(self.tutorial_icon, self.tutorial_icon.get_rect(center=face.center))
-
         # 色覚サポートのチェックボックス
         # アイコンは変えず、オン/オフはチェックの有無で示す (アイコンが状態なのか押した後の状態なのかで迷わせないため)
         self._draw_color_support_checkbox(screen)
@@ -6565,7 +6643,11 @@ class StageButtonWindow:
         # ゲームモード/デバッグモードのボタン
         # mode_change_label_surf, _ = self.mini_button_font.render("モード変更", (255, 255, 255))
 
-        face = draw_raised_button(screen, self.english_mode_button_rect, (0, 0, 255) if ISENGLISH else (255, 0, 0), self._is_held(self.english_mode_button_rect))
+        if COLOR_SUPPORT:
+            language_bg_color = SUPPORT_BLUE if ISENGLISH else SUPPORT_ORANGE
+        else:
+            language_bg_color = (0, 0, 255) if ISENGLISH else (255, 0, 0)
+        face = draw_raised_button(screen, self.english_mode_button_rect, language_bg_color, self._is_held(self.english_mode_button_rect))
         # どちらの言語でも同じ地球儀を左端に描き、その右の空きの中央に今の言語を書く (押した後の言語ではない)
         icon_rect = self.language_icon.get_rect(left=face.left + self.LANGUAGE_ICON_LEFT, centery=face.centery)
         screen.blit(self.language_icon, icon_rect)
@@ -6577,8 +6659,12 @@ class StageButtonWindow:
         for input_mode, rect in self.input_mode_button_rects.items():
             is_selected = input_mode == INPUT_MODE
             bg_color, _ = self.INPUT_MODE_SELECTED_COLORS if is_selected else self.INPUT_MODE_UNSELECTED_COLORS
-            face = draw_button_key(screen, draw_raised_button(screen, rect, bg_color, self._is_held(rect)), INPUT_MODE_KEYS[input_mode])
-            draw_input_mode_icon(screen, self.input_mode_icons[input_mode], face, is_selected)
+            face = draw_raised_button(screen, rect, bg_color, self._is_held(rect))
+            # この画面では、どちらの操作方法でもキーで切り替えられるので、キーは常に描く
+            key = outlined_key_icon(INPUT_MODE_KEYS[input_mode])
+            screen.blit(key, key.get_rect(midright=(face.right - self.INPUT_MODE_BUTTON_PADDING, face.centery)))
+            icon_area = pygame.Rect(face.left + self.INPUT_MODE_BUTTON_PADDING, face.top, self.input_mode_icon_width, face.height)
+            draw_input_mode_icon(screen, self.input_mode_icons[input_mode], icon_area, is_selected)
 
         self.sm_window.draw(screen)
         self.level_window.draw(screen)
@@ -6611,10 +6697,8 @@ class StageButtonWindow:
 
     def is_clicked(self, pos):
         # ステージの内容と説明を両方code_namesリストに格納したいので、ステージボタンはインデックスで取得する
-        if (stage_index := self.stage_window.clicked_index(pos)) is not None:
-            return stage_index
-        if self.tutorial_button_rect.collidepoint(pos):
-            return "tutorial"
+        if (button_index := self.stage_window.clicked_index(pos)) is not None:
+            return "tutorial" if button_index == 0 else button_index - 1
         if self.color_support_button_rect.collidepoint(pos):
             return "color_support"
         if self.english_mode_button_rect.collidepoint(pos):
@@ -6646,9 +6730,9 @@ class LevelSelectWindow(Window):
     LINE_COLOR = Color(255, 255, 255, 255)
     NUMBER_COLOR = Color(255, 255, 255, 255)
     SELECTED_NUMBER_COLOR = Color(255, 255, 0, 255)
-    # 左上の「レベル」(Lv.) のラベル。レベル1の上に立つキャラの左の空き (約30px) に収まる大きさにする
-    LABEL_FONT_SIZE = 10
-    LABEL_MARGIN = 4
+    # 左上の「レベル」(Lv.) のラベル。レベル1の上に立つキャラの左、左の矢印の上の空き (約70×25px) に収まる大きさにする
+    LABEL_FONT_SIZE = 16
+    LABEL_MARGIN = 6
     speed = Character.speed
     animcycle = Character.animcycle
 
@@ -6738,7 +6822,7 @@ class StageSelectWindow(ScrollableWindow):
     """ステージボタンを横に並べ、横スクロールで選べるウィンドウ"""
     SCROLL_Y = False
     DRAW_BORDER = False
-    VISIBLE_BUTTONS = 5  # スクロールせずに表示できるボタン数 (これを超えるとスクロールバーが出る)
+    VISIBLE_BUTTONS = 6  # スクロールせずに表示できるボタン数 (チュートリアルを含む。これを超えるとスクロールバーが出る)
     BUTTON_HEIGHT = 250
     BUTTON_GAP = 12
     PADDING = 10  # offset_x/offset_y の初期値と同じ、内容の周囲の余白
@@ -6795,8 +6879,9 @@ class StageSelectWindow(ScrollableWindow):
 
 
 class StageButton:
-    """ボタン"""
+    """ステージ・チュートリアルのボタン"""
     BG_COLOR = (0, 255, 255)
+    TUTORIAL_BG_COLOR = (0, 255, 0)
     STAGE_NAME_COLOR = (0, 0, 0)
     STAGE_EXPLANTION_COLOR = (0, 31, 63)
     # 満点の印 (金色のメダル)。満点を色だけで伝えないよう、点数の文字の色は変えずに印の有無で示す
@@ -6817,24 +6902,25 @@ class StageButton:
     STAR_SIZE = 34
     LABEL_SIDE_PADDING = 8  # ラベルとボタンの左右の端の間に最低限空ける幅
 
-    def __init__(self, code_explanation: str, stage_num: int, achievement: StageAchievement, size: tuple[int, int]):
+    def __init__(self, stage_name: str, code_explanation: str, achievement: StageAchievement | None, size: tuple[int, int]):
+        """achievement が None ならチュートリアルのボタンとして、背景を緑にし、点数や記録の印を描かない"""
         # 位置は StageSelectWindow 内のローカル座標で、set_buttons で設定する
         self.rect = pygame.Rect((0, 0), size)
         self.surface = pygame.Surface((self.rect[2], self.rect[3]), pygame.SRCALPHA)
+        self.stage_name = stage_name
         self.code_explanation: str = code_explanation
-        self.stage_num = stage_num + 1
         self.font = pygame.freetype.Font(resource_path(FONT_DIR + FONT_NAME), self.STAGE_NAME_FONT_SIZE)
         self.star_image = pygame.transform.smoothscale(load_image(ICON_DIR, "star.png"), (self.STAR_SIZE, self.STAR_SIZE))
-        self.score = achievement["score"]
-        self.no_mp_clear = achievement["no_mp_clear"]
-        if self.no_mp_clear:
+        self.achievement = achievement
+        if achievement is not None and achievement["no_mp_clear"]:
             self.no_mp_badge_icon = load_status_icon("MP", self.NO_MP_BADGE_ICON_HEIGHT)
 
     def draw(self, surface: pygame.Surface, rect: pygame.Rect, is_held: bool):
         self.surface.fill((0, 0, 0, 0))
+        bg_color = (SUPPORT_YELLOW if COLOR_SUPPORT else self.TUTORIAL_BG_COLOR) if self.achievement is None else (SUPPORT_SKY_BLUE if COLOR_SUPPORT else self.BG_COLOR)
         # 文字や印は、押したときに一緒に下がるよう、ボタンの面を基準に描く
-        content = self.surface.subsurface(draw_raised_button(self.surface, self.surface.get_rect(), self.BG_COLOR, is_held, radius=12))
-        text_surf = self._render_fitting(f"Stage {self.stage_num}" if ISENGLISH else f"ステージ　{self.stage_num}", self.STAGE_NAME_FONT_SIZE, self.STAGE_NAME_COLOR)
+        content = self.surface.subsurface(draw_raised_button(self.surface, self.surface.get_rect(), bg_color, is_held, radius=12))
+        text_surf = self._render_fitting(self.stage_name, self.STAGE_NAME_FONT_SIZE, self.STAGE_NAME_COLOR)
         text_rect = text_surf.get_rect(center=(self.rect.width // 2, self.rect.height // 3))
         content.blit(text_surf, text_rect)
 
@@ -6842,18 +6928,22 @@ class StageButton:
         explanation_rect = explanation_surf.get_rect(center=(self.rect.width // 2, self.rect.height // 3 + 30))
         content.blit(explanation_surf, explanation_rect)
 
+        if self.achievement is not None:
+            self._draw_achievement(content, self.achievement)
+
+        surface.blit(self.surface, rect)
+
+    def _draw_achievement(self, content: pygame.Surface, achievement: StageAchievement):
         self.font.size = self.SCORE_FONT_SIZE
         content.blit(self.star_image, self.star_image.get_rect(center=(self.rect.width // 4, self.rect.height * 3 // 4)))
-        score_surf, _ = self.font.render(f"× {self.score}/5", self.STAGE_EXPLANTION_COLOR)
+        score_surf, _ = self.font.render(f"× {achievement['score']}/5", self.STAGE_EXPLANTION_COLOR)
         score_rect = score_surf.get_rect(center=(self.rect.width * 2 // 3, self.rect.height * 3 // 4))
         content.blit(score_surf, score_rect)
 
-        if self.score == 5:
+        if achievement["score"] == 5:
             self._draw_medal(content)
-        if self.no_mp_clear:
+        if achievement["no_mp_clear"]:
             self._draw_no_mp_badge(content)
-
-        surface.blit(self.surface, rect)
 
     def _draw_medal(self, content: pygame.Surface):
         """満点のステージのボタンの右上に、星の入った金色のメダルを描く"""
@@ -6912,10 +7002,10 @@ class ArrowButtonWindow:
             Button("arrow.png", self.rect[0] + BUTTON_WIDTH, self.rect[1] + 0, 90, "up"),
             Button("arrow.png", self.rect[0] + BUTTON_WIDTH, self.rect[1] + BUTTON_WIDTH, -90, "down"),
         ]
-        self.pause_button = CircleButton(self.rect[0] + 0, self.rect[1] + 0, "pause", "Pause", *CircleButton.COLORS["pause"])
-        self.forward_button = CircleButton(self.rect[0] + BUTTON_WIDTH*2, self.rect[1] + 0, "action", "Forward", *CircleButton.COLORS["action"])
-        self.foot_button = CircleButton(self.rect[0] + BUTTON_WIDTH*3, self.rect[1], "foot", "Foot", *CircleButton.COLORS["foot"])
-        self.command_button = CircleButton(self.rect[0] + BUTTON_WIDTH*3, self.rect[1] + BUTTON_WIDTH, "command", "Command", *CircleButton.COLORS["command"])
+        self.pause_button = CircleButton(self.rect[0] + 0, self.rect[1] + 0, "pause", "Pause", *CircleButton.colors("pause"))
+        self.forward_button = CircleButton(self.rect[0] + BUTTON_WIDTH*2, self.rect[1] + 0, "action", "Forward", *CircleButton.colors("action"))
+        self.foot_button = CircleButton(self.rect[0] + BUTTON_WIDTH*3, self.rect[1], "foot", "Foot", *CircleButton.colors("foot"))
+        self.command_button = CircleButton(self.rect[0] + BUTTON_WIDTH*3, self.rect[1] + BUTTON_WIDTH, "command", "Command", *CircleButton.colors("command"))
         self.button_list: list[Button | CircleButton] = [*arrow_buttons, self.pause_button, self.forward_button, self.foot_button, self.command_button]
 
     def update_circle_buttons(self):
@@ -7017,6 +7107,8 @@ class CircleButton:
         "foot": (pygame.Color(0, 128, 0), pygame.Color(255, 255, 255)),
         "command": (pygame.Color(255, 241, 0), pygame.Color(0, 0, 0)),
     }
+    # 1型の色覚では Forward の橙と Foot の緑が同じ色に見えるので、色覚サポートでは Foot を空色にする
+    SUPPORT_FOOT_COLORS = (pygame.Color(SUPPORT_SKY_BLUE), pygame.Color(0, 0, 0))
     DISABLED_COLOR = pygame.Color(110, 110, 110)
     DISABLED_TEXT_COLOR = pygame.Color(190, 190, 190)
 
@@ -7028,6 +7120,11 @@ class CircleButton:
         self.text_color = text_color
         self.is_enabled = True
         self.font = pygame.freetype.Font(resource_path(FONT_DIR + FONT_NAME), self.FONT_SIZE)
+
+    @classmethod
+    def colors(cls, name: str) -> tuple[pygame.Color, pygame.Color]:
+        """ボタンの (円の色, 文字の色)"""
+        return cls.SUPPORT_FOOT_COLORS if COLOR_SUPPORT and name == "foot" else cls.COLORS[name]
 
     def draw(self, surface: pygame.Surface):
         color, text_color = (self.color, self.text_color) if self.is_enabled else (self.DISABLED_COLOR, self.DISABLED_TEXT_COLOR)
@@ -7516,7 +7613,7 @@ class ControllerGuideWindow(ScrollableWindow):
             self.draw_operation(["C"], ("閉じる", "close"), self.KEY_TEXT_X)
         else:
             self.draw_operation([self.click_icon], ("候補をタップして決定", "tap a command"))
-            self.draw_operation([self.button_icon("Close", *CircleButton.COLORS["command"])], ("閉じる", "close"))
+            self.draw_operation([self.button_icon("Close", *CircleButton.colors("command"))], ("閉じる", "close"))
 
     def draw_choice_guide(self):
         is_choosing_rollback_line = PLAYER.sender.programCodeWindow.rollback_index is not None
@@ -7560,17 +7657,17 @@ class ControllerGuideWindow(ScrollableWindow):
             self.draw_operation(["C"], command_text, self.KEY_TEXT_X)
         else:
             self.draw_operation([self.arrow_button_icons["right"]], ("押し続けてダッシュ", "hold an arrow to dash"))
-            self.draw_operation([self.button_icon("Pause", *CircleButton.COLORS["pause"])], ("ポーズ", "pause"), self.BUTTON_TEXT_X)
+            self.draw_operation([self.button_icon("Pause", *CircleButton.colors("pause"))], ("ポーズ", "pause"), self.BUTTON_TEXT_X)
             if PLAYER.can_use_hint():
                 self.draw_operation([self.status_button_icon("MP")], hint_text, self.BUTTON_TEXT_X)
             if PLAYER.can_use_rollback():
                 self.draw_operation([self.status_button_icon("RP")], rollback_text, self.BUTTON_TEXT_X)
             if PLAYER.is_foot_action_valid:
-                self.draw_operation([self.button_icon("Foot", *CircleButton.COLORS["foot"])], foot_text, self.BUTTON_TEXT_X)
+                self.draw_operation([self.button_icon("Foot", *CircleButton.colors("foot"))], foot_text, self.BUTTON_TEXT_X)
             if PLAYER.forward_action is not None:
-                self.draw_operation([self.button_icon(ArrowButtonWindow.FORWARD_LABELS[PLAYER.forward_action], *CircleButton.COLORS["action"])],
+                self.draw_operation([self.button_icon(ArrowButtonWindow.FORWARD_LABELS[PLAYER.forward_action], *CircleButton.colors("action"))],
                                     forward_text, self.BUTTON_TEXT_X)
-            self.draw_operation([self.button_icon("Command", *CircleButton.COLORS["command"])], command_text, self.BUTTON_TEXT_X)
+            self.draw_operation([self.button_icon("Command", *CircleButton.colors("command"))], command_text, self.BUTTON_TEXT_X)
         if HAS_CLOSE_BUTTON:
             self.draw_operation([self.close_button_icon], ("ゲームを終了", "quit game"), self.KEY_TEXT_X if INPUT_MODE == "keyboard" else self.BUTTON_TEXT_X)
         self.draw_heading(("アイテム", "Items"))
@@ -7628,7 +7725,7 @@ class LogWindow(ScrollableWindow):
         y = self.content_y_start
 
         if is_tutorial and PLAYER.sender.programCodeWindow.linenum in PLAYER.help_dict:
-            self.draw_string(x, y, "MISSION" if ISENGLISH else "ミッション", self.MISSION_LABEL_COLOR)
+            self.draw_string(x, y, "MISSION" if ISENGLISH else "ミッション", SUPPORT_WARNING_COLOR if COLOR_SUPPORT else self.MISSION_LABEL_COLOR)
             y += self.font_size + 4
 
             for help_message_part in (PLAYER.help_dict_en if ISENGLISH else PLAYER.help_dict)[PLAYER.sender.programCodeWindow.linenum][1]:
@@ -7772,6 +7869,10 @@ class MiniMapWindow(Window, Map):
     BLACK = (0, 0, 0)
     GREEN = (0, 255, 0)
     YELLOW = (255, 255, 0)
+    # 色覚サポートでの点の色と形。色だけに頼らないよう、宝箱は四角、ワープゾーンはひし形、プレイヤーは白い縁の丸にする
+    SUPPORT_PLAYER_COLOR = (213, 94, 0)
+    SUPPORT_TREASURE_COLOR = (0, 90, 200)
+    SUPPORT_WARP_COLOR = (0, 200, 160)
     HINT_ARROW_COLOR = (255, 140, 0)
     HINT_ARROW_WIDTH = 3
     HINT_ARROW_HEAD_SIZE = 10
@@ -7832,12 +7933,12 @@ class MiniMapWindow(Window, Map):
             self.draw_hint_arrow(screen, hint_target)
 
         # Treasureの場所を青丸、ワープゾーンの場所を緑丸で表示 (まだ置いていないおとりの宝箱も、本物と同じ青丸で表示する)
-        dots = [((event.x, event.y), self.BLUE if isinstance(event, Treasure) else self.GREEN) for event in map.events if isinstance(event, (Treasure, MoveEvent))]
-        dots += [(pos, self.BLUE) for pos in map.get_minimap_decoy_positions()]
-        for (x, y), color in dots:
+        dots = [((event.x, event.y), "treasure" if isinstance(event, Treasure) else "warp") for event in map.events if isinstance(event, (Treasure, MoveEvent))]
+        dots += [(pos, "treasure") for pos in map.get_minimap_decoy_positions()]
+        for (x, y), kind in dots:
             ex, ey = self.tile_center(x, y)
             if self.y <= ey <= self.y + self.rect[3] and self.x <= ex <= self.x + self.rect[2]:
-                pygame.draw.circle(screen, color, (ex, ey), self.radius)
+                self.draw_dot(screen, kind, (ex, ey))
 
         for chara in map.charas:
             cx, cy = self.tile_center(chara.x, chara.y)
@@ -7846,7 +7947,7 @@ class MiniMapWindow(Window, Map):
 
             # Playerの場所を表示　赤丸
             if isinstance(chara, Player):
-                pygame.draw.circle(screen, self.RED, (cx, cy), self.radius)
+                self.draw_dot(screen, "player", (cx, cy))
             # Player以外のCharacterの場所を表示　黒丸
             else:
                 pygame.draw.circle(screen, self.YELLOW if chara.name == "15161" else self.BLACK, (cx, cy), self.radius)
@@ -7856,6 +7957,23 @@ class MiniMapWindow(Window, Map):
 
         face = draw_raised_button(screen, self.auto_scroll_button_rect, (100, 100, 100), is_button_held(self.auto_scroll_button_rect))
         screen.blit(self.auto_scroll_label, self.auto_scroll_label.get_rect(center=face.center))
+
+    def draw_dot(self, screen: pygame.Surface, kind: Literal["player", "treasure", "warp"], center: tuple[int, int]):
+        """プレイヤー・宝箱・ワープゾーンの点を描く"""
+        if not COLOR_SUPPORT:
+            color = {"player": self.RED, "treasure": self.BLUE, "warp": self.GREEN}[kind]
+            pygame.draw.circle(screen, color, center, self.radius)
+            return
+
+        x, y = center
+        if kind == "treasure":
+            pygame.draw.rect(screen, self.SUPPORT_TREASURE_COLOR, pygame.Rect(x - self.radius, y - self.radius, self.radius * 2, self.radius * 2))
+        elif kind == "warp":
+            size = self.radius + 1  # ひし形は丸より小さく見えるので、少し広げる
+            pygame.draw.polygon(screen, self.SUPPORT_WARP_COLOR, [(x, y - size), (x + size, y), (x, y + size), (x - size, y)])
+        else:
+            pygame.draw.circle(screen, (255, 255, 255), center, self.radius + 1)
+            pygame.draw.circle(screen, self.SUPPORT_PLAYER_COLOR, center, self.radius - 1)
 
     def tile_center(self, x: int, y: int) -> tuple[int, int]:
         """マップの座標(x, y)のマスの、画面上の中心 (点・矢印の位置に共通して使う)"""

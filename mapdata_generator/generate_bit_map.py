@@ -1,4 +1,5 @@
 from __future__ import annotations
+from collections.abc import Sequence
 import sys
 from typing import TypedDict
 import random
@@ -822,6 +823,7 @@ class CustomAStar(AStar):
 class BitMapGenerator:
     PADDING2 = 4
     PADDING = 2
+    FOSSIL_NUM = 6  # 化石の画像の種類 (backgroundchip.dat の101番から並ぶ)
     SIZE_EXPAND = 5
 
     # 型指定はまた後で行う
@@ -838,9 +840,11 @@ class BitMapGenerator:
             line_info_dict: dict[str, LineInfo],
             is_english: bool,
             is_universal: bool,
+            wall_decoration_rate: float,
             save_image: bool = True
         ):
         self.save_image = save_image
+        self.wall_decoration_rate = wall_decoration_rate
         # このフローチャートを辿ってデータを作成していく
         (self.graph, ) = pydot.core.graph_from_dot_file(f'{DATA_DIR}/{program_name}/{program_name}.dot')
         self.nextNodeInfo: dict[str, list[tuple[str, str]]] = {}
@@ -881,47 +885,17 @@ class BitMapGenerator:
         # ここで壁パネルの種類を選択する
         wall_chip_type = random.randint(0, 3)
         if wall_chip_type == 3:
-            # 値が1の位置のインデックスを取得
-            ones_idx = np.argwhere(self.floor_map == 1)
-            # その中からランダムにいくつか選ぶ（全体の2%）
-            num_to_modify = len(ones_idx) // 50
-            selected_idx = ones_idx[np.random.choice(len(ones_idx), num_to_modify, replace=False)]
-
-            # まず全体を32に置き換え
             self.floor_map = np.where(self.floor_map == 1, 32, self.floor_map)
-
-            # 選ばれた一部に32*100 + a の値を代入
-            for (i, j) in selected_idx:
-                a = np.random.randint(0, 100)
-                self.floor_map[i, j] = 32 * 100 + a
+            # ジュエル (32*100 + backgroundchip.dat の番号)
+            self.decorate_walls(32, range(3200, 3300))
         elif wall_chip_type == 2:
-            # 値が1の位置のインデックスを取得
-            ones_idx = np.argwhere(self.floor_map == 1)
-
-            # その中からランダムにいくつか選ぶ（全体の2%）
-            num_to_modify = len(ones_idx) // 50
-            selected_idx = ones_idx[np.random.choice(len(ones_idx), num_to_modify, replace=False)]
-
-            # まず全体を160に置き換え
             self.floor_map = np.where(self.floor_map == 1, 160, self.floor_map)
-
-            # 選ばれた一部に花タイルを設置する
-            for (i, j) in selected_idx:
-                self.floor_map[i, j] = 16000
+            # 花
+            self.decorate_walls(160, [16000])
         elif wall_chip_type == 1:
-            # 値が1の位置のインデックスを取得
-            ones_idx = np.argwhere(self.floor_map == 1)
-
-            # その中からランダムにいくつか選ぶ（全体の2%）
-            num_to_modify = len(ones_idx) // 50
-            selected_idx = ones_idx[np.random.choice(len(ones_idx), num_to_modify, replace=False)]
-
-            # まず全体を343に置き換え
             self.floor_map = np.where(self.floor_map == 1, 343, self.floor_map)
-
-            # 選ばれた一部に694(反転色タイル)を代入
-            for (i, j) in selected_idx:
-                self.floor_map[i, j] = 694
+            # 反転色タイル
+            self.decorate_walls(343, [694])
         else:
             bit_map_padded = np.pad(self.floor_map, pad_width=1, mode='constant', constant_values=0)
             for i in range(1, height+1):
@@ -968,7 +942,17 @@ class BitMapGenerator:
 
             self.floor_map = bit_map_padded[1:height+1, 1:width+1]
 
+            # 化石 (503*100 + 化石の番号)。枠線のある壁に置くと部屋の縁取りと重なるので、枠線のない壁(503)にだけ置く
+            self.decorate_walls(503, range(50300, 50300 + self.FOSSIL_NUM))
+
         self.map_info.mapdata_generator(self.get_gvar_infos(), self.floor_map, wall_chip_type, self.save_image)
+
+    def decorate_walls(self, wall_chip: int, decoration_chips: Sequence[int]):
+        """wall_chip の壁から、レベルに応じた割合 (wall_decoration_rate) をランダムに選び、飾りの番号に置き換える"""
+        wall_idx = np.argwhere(self.floor_map == wall_chip)
+        decoration_num = int(len(wall_idx) * self.wall_decoration_rate)
+        for (i, j) in wall_idx[np.random.choice(len(wall_idx), decoration_num, replace=False)]:
+            self.floor_map[i, j] = np.random.choice(decoration_chips)
 
     def get_floor_chipID(self, arr: NDArray[np.int_], wall_chip_type: int):
         floorChipID =  {
