@@ -20,8 +20,7 @@ from configparser import ConfigParser
 import import_lib
 import app_paths
 from app_paths import resource_path
-import unicodedata
-from typing import TypedDict, Literal
+from typing import TypedDict, Literal, NamedTuple
 from dataclasses import dataclass
 from abc import abstractmethod
 
@@ -111,6 +110,15 @@ def level_settings() -> LevelSettings:
 def statement_type_label(statement_type: str) -> str:
     """メッセージやログに出す構文の種類 (do_while を do while と書く)"""
     return statement_type.replace("_", " ")
+
+
+class LogEntry(NamedTuple):
+    """ログの1件"""
+    line: int | None  # 関係する行番。なければ None
+    text: str
+    icon: pygame.Surface | None  # 行動の相手のキャラ・イベントの画像
+    expr: str | None  # text に含まれる計算式。折り返しの決まりがほかの文と違う
+    is_one_line: bool  # 折り返さずに1行で書くか
 
 
 def manual_clear_bonus_key(manual_clear: ManualClearInfo) -> tuple[str, str, int]:
@@ -748,7 +756,7 @@ def main():
                         stdin_result = sender.receive_json()
                         # 形式に合わない入力 (ng) は履歴に残らないので、ログにも足さない
                         if stdin_result["status"] != "ng":
-                            PLAYER.add_log(f"Input \"{parameter}\" by stdin" if ISENGLISH else f"stdinで「{parameter}」を入力")
+                            PLAYER.add_log(f"Input \"{parameter}\" by stdin" if ISENGLISH else f"stdinで「{parameter}」を入力", icon = Character.images[PLAYER.name][0])
                         if MSGWND.pending_skip_type is not None:
                             # スキップ中のscanfへの入力なら、応答はスキップの完了か次の入力要求になる
                             MSGWND.handle_skip_result(MSGWND.pending_skip_type, stdin_result, fieldmap, is_resumed = True)
@@ -790,7 +798,7 @@ def main():
                     PLAYER.talk(fieldmap)
 
             def close_item_popups():
-                """ファイルの表示と、タップで出したアイテムの情報を閉じる (開いた後にプレイヤーが動く・足元や前方を調べるときに呼ぶ)"""
+                """タップで出したアイテムの情報を閉じる (開いた後にプレイヤーが動く・足元や前方を調べるときに呼ぶ)"""
                 ITEMWND.close_popups()
 
             def scroll_game_window(target: str, dx: int, dy: int):
@@ -807,6 +815,7 @@ def main():
                     CTRLGWND.offset_y = scroll_offset(CTRLGWND.offset_y, dy, CTRLGWND.view_height, CTRLGWND.local_bottom_edge_y)
                 elif target == "log":
                     LOGWND.offset_y = scroll_offset(LOGWND.offset_y, dy, LOGWND.view_height, LOGWND.local_bottom_edge_y)
+                    LOGWND.offset_x = scroll_offset(LOGWND.offset_x, dx, LOGWND.view_width, LOGWND.local_right_edge_x)
                 elif target == "code element":
                     crnt_codeElementWindow = PLAYER.codeElementWindow_list[PLAYER.codeElementWindow_index]
                     if dy < 0:
@@ -1081,7 +1090,7 @@ def main():
                     if mouse_down:
                         if event.type == pygame.MOUSEMOTION:
                             if (target := next((t for t in DRAG_SCROLL_TARGETS if t in drag_scroll_mouse_pos), None)) is not None:
-                                # 操作説明とログのウィンドウは横にスクロールしない (scroll_game_window が dx を使わない)
+                                # 操作説明のウィンドウは横にスクロールしない (scroll_game_window が dx を使わない)
                                 prev_x, prev_y = drag_scroll_mouse_pos[target]
                                 scroll_game_window(target, event.pos[0] - prev_x, event.pos[1] - prev_y)
                                 drag_scroll_mouse_pos[target] = event.pos
@@ -2134,9 +2143,11 @@ class Player(Character):
         self.is_foot_action_valid: bool = False
         # 前方に話しかけるキャラ ("talk") か、開けられる閉じた扉 ("open") があるか (Forward ボタンのラベルと操作ガイドに使う)
         self.forward_action: Literal["talk", "open"] | None = None
-        self.log_lists: list[list[str]] = []
+        self.log_lists: list[LogEntry] = []
         # 最後に出したスキップするかの質問の対象の関数・ループ (スキップの結果のログに使う)
         self.skip_target: ManualClearInfo | None = None
+        # 最後に行動が受け付けられた相手の画像。スキップや遷移など、その行動の結果のログにも使う
+        self.action_icon: pygame.Surface | None = None
 
         self.sender.programCodeWindow.history.append(
             ProgramHistory(
@@ -2351,7 +2362,7 @@ class Player(Character):
                 self.damage(se = None)
                 message += "\fPLAYER took 10 damage !!" if ISENGLISH else "\fプレイヤーに10ダメージ !!"
             MSGWND.set(message)
-            self.add_log(f"Opened a decoy chest \"{event.name}\"" if ISENGLISH else f"おとりの宝箱「{event.name}」を開けた")
+            self.add_log(f"Opened a decoy chest \"{event.name}\"" if ISENGLISH else f"おとりの宝箱「{event.name}」を開けた", icon = event.image, is_one_line = True)
             self.fp.write(f"decoy_open, {mymap.name},{self.x}, {self.y},{event.name}\n")
             return True
         if isinstance(event, Treasure):
@@ -2375,7 +2386,7 @@ class Player(Character):
 
                 event.open(received_event["item"])
 
-                self.add_log(f"Item \"{event.name}\" of {event.start} line was acquired" if ISENGLISH else f"{event.start}行目のアイテム「{event.name}」を取得")
+                self.add_log(f"Item \"{event.name}\" was acquired" if ISENGLISH else f"アイテム「{event.name}」を取得", event.start, is_one_line = True)
 
                 self.set_completed_checked_func_location(mymap.name, event.func, event.start, event.name)
 
@@ -2526,9 +2537,9 @@ class Player(Character):
                 log_comment = expression_hoverComment_list[-1]["expr"]
 
                 self.add_log(
-                    f"executed expression {log_comment} of line {chara.linenum}"
-                    if ISENGLISH else
-                    f"{chara.linenum}行目の計算式「{log_comment}」を実行しました"
+                    f"Executed expression {log_comment}" if ISENGLISH else f"計算式「{log_comment}」を実行しました",
+                    chara.linenum,
+                    expr = log_comment
                 )
 
                 if len(received_event.get("vars_w_value_unchanged", [])):
@@ -2657,6 +2668,9 @@ class Player(Character):
         デバッガ側からfunc_skipリクエストがあれば、func_skipするか否かをプレイヤーが選べるようにする
         リクエストがない(= 関数自体はない) のであれば、本メソッドの呼び出し元にFalseを返す(ない場合の次の処理に進ませるため)
         '''
+        # 正しい行動をしたときは必ずここを通るので、ログに描く相手をここで覚える
+        self.action_icon = Character.images[object.name][0] if isinstance(object, Character) else object.image
+
         if (func_skip_index := received_event.get("func_skip_index")) is None:
             return False
 
@@ -2700,16 +2714,16 @@ class Player(Character):
         iteration = skip_result.get("iteration")
         if skip_result.get("loop_skip_stopped"):
             if skip_result.get("loop_jumped"):
-                en = f"Jumped to iteration {iteration} of {loop_type} loop of line {line}"
-                ja = f"{line}行目の{loop_type}文の{iteration}回目のループまで飛ばした"
+                en = f"Jumped to iteration {iteration} of {loop_type} loop"
+                ja = f"{loop_type}文の{iteration}回目のループまで飛ばした"
             else:
-                en = f"Skip of {loop_type} loop of line {line} stopped at iteration {iteration}"
-                ja = f"{line}行目の{loop_type}文のスキップが{iteration}回目のループで止まった"
+                en = f"Skip of {loop_type} loop stopped at iteration {iteration}"
+                ja = f"{loop_type}文のスキップが{iteration}回目のループで止まった"
         elif is_skip_chosen:
-            en, ja = f"Skipped {loop_type} loop of line {line}", f"{line}行目の{loop_type}文をスキップ"
+            en, ja = f"Skipped {loop_type} loop", f"{loop_type}文をスキップ"
         else:
-            en, ja = f"Jumped to the end of {loop_type} loop of line {line}", f"{line}行目の{loop_type}文をループの最後まで飛ばした"
-        self.add_log(en if ISENGLISH else ja)
+            en, ja = f"Jumped to the end of {loop_type} loop", f"{loop_type}文をループの最後まで飛ばした"
+        self.add_log(en if ISENGLISH else ja, line)
 
     def add_log_of_action(self, execution_info: ExecutionInfo):
         exec_type, line = execution_info["type"], execution_info["line"]
@@ -2717,37 +2731,37 @@ class Player(Character):
         if exec_type == "if":
             if execution_info["true_condition_index"] != -1:
                 line = execution_info["condition_line"]
-                en, ja = f"Checked if condition of line {line} is true", f"{line}行目のif文の条件が真であることを確認"
+                en, ja = "Checked if condition is true", "if文の条件が真であることを確認"
             elif execution_info["condition_line"]:
-                en, ja = f"Chose 'else' because all if conditions began from line {line} were false", f"{line}行目から始まるif文の条件が全て偽であるためにelseを選んだ"
+                en, ja = "Chose 'else' because all if conditions were false", "if文の条件が全て偽であるためにelseを選んだ"
             else:
-                en, ja = f"Got over if statement began from line {line} because all conditions were false", f"{line}行目から始まるif文の条件が全て偽であることを確認し、何も実行せず通過"
+                en, ja = "Got over if statement because all conditions were false", "if文の条件が全て偽であることを確認し、何も実行せず通過"
         elif exec_type == "while":
-            en, ja = f"Checked while condition of line {line} is {en_tf}", f"{line}行目のwhile文の条件が{ja_tf}であることを確認"
+            en, ja = f"Checked while condition is {en_tf}", f"while文の条件が{ja_tf}であることを確認"
         elif exec_type == "do_while":
             if execution_info["condition"] is None:
-                en, ja = f"The first do while loop began from line {line}", f"{line}行目から最初のdo while処理が始まりました"
+                en, ja = "The first do while loop began", "最初のdo while処理が始まりました"
             else:
-                en, ja = f"Checked do while condition of line {line} is {en_tf}", f"{line}行目のdo while文の条件が{ja_tf}であることを確認"
+                en, ja = f"Checked do while condition is {en_tf}", f"do while文の条件が{ja_tf}であることを確認"
         elif exec_type == "for":
-            en, ja = f"Checked for-condition of line {line} is {en_tf}", f"{line}行目のfor文の条件が{ja_tf}であることを確認"
+            en, ja = f"Checked for-condition is {en_tf}", f"for文の条件が{ja_tf}であることを確認"
         elif exec_type == "for_initializer":
-            en, ja = f"Checked for-initializer of line {line}", f"{line}行目のfor文の初期化式を確認"
+            en, ja = "Checked for-initializer", "for文の初期化式を確認"
         elif exec_type == "for_change":
-            en, ja = f"Checked for-change of line {line}", f"{line}行目のfor文の更新式を確認"
+            en, ja = "Checked for-change", "for文の更新式を確認"
         elif exec_type == "switch":
             if execution_info["true_case_index"] != -1:
-                en, ja = f"Checked switch condition of line {line} matched one of its cases", f"{line}行目のswitch文の条件に合致するcaseを発見"
+                en, ja = "Checked switch condition matched one of its cases", "switch文の条件に合致するcaseを発見"
             else:
-                en, ja = f"Checked switch condition of line {line} did not match any of its cases", f"{line}行目のswitch文にて、条件式の値がいずれのcaseにも合致しなかった"
+                en, ja = "Checked switch condition did not match any of its cases", "switch文にて、条件式の値がいずれのcaseにも合致しなかった"
         elif exec_type == "break":
-            en, ja = f"Got out of a loop with break statement of line {line}", f"{line}行目のbreakでループを1つ抜けました"
+            en, ja = "Got out of a loop with break statement", "breakでループを1つ抜けました"
         elif exec_type == "continue":
-            en, ja = f"Enter into a next loop with continue statement of line {line}", f"{line}行目のcontinueで次のループに移ります"
+            en, ja = "Enter into a next loop with continue statement", "continueで次のループに移ります"
         else:
             sys.exit("unknown execution-info type is found")
 
-        self.add_log(en if ISENGLISH else ja)
+        self.add_log(en if ISENGLISH else ja, line)
 
     def restore_history(self, player_history: ProgramHistory):
         """巻き戻し先の履歴でプレイヤーの状態を復元する (暗転も行う)"""
@@ -2967,30 +2981,13 @@ class Player(Character):
             return None
         return min(self.hint_targets, key=lambda target: (target.x - self.x) ** 2 + (target.y - self.y) ** 2)
 
-    def add_log(self, log: str):
-        count = 0
-        text = ""
-        next_log_list: list[str] = []
-        for ch in log:
-            if unicodedata.east_asian_width(ch) in ("F", "W", "A"):
-                count += 2
-            else:
-                count += 1
-            if count == 30:
-                text += ch
-                next_log_list.append(text)
-                count = 0
-                text = ""
-            elif count == 31:
-                next_log_list.append(text)
-                count = 0
-                text = ch
-            else:
-                text += ch
-        if text != "":
-            next_log_list.append(text)
+    def add_log(self, text: str, line: int | None = None, icon: pygame.Surface | None = None, expr: str | None = None, is_one_line: bool = False):
+        """ログを足す。行番はログのウィンドウで分けて描くので、text には書かずに line で渡す
 
-        self.log_lists.insert(0, next_log_list)
+        icon: 最後の行動の相手の代わりに描く画像
+        expr, is_one_line: 折り返し方 (LogEntry)
+        """
+        self.log_lists.insert(0, LogEntry(line, text, icon or self.action_icon, expr, is_one_line))
 
     def apply_manual_clear_bonuses(self, manual_clears: list[ManualClearInfo]):
         """自力で最後まで進めて抜けた関数と、自力で1回分を進め終えたループのボーナスとしてHPを回復し、メッセージを出す"""
@@ -3000,19 +2997,23 @@ class Player(Character):
                 continue
             self.manual_clear_bonus_keys.add(key)
 
+            line = None
             if manual_clear["kind"] == "function":
                 cleared = (f"You got out of function \"{manual_clear['func']}\" by yourself !!" if ISENGLISH
                            else f"関数 {manual_clear['func']} を自力で抜け出しました!!")
+                log = cleared if ISENGLISH else f"関数「{manual_clear['func']}」を自力で抜け出しました!!"
             else:
                 loop_type = statement_type_label(manual_clear["loop_type"])
                 cleared = (f"You went through one iteration of the {loop_type} loop of line {manual_clear['line']} by yourself !!" if ISENGLISH
                            else f"{manual_clear['line']}行目の{loop_type}文の1回分を自力で進めました!!")
+                log = f"You went through one iteration of the {loop_type} loop by yourself !!" if ISENGLISH else f"{loop_type}文の1回分を自力で進めました!!"
+                line = manual_clear["line"]
 
             # HPが満タンで回復しなかったときは、メッセージを出さない (ログには残す)
             if (healed := self.heal(MANUAL_CLEAR_HEAL_AMOUNT)) > 0:
                 bonus = f"Bonus: HP +{healed} !!" if ISENGLISH else f"ボーナスでHPが{healed}回復しました!!"
                 MSGWND.bonus_messages.append((f"{cleared}\n{bonus}", "heal", healed))
-            self.add_log(f"{cleared} (HP +{healed})")
+            self.add_log(f"{log} (HP +{healed})", line, load_status_icon("HP", LogWindow.BONUS_ICON_HEIGHT))
             self.fp.write(f"manual_clear, {manual_clear['kind']}, {manual_clear['func']}, {manual_clear['line']}, {healed}\n")
 
     def heal(self, amount: int) -> int:
@@ -3155,6 +3156,8 @@ class ScrollableWindow(Window):
     SCROLLBAR_TRACK_COLOR = Color(255, 255, 255, 60)
     # スクロールバー用に枠の内側へ確保する余白の幅 (バー本体はこの中に両側1pxずつ空けて描く)
     SCROLLBAR_GUTTER = 10
+    # 横スクロールバーの余白がないウィンドウで、内容が下の白枠に接しないように空ける高さ
+    BOTTOM_PADDING = 8
     MIN_KNOB_LENGTH = 16
     # スクロールする方向。スクロールしない方向にはスクロールバー用の余白を確保しない
     SCROLL_X = True
@@ -3189,8 +3192,8 @@ class ScrollableWindow(Window):
 
     @property
     def view_height(self) -> int:
-        """横スクロールバーの余白を除いた、内容を表示できる高さ"""
-        return self.rect.height - (self.EDGE_WIDTH + self.SCROLLBAR_GUTTER if self.SCROLL_X else 0)
+        """下の白枠と、横スクロールバーの余白 (なければ BOTTOM_PADDING) を除いた、内容を表示できる高さ"""
+        return self.rect.height - self.EDGE_WIDTH - (self.SCROLLBAR_GUTTER if self.SCROLL_X else self.BOTTOM_PADDING)
 
     # offset_x, yにローカル座標x, yを加えて、文字列を出力する座標を取得する。
     def draw_string(self, x: int, y: int, string: str, color: pygame.Color | None = None):
@@ -3216,12 +3219,13 @@ class ScrollableWindow(Window):
                 self.surface.blit(surf, surf.get_rect(midleft=(label_left, self.TITLE_ICON_TOP + self.TITLE_ICON_SIZE // 2)))
             self.font.size = self.font_size
 
-        # 内容がスクロールバーに重ならないよう、余白にはみ出た内容を背景色で塗り直してからバーを描く
+        # 内容がスクロールバーと白枠に重ならないよう、余白にはみ出た内容を背景色で塗り直し、白枠も描き直してからバーを描く
         edge = self.EDGE_WIDTH
         if self.SCROLL_Y:
             self.surface.fill(self.BG_COLOR, pygame.Rect(self.view_width, edge, self.width - edge - self.view_width, self.height - edge * 2))
-        if self.SCROLL_X:
-            self.surface.fill(self.BG_COLOR, pygame.Rect(edge, self.view_height, self.width - edge * 2, self.height - edge - self.view_height))
+        self.surface.fill(self.BG_COLOR, pygame.Rect(edge, self.view_height, self.width - edge * 2, self.height - edge - self.view_height))
+        if self.DRAW_BORDER:
+            pygame.draw.rect(self.surface, self.SCROLLBAR_COLOR, self.rect, edge)
 
         if self.SCROLL_X:
             self._draw_scrollbar(False, self.offset_x, max_width or self.local_right_edge_x, self.view_width)
@@ -3827,7 +3831,6 @@ class MessageWindow(Window):
 
                     # 巻き戻しの応答には、実行し直した間に開閉したファイルが全て入るので、それで開いているファイルを作り直す
                     PLAYER.address_to_fname = {}
-                    ITEMWND.file_window.hide()
                     self.sender.send_event(Game2DebuggerEvent(rollback = True, index = self.sender.programCodeWindow.rollback_index-1))
                     rollback_result = self.sender.receive_json(is_rollback = True)
                     player_history = self.sender.programCodeWindow.history[self.sender.programCodeWindow.rollback_index]
@@ -4156,53 +4159,6 @@ class WandGlow:
         pygame.draw.polygon(screen, self.STAR_COLOR, points)
 
 
-class FileWindow(Window):
-    """ファイル表示ウィンドウ"""
-    FONT_COLOR = (255, 255, 255)
-
-    def __init__(self):
-        Window.__init__(self, pygame.Rect(SBW_WIDTH // 3, 10, SBW_WIDTH // 3, SBW_HEIGHT // 2), 20)
-
-        self.filename: str | None = None
-        self.filelines = []
-
-    def hide(self):
-        Window.hide(self)
-        self.filename = None
-
-    def toggle_is_visible(self, filename: str):
-        if filename == self.filename:
-            self.hide()
-        else:
-            self.is_visible = True
-            self.filename = filename
-            self.read_filelines()
-
-    def read_filelines(self):
-        if self.filename is None:
-            return
-
-        time.sleep(0.1)
-        with open(os.path.join(app_paths.DEBUGGEE_WORK_DIR, self.filename[1:-1]), "r", encoding="utf-8") as f:
-            self.filelines = f.read().splitlines()
-
-    def draw_string(self, x, y, string):
-        """文字列出力"""
-        surf, rect = self.font.render(string, self.FONT_COLOR)
-        self.surface.blit(surf, (x, y+(self.font_size+2)-rect[3]))
-
-    def draw(self, screen):
-        if not self.is_visible:
-            return
-
-        Window.draw(self)
-        offset_y = 10
-        for fileline in self.filelines:
-            self.draw_string(10, offset_y, fileline)
-            offset_y += 24
-        Window.blit(self, screen)
-
-
 @dataclass
 class ItemCell:
     """アイテムウィンドウの1マス"""
@@ -4218,6 +4174,7 @@ class ItemWindow(ScrollableWindow):
 
     マスには、今いる階層 (一番上か、開いた変数の中) の変数だけを出し、名前で検索したときは全ての階層から探して出す。
     ポインタの中では、マスの代わりに、指す先の配列などの値をオフセットごとに全て並べた一覧を出す。
+    開いているファイルの FILE * の中では、ファイルの内容を出す。
     計算の解説が長くて情報のウィンドウに収まらないときは、変数を開くと (中の要素があれば、開いた後の「計算」ボタンで) 全て出す。
     詳しい情報は、キーボード・マウスではカーソルを当てたマス、タッチパネルではタップしたマスについて、左隣に出す
     """
@@ -4238,7 +4195,7 @@ class ItemWindow(ScrollableWindow):
     CELL_BORDER_COLOR = pygame.Color(110, 110, 130, 255)
     CELL_ICON_SIZE = 24
     CELL_FONT_SIZE = 12
-    BOTTOM_MARGIN = 10  # 一番下までスクロールしたときの、マスと白枠の間の余白
+    BOTTOM_MARGIN = 2  # 一番下までスクロールしたときに、BOTTOM_PADDING に加えてマスの下に空ける余白
     TAP_MOVE_LIMIT = 6  # 押してからこれより動いたら、スクロールとみなしてマスを開かない (px)
     ELLIPSIS = ".."
 
@@ -4261,6 +4218,8 @@ class ItemWindow(ScrollableWindow):
     CALC_BUTTON_SIZE = (58, 26)
     CALC_CACHE_SIZE = 200  # 超えたら全て捨てて作り直す
     INFO_MAX_CALC_LINES = 6  # 情報のウィンドウに出す、計算の解説の行数の上限
+
+    FILE_NUMBER_GAP = 10  # ファイルの行番号と内容の間
 
     CLEAR_MARK_COLOR = pygame.Color(220, 60, 60, 255)
 
@@ -4290,7 +4249,6 @@ class ItemWindow(ScrollableWindow):
         self.fonts = {size: CachedFont(resource_path(FONT_DIR + FONT_NAME), size)
                       for size in {self.CELL_FONT_SIZE, self.SEARCH_FONT_SIZE, self.INFO_FONT_SIZE, self.NAV_FONT_SIZE}}
         self.wand_glow = WandGlow()
-        self.file_window = FileWindow()
 
         # 開いている変数 (空なら一番上の階層) と、開く前のスクロール位置
         self.path: tuple = ()
@@ -4306,6 +4264,10 @@ class ItemWindow(ScrollableWindow):
         self.back_button_rect = pygame.Rect((10, self.NAV_ROW_TOP), self.BACK_BUTTON_SIZE)
         # 一覧を出しているポインタと、*p が上から何行目か。変わったら (開いたときと p++ など)、*p の行が見えるようにスクロールする
         self.list_position: tuple[tuple, int] | None = None
+
+        # 内容を出しているファイルの名前と、読んだときの更新時刻と大きさ。変わったら読み直す
+        self.file_state: tuple[str, tuple[int, int] | None] | None = None
+        self.file_lines: list[str] = []
 
         self.calc_button_rect = pygame.Rect((0, self.NAV_ROW_TOP - 1), self.CALC_BUTTON_SIZE)
         self.calc_button_rect.right = right
@@ -4375,7 +4337,10 @@ class ItemWindow(ScrollableWindow):
         # プログラムが進んで計算の解説がなくなったら、解説を出す前の所へ戻る
         if self.path and not self.has_long_calc(cell := self.find_cell(self.path)):
             self.is_calc_shown = False
-            if not self.child_cells(cell):
+            # ファイルを閉じたときも戻る
+            if not self.child_cells(cell) and self.get_open_file(cell.itemvalue) is None:
+                if cell.itemvalue.type == "FILE *":
+                    SMANAGER.play_se("file_close")
                 self.leave()
 
     def go_to_root(self):
@@ -4397,37 +4362,47 @@ class ItemWindow(ScrollableWindow):
         return self.get_open_file(cell.itemvalue) is not None or bool(self.child_cells(cell)) or self.has_long_calc(cell)
 
     def has_long_calc(self, cell: ItemCell) -> bool:
-        """計算の解説が、情報のウィンドウに収まらない長さか"""
+        """計算の解説が、情報のウィンドウに収まらない長さか
+
+        FILE * は、押すとファイルの内容を出すので、解説は省略せずに情報のウィンドウに全て出す
+        """
+        if cell.itemvalue.type == "FILE *":
+            return False
         steps = self.get_calc_steps(cell.itemvalue, self.INFO_WIDTH - self.INFO_PADDING * 2)
         return sum(len(step) for step in steps) > self.INFO_MAX_CALC_LINES
 
     def get_open_file(self, itemvalue: ItemValue) -> str | None:
         """itemvalue で開いているファイルの名前 (" で囲まれている)"""
-        return PLAYER.address_to_fname.get(itemvalue.value) if itemvalue.type == "FILE *" else None
+        if itemvalue.type != "FILE *" or itemvalue.value is None:
+            return None
+        # サーバが送るアドレスの桁数は、巻き戻しの後などで違う (0x1f94... と 0x00000001f94...) ので、数値で比べる
+        try:
+            address = int(itemvalue.value, 16)
+        except ValueError:
+            return None
+        return next((filename for file_address, filename in PLAYER.address_to_fname.items() if int(file_address, 16) == address), None)
 
     def open_cell(self, cell: ItemCell):
-        """ファイルなら内容を表示し、子要素があれば、それだけを表示する"""
-        if (filename := self.get_open_file(cell.itemvalue)) is not None:
-            self.file_window.toggle_is_visible(filename)
-            return
-        if not self.child_cells(cell) and not self.has_long_calc(cell):
+        """子要素、ファイルの内容、計算の解説のどれかを、ウィンドウの中に表示する"""
+        if not self.is_openable(cell):
             return
 
         # 検索の結果から開いたときも、戻るボタンで親の階層へ順に戻れるようにする
         self.offsets_before_open = (self.offsets_before_open[:len(cell.path) - 1] if not self.is_searching() else [])
         self.offsets_before_open += [10] * (len(cell.path) - 1 - len(self.offsets_before_open)) + [10 if self.is_searching() else self.offset_y]
         self.path = cell.path
-        self.is_calc_shown = not self.child_cells(cell)
+        self.is_calc_shown = not self.child_cells(cell) and self.get_open_file(cell.itemvalue) is None
         self.search_text = ""
         self.tapped_path = None
         self.offset_y = 10
         if cell.itemvalue.has_pointee():
             SMANAGER.play_se("open_pointer_window")
             self.wand_glow.start()
+        elif cell.itemvalue.type == "FILE *":
+            SMANAGER.play_se("file_open")
 
     def close_popups(self):
-        """プレイヤーが動いたときなどに、ファイルの表示と、タップで出した情報を閉じる"""
-        self.file_window.hide()
+        """プレイヤーが動いたときなどに、タップで出した情報を閉じる"""
         self.tapped_path = None
     # endregion
 
@@ -4477,6 +4452,8 @@ class ItemWindow(ScrollableWindow):
                 return
             if cell and cell.itemvalue.has_pointee():
                 SMANAGER.play_se("close_pointer_window")
+            elif cell and cell.itemvalue.type == "FILE *":
+                SMANAGER.play_se("file_close")
             self.leave()
         elif target == "calc":
             self.is_calc_shown = True
@@ -4549,10 +4526,14 @@ class ItemWindow(ScrollableWindow):
         else:
             cells = self.root_cells()
         # ポインタのポインタ (int **) では、指す先もさらに開けるので、ほかの変数と同じくマスを出す
+        open_file = self.get_open_file(opened.itemvalue) if opened is not None else None
         is_list = opened is not None and opened.itemvalue.has_pointee() and not self.is_calc_shown and not self.child_cells(cells[0])
-        self.SCROLL_X = is_list  # 長い名前や文字列も見られるように、一覧は横にもスクロールする
+        # 長い名前や文字列も見られるように、一覧とファイルの内容は横にもスクロールする
+        self.SCROLL_X = is_list or open_file is not None
         if not is_list:
             self.list_position = None
+        if open_file is None:
+            self.file_state = None
         has_nav_row = self.is_searching() or opened is not None
         cells_top = self.NAV_ROW_TOP + (self.NAV_ROW_HEIGHT if has_nav_row else 2)
 
@@ -4560,6 +4541,8 @@ class ItemWindow(ScrollableWindow):
             self.draw_calc(opened.itemvalue, cells_top)
         elif is_list:
             self.draw_pointee_list(opened, cells[0], cells_top)
+        elif open_file is not None:
+            self.draw_file(open_file[1:-1], cells_top)
         else:
             self.draw_cells(cells, cells_top)
 
@@ -4571,7 +4554,6 @@ class ItemWindow(ScrollableWindow):
         self.draw_base("ITEM" if ISENGLISH else "アイテム")
         self.draw_search_box()
 
-        self.file_window.draw(screen)
         ScrollableWindow.blit(self, screen)
 
     def draw_cells(self, cells: list[ItemCell], cells_top: int):
@@ -4582,7 +4564,7 @@ class ItemWindow(ScrollableWindow):
         # マスが減ったときに、何もない所までスクロールしたままにしない
         self.offset_y = min(10, max(self.offset_y, self.view_height - self.local_bottom_edge_y))
 
-        view_rect = pygame.Rect(self.EDGE_WIDTH, cells_top, self.view_width - self.EDGE_WIDTH, self.height - self.EDGE_WIDTH - cells_top)
+        view_rect = pygame.Rect(self.EDGE_WIDTH, cells_top, self.view_width - self.EDGE_WIDTH, self.view_height - cells_top)
         rects = [pygame.Rect(10 + i % self.COLUMNS * pitch, cells_top + self.offset_y - 10 + i // self.COLUMNS * pitch, self.CELL_SIZE, self.CELL_SIZE)
                  for i in range(len(cells))]
         # 見えている部分だけを押せるようにする
@@ -4643,7 +4625,7 @@ class ItemWindow(ScrollableWindow):
         self.local_bottom_edge_y = top - 10 + height + self.BOTTOM_MARGIN
         self.offset_y = min(10, max(self.offset_y, self.view_height - self.local_bottom_edge_y))
         self.cells = []
-        self.surface.set_clip(pygame.Rect(self.EDGE_WIDTH, top, self.view_width - self.EDGE_WIDTH, self.height - self.EDGE_WIDTH - top))
+        self.surface.set_clip(pygame.Rect(self.EDGE_WIDTH, top, self.view_width - self.EDGE_WIDTH, self.view_height - top))
         self.draw_calc_steps(self.surface, steps, 10, top - 10 + self.offset_y, width)
         self.surface.set_clip(None)
 
@@ -4722,6 +4704,63 @@ class ItemWindow(ScrollableWindow):
             draw_text("???" if value is None else str(value), value_x, y, self.GRAY if value is None else self.WHITE)
         self.surface.set_clip(None)
 
+    def read_file(self, filename: str):
+        """ファイルの内容を、開いたときと、プログラムが書き込んで変わったときだけ読む"""
+        path = os.path.join(app_paths.DEBUGGEE_WORK_DIR, filename)
+        try:
+            stat = os.stat(path)
+            state = (filename, (stat.st_mtime_ns, stat.st_size))
+            if self.file_state == state:
+                return
+            # プログラムが書いた内容は UTF-8 とは限らないので、読めない文字は置き換える
+            with open(path, "r", encoding="utf-8", errors="replace") as f:
+                self.file_lines = [line.expandtabs(4) for line in f.read().split("\n")]
+            if self.file_lines[-1] == "":
+                self.file_lines.pop()
+        except OSError as e:
+            state = (filename, None)
+            if self.file_state == state:
+                return
+            print(f"[warning] failed to read {path}: {e}")
+            self.file_lines = []
+        if self.file_state is None or self.file_state[0] != filename:
+            self.offset_x = 10
+        self.file_state = state
+        self.local_right_edge_x = 0
+
+    def draw_file(self, filename: str, top: int):
+        """FILE * で開いているファイルの内容を、行番号を付けて描く"""
+        self.read_file(filename)
+        font = self.fonts[self.NAV_FONT_SIZE]
+        line_height = self.LIST_LINE_HEIGHT
+        self.cells = []
+        self.local_bottom_edge_y = top - 10 + max(1, len(self.file_lines)) * line_height + 4
+        self.offset_y = min(10, max(self.offset_y, self.view_height - self.local_bottom_edge_y))
+        view_rect = pygame.Rect(self.EDGE_WIDTH, top, self.view_width - self.EDGE_WIDTH, self.view_height - top)
+        rows_top = top - 10 + self.offset_y
+
+        self.surface.set_clip(view_rect)
+        if not self.file_lines:
+            if self.file_state[1] is None:
+                text = "cannot read this file" if ISENGLISH else "ファイルを読めません"
+            else:
+                text = "(empty)" if ISENGLISH else "(空のファイル)"
+            surf = font.render(text, self.GRAY)[0]
+            self.surface.blit(surf, surf.get_rect(midleft=(10, rows_top + line_height // 2)))
+        number_width = font.get_rect(str(len(self.file_lines))).width
+        text_x = number_width + self.FILE_NUMBER_GAP
+        # 行が多いこともあるので、見えている行だけを描く
+        first_row = max(0, (top - rows_top) // line_height)
+        for i, line in enumerate(self.file_lines[first_row:first_row + view_rect.height // line_height + 2], first_row):
+            center_y = rows_top + i * line_height + line_height // 2
+            number = font.render(str(i + 1), self.GRAY)[0]
+            self.surface.blit(number, number.get_rect(midright=(self.offset_x + number_width, center_y)))
+            if line:
+                surf = font.render(line, self.WHITE)[0]
+                self.surface.blit(surf, surf.get_rect(midleft=(self.offset_x + text_x, center_y)))
+                self.local_right_edge_x = max(self.local_right_edge_x, text_x + surf.get_width() + 10)
+        self.surface.set_clip(None)
+
     def draw_cell(self, rect: pygame.Rect, cell: ItemCell, is_selected: bool):
         itemvalue = cell.itemvalue
         pygame.draw.rect(self.surface, self.CELL_SELECTED_COLOR if is_selected else self.CELL_COLOR, rect, border_radius=6)
@@ -4759,6 +4798,8 @@ class ItemWindow(ScrollableWindow):
         title = opened.itemvalue.var_name
         if self.is_calc_shown:
             title = f"how {title} was set" if ISENGLISH else f"{title} の計算"
+        elif (open_file := self.get_open_file(opened.itemvalue)) is not None:
+            title = f"{title}: {open_file[1:-1]}"
         name = self.fit_text(title, self.NAV_FONT_SIZE, name_right - name_x, self.WHITE, True)
         self.surface.blit(name, name.get_rect(midleft=(name_x, self.back_button_rect.centery)))
 
@@ -4837,6 +4878,14 @@ class ItemWindow(ScrollableWindow):
             itemvalue = next(iter(itemvalue.children.values()))
         return [] if itemvalue.type == "FILE *" else list(itemvalue.children.values())
 
+    def get_info_min_top(self, x: int) -> int:
+        """情報のウィンドウの上端の範囲。条件や計算式の説明のウィンドウが左に出ていれば、その下にする"""
+        if PLAYER.codeElementWindow_list:
+            window = PLAYER.codeElementWindow_list[PLAYER.codeElementWindow_index]
+            if window.is_visible and window.x + window.width > x:
+                return window.y + window.height + self.INFO_GAP
+        return 10
+
     def draw_info(self, screen: pygame.Surface):
         """カーソルを当てた (タッチパネルではタップした) マスの変数の情報を、アイテムウィンドウの左に描く。ほかのウィンドウに重なるので最後に呼ぶ"""
         self.info_button_rect = None
@@ -4853,7 +4902,8 @@ class ItemWindow(ScrollableWindow):
         shown_members = members[:self.INFO_MAX_MEMBERS]
         calc_steps = self.get_calc_steps(itemvalue, inner_width)
         calc_line_count = sum(len(step) for step in calc_steps)
-        is_calc_cut = calc_line_count > self.INFO_MAX_CALC_LINES
+        is_calc_cut = self.has_long_calc(cell)
+        max_calc_lines = self.INFO_MAX_CALC_LINES if is_calc_cut else calc_line_count
         has_button = INPUT_MODE == "touch" and self.is_openable(cell)
 
         line_height = self.INFO_LINE_HEIGHT
@@ -4862,11 +4912,11 @@ class ItemWindow(ScrollableWindow):
             height += line_height * (1 + len(shown_members) + (len(members) > len(shown_members)))
         if calc_steps:
             # 何段階目まで出るかで、横線の分の高さが変わる
-            shown_steps, rest_lines = 0, self.INFO_MAX_CALC_LINES
+            shown_steps, rest_lines = 0, max_calc_lines
             while shown_steps < len(calc_steps) and rest_lines > 0:
                 rest_lines -= len(calc_steps[shown_steps])
                 shown_steps += 1
-            height += 8 + self.CALC_LINE_HEIGHT * (min(calc_line_count, self.INFO_MAX_CALC_LINES) + is_calc_cut) + self.CALC_STEP_GAP * (shown_steps - 1)
+            height += 8 + self.CALC_LINE_HEIGHT * (max_calc_lines + is_calc_cut) + self.CALC_STEP_GAP * (shown_steps - 1)
         if has_button:
             height += self.INFO_BUTTON_SIZE[1] + 8
 
@@ -4905,7 +4955,7 @@ class ItemWindow(ScrollableWindow):
         if calc_steps:
             y += 4
             pygame.draw.line(surface, self.CELL_BORDER_COLOR, (self.INFO_PADDING, y), (self.INFO_WIDTH - self.INFO_PADDING, y))
-            y = self.draw_calc_steps(surface, calc_steps, self.INFO_PADDING, y + 4, inner_width, self.INFO_MAX_CALC_LINES)
+            y = self.draw_calc_steps(surface, calc_steps, self.INFO_PADDING, y + 4, inner_width, max_calc_lines)
             if is_calc_cut:
                 if self.child_cells(cell):
                     hint = "... see calc inside" if ISENGLISH else "... 中の「計算」で全て表示"
@@ -4916,7 +4966,8 @@ class ItemWindow(ScrollableWindow):
                 draw_text(font.render(hint, self.YELLOW)[0], self.INFO_PADDING, y)
                 y += self.CALC_LINE_HEIGHT
 
-        x, top = self.x - self.INFO_GAP - self.INFO_WIDTH, cell_rect.y
+        x = self.x - self.INFO_GAP - self.INFO_WIDTH
+        top = max(self.get_info_min_top(x), cell_rect.y)
         top = max(10, min(top, SCR_HEIGHT - 10 - height))
         if has_button:
             button = pygame.Rect((0, y + 4), self.INFO_BUTTON_SIZE)
@@ -7303,7 +7354,7 @@ class ControllerGuideWindow(ScrollableWindow):
     ROW_GAP = 4
     ICON_GAP = 3
     ICON_TO_TEXT_GAP = 6
-    BOTTOM_MARGIN = 10  # 一番下までスクロールしたときの、内容と白枠の間の余白
+    BOTTOM_MARGIN = 2  # 一番下までスクロールしたときに、BOTTOM_PADDING に加えて内容の下に空ける余白
     # 説明の左端をそろえる位置 (アイコンがこれより広い行では、アイコンのすぐ右に書く)
     KEY_TEXT_X = 48
     BUTTON_TEXT_X = 66
@@ -7388,7 +7439,7 @@ class ControllerGuideWindow(ScrollableWindow):
 
     def blit_content(self, surf: pygame.Surface, x: int, y: int):
         self.surface.blit(surf, (self.offset_x + x, self.offset_y + y))
-        self.local_bottom_edge_y = max(self.local_bottom_edge_y, y + surf.get_height() + self.BOTTOM_MARGIN + self.EDGE_WIDTH)
+        self.local_bottom_edge_y = max(self.local_bottom_edge_y, y + surf.get_height() + self.BOTTOM_MARGIN)
 
     def draw_heading(self, text: tuple[str, str], color: Color | None = None):
         surf, _ = self.font.render(text[ISENGLISH], color or self.HEADING_COLOR)
@@ -7431,7 +7482,7 @@ class ControllerGuideWindow(ScrollableWindow):
         ScrollableWindow.draw(self)
         # スクロールした内容を、タイトルと枠に重ならないところまで描く
         content_top = 10 + self.TITLE_HEIGHT
-        self.surface.set_clip(pygame.Rect(self.EDGE_WIDTH, content_top, self.view_width - self.EDGE_WIDTH, self.height - self.EDGE_WIDTH - content_top))
+        self.surface.set_clip(pygame.Rect(self.EDGE_WIDTH, content_top, self.view_width - self.EDGE_WIDTH, self.view_height - content_top))
         self.content_y = self.content_y_start
         if scene == "command":
             self.draw_command_guide()
@@ -7543,11 +7594,20 @@ class LogWindow(ScrollableWindow):
     # 巻き戻した後に残る一番新しいログ (コードのウィンドウの巻き戻し先の行と同じ色) と、巻き戻すと消えるログ
     ROLLBACK_COLOR = Color(100, 248, 248, 255)
     UNDONE_TEXT_COLOR = Color(130, 130, 130, 255)
-    SCROLL_X = False
+    ROLLBACK_TEXT_COLOR = Color(0, 0, 0, 255)  # 巻き戻し先の色の上に描く文字
+    LINE_NUMBER_COLOR = Color(255, 220, 90, 255)
+    SEPARATOR_COLOR = Color(110, 110, 130, 255)
+    ENTRY_PADDING = 5  # 仕切りの横線と、ログの文字の間
+    ICON_WIDTH = 32
+    ICON_GAP = 4  # アイコンと内容の間
+    BONUS_ICON_HEIGHT = 26
+    NOT_LINE_START = "」、。!?)…"  # 行の先頭に来ないようにする文字 (幅を超えても前の行に続ける)
 
     def __init__(self, rect: pygame.Rect):
         ScrollableWindow.__init__(self, rect, 12)
         self.load_title_icon("title_log.png")
+        self.wrapped_texts: dict[str, list[str]] = {}  # 折り返しの計算は重いので、毎フレーム行わずに結果を使い回す
+        self.shown_latest_log: LogEntry | None = None  # 新しいログが増えたことを調べるため、前に描いた一番新しいログを覚えておく
         # 巻き戻し先を選び直したときだけ、そのログが見えるようにスクロールするため、前に描いた巻き戻し先を覚えておく
         self.shown_rollback_index: int | None = None
 
@@ -7556,6 +7616,13 @@ class LogWindow(ScrollableWindow):
             return
 
         Window.draw(self)
+
+        # 新しいログは文の先頭から見えるように、横のスクロールを左端に戻す
+        latest_log = PLAYER.log_lists[0] if PLAYER.log_lists else None
+        if latest_log is not self.shown_latest_log:
+            self.shown_latest_log = latest_log
+            self.offset_x = 10
+        self.local_right_edge_x = 0
 
         x = 0
         y = self.content_y_start
@@ -7574,20 +7641,40 @@ class LogWindow(ScrollableWindow):
         # 巻き戻すと消えるログの件数 (新しい順に並べた一覧で、この番号のログが巻き戻した後に残る一番新しいログ)
         undone_log_count = program_code_window.rollback_undone_log_count(len(PLAYER.log_lists))
         line_height = self.font_size + 4
+        text_x = x + self.ICON_WIDTH + self.ICON_GAP
         # 巻き戻した後に残る一番新しいログの、内容の中での上端と下端
         target_top: int | None = None
         target_bottom = 0
-        for i, log_list in enumerate(PLAYER.log_lists):
+        for i, log in enumerate(PLAYER.log_lists):
             is_target = undone_log_count is not None and i == undone_log_count
             is_undone = undone_log_count is not None and i < undone_log_count
+            text_lines = self.wrap_log(log, self.view_width - 20 - text_x)
+            text_height = line_height * len(text_lines)
+            entry_height = max(text_height, log.icon.get_height() if log.icon else 0)
+            bottom = y + entry_height + self.ENTRY_PADDING * 2
             if is_target:
                 target_top = y
-                target_bottom = y + line_height * len(log_list)
-                self.fill_content_rect(y, line_height * len(log_list), self.ROLLBACK_COLOR)
-            for log in log_list:
-                self.draw_string(x, y, log, self.UNDONE_TEXT_COLOR if is_undone else self.TEXT_COLOR)
+                target_bottom = bottom
+                self.fill_content_rect(y, bottom - y, self.ROLLBACK_COLOR)
+            if i > 0:
+                self.fill_content_rect(y, 1, self.SEPARATOR_COLOR)
+            y += self.ENTRY_PADDING
+            if log.icon is not None:
+                self.draw_icon(log.icon, log.line, x, y + (entry_height - log.icon.get_height()) // 2, is_undone)
+            y += (entry_height - text_height) // 2
+            text_color = self.ROLLBACK_TEXT_COLOR if is_target else self.UNDONE_TEXT_COLOR if is_undone else self.TEXT_COLOR
+            # アイコンは横にスクロールしないので、スクロールした文が重ならないようにする
+            self.surface.set_clip(pygame.Rect(10 + text_x, 0, self.view_width - 10 - text_x, self.height))
+            for text in text_lines:
+                self.draw_string(text_x, y, text, text_color)
                 y += line_height
-            y += line_height
+            self.surface.set_clip(None)
+            y = bottom
+
+        # 最後のログのアイコンの下端まで見えるようにする。巻き戻しでログが減ったときに、何もない所までスクロールしたままにしない
+        self.local_bottom_edge_y = y
+        self.offset_y = min(10, max(self.offset_y, self.view_height - self.local_bottom_edge_y))
+        self.offset_x = min(10, max(self.offset_x, self.view_width - self.local_right_edge_x))
 
         if program_code_window.rollback_index != self.shown_rollback_index:
             self.shown_rollback_index = program_code_window.rollback_index
@@ -7596,6 +7683,64 @@ class LogWindow(ScrollableWindow):
 
         self.draw_base("LOG" if ISENGLISH else "ログ")
         ScrollableWindow.blit(self, screen)
+
+    def draw_icon(self, icon: pygame.Surface, line: int | None, x: int, y: int, is_undone: bool):
+        """ログの相手の画像と、その左上に重ねる行番を、タイトルの行に重ならないように描く。巻き戻すと消えるログでは薄くする"""
+        content_top = 10 + self.TITLE_HEIGHT
+        if is_undone:
+            icon = icon.copy()
+            icon.set_alpha(90)
+        # 文字 (draw_string) と同じ左端の余白を空ける。横にはスクロールせず、どのログの相手かがいつも見えるようにする
+        left = 10 + x + (self.ICON_WIDTH - icon.get_width()) // 2
+        clip = self.surface.get_clip()
+        self.surface.set_clip(pygame.Rect(0, content_top, self.view_width, self.view_height - content_top))
+        self.surface.blit(icon, (left, self.offset_y + y))
+        if line is not None:
+            color = self.UNDONE_TEXT_COLOR if is_undone else self.LINE_NUMBER_COLOR
+            number, rect = self.font.render(str(line), color)
+            outline, _ = self.font.render(str(line), (0, 0, 0))
+            number_x, number_y = 10 + x - 3, self.offset_y + y - 1
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    self.surface.blit(outline, (number_x + dx, number_y + dy))
+            self.surface.blit(number, (number_x, number_y))
+        self.surface.set_clip(clip)
+
+    def wrap_log(self, log: LogEntry, max_width: int) -> list[str]:
+        """ログの文を折り返す。名前や数値の途中では折り返さず、はみ出す分は横のスクロールで見せる
+
+        計算式と「」の中は、幅を超えた後の空白でだけ折り返す (「 の直後でも折り返さない)
+        """
+        if log.is_one_line:
+            return [log.text]
+        if (lines := self.wrapped_texts.get(log.text)) is not None:
+            return lines
+
+        # (折り返してよい単位の文字, 幅を超えるまでは前の文字と同じ行に続けるか) に分ける
+        units: list[tuple[str, bool]] = []
+        before, expr, after = log.text.partition(log.expr) if log.expr else (log.text, "", "")
+        for text in (before, after):
+            for quoted, word in re.findall(r"(「[^」]*」?)|([!-~]+|[^!-~])", text):
+                if quoted:
+                    units += [(part, True) for part in re.findall(r" *[^ ]+", quoted)]
+                else:
+                    units.append((word, word in self.NOT_LINE_START))
+            if text is before and expr:
+                units += [(part, True) for part in re.findall(r" *[^ ]+", expr)]
+
+        lines = []
+        current = ""
+        for unit, is_kept in units:
+            # 「 と 」 は、計算式や名前から離さない
+            is_attached = current.endswith("「") or unit[0] in self.NOT_LINE_START
+            width = self.font.get_rect(current if is_kept else current + unit).width
+            if current and not is_attached and width > max_width:
+                lines.append(current.rstrip())
+                current = ""
+            current += unit if current else unit.lstrip()
+        lines.append(current)
+        self.wrapped_texts[log.text] = lines
+        return lines
 
     def fill_content_rect(self, y: int, height: int, color: Color):
         """内容の y から height の範囲を、タイトルの行に重ならないように塗る"""
@@ -7789,7 +7934,7 @@ class ProgramHistory(TypedDict):
     # 確認中 (スキップせずに遷移した) の関数。move_history と対応させて巻き戻す
     checking_func: list[tuple[CheckedFuncLocation, FuncWarp, int]]
     func: str | None
-    log_lists: list[list[str]]
+    log_lists: list[LogEntry]
     move_history: list[PlayerFuncHistory]
     # その時点までにミスで受けたダメージの累計 (巻き戻しで回復する量を求めるため)
     mistake_damage: int
@@ -8116,8 +8261,6 @@ class EventSender:
                         MSGWND.file_message = f"{file_info['filename'][1:-1]}　を変数　{file_info['varname']}　で開きました!!"
                     else:
                         MSGWND.file_message = f"{PLAYER.address_to_fname[file_info['address']][1:-1]}　を閉じました!!"
-                        ITEMWND.file_window.filename = None
-                        ITEMWND.file_window.is_visible = False
                         PLAYER.address_to_fname.pop(file_info["address"], None)
 
                 for memory_info in msg.get("memory", []):
@@ -8127,9 +8270,6 @@ class EventSender:
                         MSGWND.memory_message = f"stored {memory_info['size']} {memory_info['vartype']} type memory used {memory_info['source_address']} memory by realloc" if ISENGLISH else f"reallocにより、{memory_info['source_address']}のメモリを使って{memory_info['vartype']}型の要素のメモリを{memory_info['size']}個分確保しました"
                     else:
                         MSGWND.memory_message = f"liberate {memory_info['address']} memory" if ISENGLISH else f"freeにより、アドレス{memory_info['address']}のメモリを解放しました"
-
-                if ITEMWND:
-                    ITEMWND.file_window.read_filelines()
 
                 return msg
             except json.JSONDecodeError:
@@ -8158,7 +8298,7 @@ class SoundManager:
 
     def load_initial(self):
         for name in ("button_io", "scroll", "stage_entry", "pause_open", "pause_close", "game_over", "walk", "grass_walk", "sand_walk", "iron_walk", "steel_walk", "goal", "warp", "skip", "rollback",
-            "message_window", "select_menu_cursor", "treasure_open", "door_open", "door_close", "command_open", "command_close", "rollback_cursor", "incorrect_action", "hp_warning", "decoy", "quiz", "quiz_correct", "level_up", "level_down", "hint", "broken_warp", "heal", "open_pointer_window", "close_pointer_window",):
+            "message_window", "select_menu_cursor", "treasure_open", "door_open", "door_close", "command_open", "command_close", "rollback_cursor", "incorrect_action", "hp_warning", "decoy", "quiz", "quiz_correct", "level_up", "level_down", "hint", "broken_warp", "heal", "open_pointer_window", "close_pointer_window", "file_open", "file_close",):
             self.load(name)
 
     def load(self, name: str):
