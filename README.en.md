@@ -57,10 +57,10 @@ On the stage select screen, you can choose the following.
 
 | Item | Details |
 |---|---|
-| Stage | 1 to 5 (variables, conditions and functions, loops, arrays and structs, pointers). Start with the tutorial (the button with the green and yellow leaf mark) if it is your first time |
+| Stage | 1 to 5 (variables, conditions and functions, loops, arrays and structs, pointers). Start with the tutorial (the green button on the left) if it is your first time |
 | Input mode | Keyboard & Mouse (the button with a computer, or the K key) / Touch Panel (the button with a finger on a screen, or the T key) |
 | Level | 1 to 3. A higher level has less HP, MP and RP, and more failed skips and decoy treasure boxes |
-| Language and color | Switch between Japanese and English (the button with a globe), Color Support (the button with an eye mark) |
+| Language and color | Switch between Japanese and English (the button with a globe), Color Support (the button with an eye mark; when on, the other buttons change to colors that are easier to tell apart, and the minimap, the function list and so on can be told apart by shapes and marks as well as colors) |
 
 Each stage button shows your record at the selected level.
 
